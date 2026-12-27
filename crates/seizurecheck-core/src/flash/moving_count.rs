@@ -100,43 +100,76 @@ impl BandCells {
         falling: &[u64],
         nz_blocks: Option<u64>,
     ) {
-        if self.cells.side == CELL
-            && width.is_multiple_of(64)
-            && rising.len() <= 64
-            && let Some(mut nz) = nz_blocks
-        {
-            let words_per_row = width / 64;
-            while nz != 0 {
-                let blk = nz.trailing_zeros() as usize;
-                nz &= nz - 1;
-                let line = blk / words_per_row;
-                let w_col = blk % words_per_row;
-                let cell_row = (rows.start + line) / CELL;
-                let cell_off = cell_row * self.cells.columns + w_col * 8;
-                let rw = rising[blk];
-                if rw != 0 {
-                    let bytes = ones_of_each_byte(rw);
-                    self.rising += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
-                    let dst: &mut [u8; 8] = (&mut self.cells.rising[cell_off..cell_off + 8])
-                        .try_into()
-                        .expect("8 whole cells");
-                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
-                }
-                let fw = falling[blk];
-                if fw != 0 {
-                    let bytes = ones_of_each_byte(fw);
-                    self.falling += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
-                    let dst: &mut [u8; 8] = (&mut self.cells.falling[cell_off..cell_off + 8])
-                        .try_into()
-                        .expect("8 whole cells");
-                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
-                }
-            }
+        if let Some(columns) = self.columns_with_bits(width, &rows, nz_blocks) {
+            self.add_tile_rows(width, &rows, columns, |block| {
+                [rising[block], falling[block]]
+            });
             return;
         }
         let (r_add, f_add) = self.cells.add_bits_counted(width, rows, rising, falling);
         self.rising += r_add;
         self.falling += f_add;
+    }
+
+    /// The columns of blocks in which `nz_blocks` names a block of the tile, one bit each. `None`
+    /// without `nz_blocks`, and unless the tile has at most 64 blocks, one or two rows in the same
+    /// row of cells, and a width of whole blocks.
+    fn columns_with_bits(
+        &self,
+        width: usize,
+        rows: &core::ops::Range<usize>,
+        nz_blocks: Option<u64>,
+    ) -> Option<u64> {
+        let blocks = width / 64;
+        let fits = self.cells.side == CELL
+            && width.is_multiple_of(64)
+            && (1..=2).contains(&rows.len())
+            && rows.start / CELL == (rows.end - 1) / CELL
+            && blocks * rows.len() <= 64;
+        let nz = nz_blocks.filter(|_| fits)?;
+        Some(if rows.len() == 2 {
+            (nz | nz >> blocks) & (u64::MAX >> (64 - blocks))
+        } else {
+            nz
+        })
+    }
+
+    /// Adds one or two rows, both at once, in the `block_columns` that have a bit. `block`
+    /// gives the pixels of a block of the tile that brighten and that darken.
+    #[inline]
+    fn add_tile_rows(
+        &mut self,
+        width: usize,
+        rows: &core::ops::Range<usize>,
+        mut block_columns: u64,
+        block: impl Fn(usize) -> [u64; 2],
+    ) {
+        let first_cell = rows.start / CELL * self.cells.columns;
+        while block_columns != 0 {
+            let column = block_columns.trailing_zeros() as usize;
+            block_columns &= block_columns - 1;
+            let above = block(column);
+            let below = if rows.len() == 2 {
+                block(width / 64 + column)
+            } else {
+                [0; 2]
+            };
+            for (direction, (cells, total)) in [
+                (&mut self.cells.rising, &mut self.rising),
+                (&mut self.cells.falling, &mut self.falling),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if above[direction] | below[direction] != 0 {
+                    let ones =
+                        ones_of_each_byte(above[direction]) + ones_of_each_byte(below[direction]);
+                    *total += ones.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                    let cells = &mut cells[first_cell + column * 8..].as_chunks_mut::<8>().0[0];
+                    *cells = (u64::from_le_bytes(*cells) + ones).to_le_bytes();
+                }
+            }
+        }
     }
 
     /// [`Self::add_bits_nz`] with the transitions of a tile that `strong` holds too.
@@ -148,6 +181,15 @@ impl BandCells {
         strong: &[u64],
         nz_blocks: Option<u64>,
     ) {
+        if let Some(columns) = self.columns_with_bits(width, &rows, nz_blocks) {
+            self.add_tile_rows(width, &rows, columns, |block| {
+                [
+                    rising[block] & strong[block],
+                    falling[block] & strong[block],
+                ]
+            });
+            return;
+        }
         let both = |bits: &[u64]| -> Vec<u64> {
             bits.iter()
                 .zip(strong)
@@ -2050,8 +2092,8 @@ fn rounded(value: i64, by: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces, Reach,
-        Through, cell_of, cell_side,
+        CELL, CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces,
+        Reach, Through, cell_of, cell_side,
     };
     use crate::flash::counting::Bounds;
     use crate::flash::detection::Direction;
@@ -2546,6 +2588,93 @@ mod tests {
             assert_eq!(from_changed.rising, direct.rising);
             assert_eq!(from_changed.falling, direct.falling);
         }
+    }
+
+    /// Tiles of one and two rows, as a batch cuts a band, against counting pixel by pixel. Some
+    /// tiles span two rows of cells, and wide ones have more than 64 blocks.
+    #[test]
+    fn a_tile_adds_its_bits_to_the_cells_of_its_pixels() {
+        let mut seed = 0x5DEE_CE66_D1CE_4E5B_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for width in [64, 192, 1920, 2048, 4096, 100] {
+            for first in [0, 1] {
+                let rows = 16;
+                let mut all = super::BandCells::empty(width, rows, CELL);
+                let mut strong_ones = super::BandCells::empty(width, rows, CELL);
+                let cells = all.cells.rising.len();
+                let mut expected = [[vec![0_u8; cells], vec![0_u8; cells]], Default::default()];
+                expected[1] = expected[0].clone();
+                let mut top = first;
+                while top < rows {
+                    let tile = top..rows.min(top + 1 + (next() % 2) as usize);
+                    let words = (tile.len() * width).div_ceil(64);
+                    let mut random = |sparse: u32| -> Vec<u64> {
+                        let word = |_| (0..sparse).fold(next(), |bits, _| bits & next());
+                        (0..words).map(word).collect()
+                    };
+                    let [mut rising, mut falling, strong] = [random(2), random(3), random(1)];
+                    for block in 0..words {
+                        // Two of three blocks have no transition.
+                        if block * 7 % 3 != top % 3 {
+                            (rising[block], falling[block]) = (0, 0);
+                        }
+                        falling[block] &= !rising[block];
+                    }
+                    let nz = (words <= 64).then(|| {
+                        let block = |block| u64::from(rising[block] | falling[block] != 0) << block;
+                        (0..words).map(block).fold(0, |all, one| all | one)
+                    });
+                    all.add_bits_nz(width, tile.clone(), &rising, &falling, nz);
+                    let changes = [&rising[..], &falling];
+                    strong_ones.add_strong_bits(width, tile.clone(), changes, &strong, nz);
+                    for pixel in 0..tile.len() * width {
+                        let bit = |bits: &[u64]| bits[pixel / 64] >> (pixel % 64) & 1 != 0;
+                        let row = top + pixel / width;
+                        let cell = row / CELL * width.div_ceil(CELL) + pixel % width / CELL;
+                        for (way, bits) in changes.into_iter().enumerate() {
+                            expected[0][way][cell] += u8::from(bit(bits));
+                            expected[1][way][cell] += u8::from(bit(bits) && bit(&strong));
+                        }
+                    }
+                    top = tile.end;
+                }
+                for (found, [rising, falling]) in [&all, &strong_ones].into_iter().zip(&expected) {
+                    let case = (width, first);
+                    assert_eq!(&found.cells.rising, rising, "{case:?}");
+                    assert_eq!(&found.cells.falling, falling, "{case:?}");
+                    let totals = [found.rising, found.falling];
+                    let sums = [rising, falling]
+                        .map(|cells| cells.iter().map(|&cell| u64::from(cell)).sum::<u64>());
+                    assert_eq!(totals, sums, "{case:?}");
+                }
+            }
+        }
+    }
+
+    /// The largest sums of a byte, and a tile with more blocks than `nz_blocks` has bits.
+    #[test]
+    fn full_tiles_fill_their_cells_and_tiles_of_over_64_blocks_are_left_out() {
+        let (width, full) = (2048, [u64::MAX; 64]);
+        let mut all = super::BandCells::empty(width, 16, CELL);
+        let mut strong_ones = super::BandCells::empty(width, 16, CELL);
+        for top in (0..16).step_by(2) {
+            all.add_bits_nz(width, top..top + 2, &full, &full, Some(u64::MAX));
+            strong_ones.add_strong_bits(width, top..top + 2, [&full, &full], &full, Some(u64::MAX));
+        }
+        for found in [all, strong_ones] {
+            assert!(found.cells.rising.iter().all(|&cell| cell == 64));
+            assert!(found.cells.falling.iter().all(|&cell| cell == 64));
+            assert_eq!([found.rising, found.falling], [2048 * 16; 2]);
+        }
+
+        let wide = super::BandCells::empty(4096, 16, CELL);
+        assert_eq!(wide.columns_with_bits(4096, &(0..1), Some(1)), Some(1));
+        assert_eq!(wide.columns_with_bits(4096, &(0..2), Some(1)), None);
     }
 
     /// Random transitions, dense and sparse, counted pixel by pixel. The frames end within a cell

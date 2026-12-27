@@ -2371,6 +2371,18 @@ The first version took 7.5% more for all six. What made it cheap:
 
 The two-hour film of the table above was not measured again.
 
+Adding the transitions to the cells later got cheaper. A batch took the two rows of a tile one after the
+other, with two divisions for each block of 64 pixels, and copied the strong transitions into two small
+buffers first. Under all six rule sets, for luminance transitions in pictures whose width is a multiple of
+64 and at most 2,048 pixels, it now adds both rows of a block at once and needs neither. Everything else
+takes the general way as before.
+
+Ten one-minute passages of *Dominion* (1080p) with all six rule sets, `--threads 8` and both reports, were
+sampled every millisecond on 2026-12-27 on 8 reserved processors, one run of each build in turn. Samples in
+`moving_count.rs` went from 26.9 s to 23.1 s of processor time, out of 1,405 s for the whole check before.
+The last seconds of each passage, where frames are checked one at a time, are left out. The build after also
+held three changes to other parts, which don't touch this file.
+
 ### The relaxed tier under all six
 
 Under all six rule sets a batch looks back at how strong each run was before a later frame of the batch
@@ -3246,6 +3258,15 @@ future work does not repeat dead ends unless the listed assumptions change.
     differently from run to run, and one and the same program counted 53.5 to 55.1 thousand million.
     Compare single functions, or totals of runs with one thread.
   * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
+
+* **Adding up the strong cells of moving flashes only when a moving part was found.**
+  * *Tried:* Not built. The cells of the strong transitions are read only in frames where a flash that moves
+    was found, but a batch adds them up in every frame.
+  * *Measured outcome:* Adding them up takes 2.9 s of 1,388 s of processor time over ten one-minute passages
+    of a feature film (all six rule sets, 8 threads, 2026-12-27), so 0.2% is the most this can save.
+  * *Root cause:* The parts are only known after the whole batch. Until then it would have to keep the bits
+    of the strong transitions of all its frames, by estimate about 8 MB at 1080p.
+  * *Revisit criteria:* Only if these bits are kept for another reason.
 
 * **Skipping the cells of moving flashes on frames that cannot need them.**
   * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
