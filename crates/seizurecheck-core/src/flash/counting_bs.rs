@@ -5640,7 +5640,6 @@ mod tests {
                 &ns_words,
                 &pn_words,
                 None,
-                true,
                 &origins,
                 &lum,
                 f,

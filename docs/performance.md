@@ -2407,6 +2407,16 @@ the change to the highest count below, which has no part in these rows.
 On 152 pictures from a passage with flashing, counting a tile went from 2,870 to 2,194 million
 instructions. No look back happens in those pictures, so it has no count of its own.
 
+When a change made a run strong that had started weak, the tier needed the frame of its start and searched
+the ring of the counter back for it, frame by frame, through up to 63 frames. It now notes the start of
+every run that starts weak, which takes 64 bytes for each block of 64 pixels, about 2 MB for each relaxed
+tier at 1080p. It only searches where it doesn't know the start. Ten one-minute passages of *Dominion* with
+all six rule sets, `--threads 8` and both reports, sampled every millisecond on 2026-12-27 on 8 reserved
+processors, without the last seconds of each passage: the tier went from 28.0 s to 21.5 s of processor time,
+out of 1,405 s for the whole check. The build after was not published. It held an earlier version of this
+change, which still had a way of its own for tiles without a strong change, and three others that don't touch
+the tier's code. Each passage ran once with each build, so the spread between runs isn't known.
+
 ### The cells of the flash maps from a table
 
 A check that writes a report adds the runs that start in each block of 64 pixels to the cells of the
