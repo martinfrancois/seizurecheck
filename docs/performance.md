@@ -366,12 +366,14 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 #### Second feature-film memory reduction (post-0.7.0)
 
 [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-tightens Pass-1 and parallel replay bounds and lowers the peak of the whole 1080p *Dominion* film
-from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON and HTML
-reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is not
-known because other programs ran beside it. The Pass-1 and full-film peaks listed below were
-measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
-before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
+tightens Pass-1 and parallel replay bounds. An intermediate build lowered the peak of the whole 1080p
+*Dominion* film from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON
+and HTML reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is
+not known because other programs ran beside it. The film has not been measured with today's limits. That
+build replayed on 2 workers with batches of 6 frames, where the replay now has
+[3 workers and batches of 4](#workers-and-batches-of-the-replay) and holds more. The Pass-1 and full-film
+peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and
+burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
 checks are reported per workload below:
 
@@ -2921,6 +2923,14 @@ enough memory for the full parallel pass, the last frame of that failure normall
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
 read again.
 
+Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
+rule sets at 1080p on 24 threads the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB
+free leave 2.5 to 3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
+again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
+them wait on the disk. Pictures on the disk no longer count as memory
+([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
+change yet.
+
 ### A rising red share from the code values
 
 On 8-bit video under BT.1886 the red check tells from the code values alone that the red share of a
@@ -2979,13 +2989,15 @@ memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
 the rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that
 the warning counts as near the limit. Of a frame that can only join the open warning it reads only the
-pixels outside of the rectangle that this warning has already, unless another reading needs them all. The
-comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27 release builds with glibc of
-7ba44d08a and of an earlier version of this change, which reads the same pixels, checked clips of the [real
-footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on one runner, in turn, ten
-times each, with all six rule sets, `--threads 24 --memory 8GB` and both reports. Processor time is user and
-system time together, here the median of the ten runs. The share is the median of the ten pairs, with the
-lowest and the highest, so it can differ a little from the share of the two medians.
+pixels outside of the rectangle that this warning has already, unless another reading needs them all. A
+group that can't read the counts of its earlier frames again measures the rectangle for more frames, and
+always the whole of it. The comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27
+release builds with glibc of 7ba44d08a and of an earlier version of this change, which reads the same
+pixels, checked clips of the [real footage](reference-set/real-footage.md) on GitHub's Linux runners, each
+clip on one runner, in turn, ten times each, with all six rule sets, `--threads 24 --memory 8GB` and both
+reports. Processor time is user and system time together, here the median of the ten runs. The share is
+the median of the ten pairs, with the lowest and the highest, so it can differ a little from the share of
+the two medians.
 
 | Clip | Before | After | After as a share of before |
 | --- | ---: | ---: | ---: |
@@ -3461,15 +3473,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     rules ask for on most frames.
 
 * **Counting the outer blocks of a rectangle back one by one.**
-  * *Tried:* A rectangle alone no longer started the running counts of a group. The search went from the
-    outside in and counted each block it met back to its frame.
+  * *Tried:* On 7ba44d08a, which measured the rectangle in nearly every frame, a rectangle alone no
+    longer started the running counts of a group. The search went from the outside in and counted each
+    block it met back to its frame.
   * *Measured outcome:* On 2026-12-27, against 7ba44d08a with 24 threads and all six rule sets, the medians
     of twelve pairs were 99.8% to 102.1% of the processor time on the five clips of
     [the table for these rectangles](#rectangles-near-the-limit-of-extended-flashing), each played once, with
     the same reports.
-  * *Root cause:* Counting a block back costs more than stepping its running count, and most groups ask
+  * *Root cause:* Counting a block back costs more than stepping its running count, and most groups asked
     for the rectangle in many of their frames.
-  * *Revisit criteria:* Only where few frames of a group need a rectangle.
+  * *Revisit criteria:* Only where few frames of a group need a rectangle. The trial was not repeated since
+    only frames near the limit need one.
 
 ### Red flash and lazy red share
 
@@ -4111,8 +4125,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Static partitions strand cores whenever one stretch or the 3-detector `P2` stage
     cannot saturate its dedicated threads, while 12-thread per-frame barriers are ~22% less
     core-efficient than 6-thread workers when decode-heavy stretches run alongside.
-  * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
-    allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
+  * *Revisit criteria:* Keep unified Rayon pools, and give one stretch more threads only when it
+    dominates.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
@@ -4450,8 +4464,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Always chunk `compact_recent_range` to `MAX_BOUND_SCRATCHES`.
 
 * **Raising multi-worker 1080p replay `current_batch_cap` from 6 to 8.**
-  * *Tried:* Raised `current_batch_cap` in `replay_parallel` from 6 to 8 after restoring per-worker
-    `MapBufferPool` to see if wider batches reduced replay user time.
+  * *Tried:* Raised `current_batch_cap` in `replay_parallel` (now `REPLAY_BATCH_FRAMES`, 4) from 6 to 8
+    after restoring per-worker `MapBufferPool` to see if wider batches reduced replay user time.
   * *Measured outcome:* Raised replay peak RSS on the 580-second *Dominion* passage by `+930 MiB`
     (`3.36 -> 4.27 GiB`) while delivering worse user time (`2,745.9 s` at `batch_cap = 8` vs
     `2,731.6 s` at `batch_cap = 6`).

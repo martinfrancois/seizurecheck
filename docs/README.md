@@ -641,7 +641,7 @@ The program:
   `--no-html` turns it off, narrowed by ADR 0362, ADR 0521 and ADR 0606
 - [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
   the HTML report go from the disk into memory when a write fails, so they take no room from the reports,
-  narrowed by ADR 0603
+  narrowed by ADR 0603 and ADR 0674
 - [ADR 0606](adr/0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): an HTML report nobody
   asked for that takes the room of the summary is removed, and the rest of the summary is written
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
@@ -668,7 +668,9 @@ The program:
   read and encode the pictures of the HTML report shortly before the writer needs them; narrows
   ADR 0642
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
-  retains for the HTML report, narrowed by ADR 0454 and ADR 0671.
+  retains for the HTML report, narrowed by ADR 0454, ADR 0671 and ADR 0674.
+- [ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md): the pictures for the HTML report
+  that wait on the disk have no limit but its room; narrows ADR 0393 and ADR 0605
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
   progress when it discovers more work during analysis, narrowed by ADR 0520
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages

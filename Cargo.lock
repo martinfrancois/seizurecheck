@@ -915,6 +915,7 @@ dependencies = [
  "base64",
  "clap",
  "png",
+ "rustix",
  "seizurecheck-core",
  "seizurecheck-decode",
  "seizurecheck-report",

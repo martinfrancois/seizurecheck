@@ -47,6 +47,11 @@ tempfile = { version = "=3.27.0", default-features = false }
 # Read the width of stdout for narrow help. clap uses this crate too.
 terminal_size = { version = "=0.4.4", default-features = false }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Tells whether the pictures that wait for the report lie in a file system in memory. tempfile uses
+# this crate too. See docs/adr/0674-pictures-on-the-disk-do-not-count-as-memory.md
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
+
 [dev-dependencies]
 # Reads the still frames out of the HTML report.
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }

@@ -226,6 +226,13 @@ impl Checked {
     pub fn hold_at_most(&mut self, bytes: u64) {
         self.most_memory = Some(bytes);
     }
+
+    /// Keeps a picture of `bytes` bytes and drops it again, as one that no failure needs in the end,
+    /// for a test with a gap in the file of the pictures.
+    #[doc(hidden)]
+    pub fn drop_a_picture(&self, bytes: usize) {
+        drop(self.waiting.keep(&vec![0; bytes], || ()));
+    }
 }
 
 /// A check of one file: [`CheckOptions`] with the file, and with the time range apart from the

@@ -1171,6 +1171,23 @@ mod tests {
             drop((results, checked));
         }
 
+        // The only place has room once the file of the pictures is shorter by one that no failure
+        // needed.
+        {
+            let folder = small();
+            let folder = folder.path();
+            let checked = checked_without_memory(&video, folder);
+            checked.drop_a_picture(8 * usize::try_from(BLOCK).expect("small"));
+            leave_blocks(folder, blocks(html.len()) - 4);
+            let places = [(folder.join("r.html"), false)];
+            let results = html_beside_the_first(&checked, &places).expect("a report");
+            let [Ok(file)] = results.as_slice() else {
+                panic!("the place takes the report: {results:?}");
+            };
+            assert!(has_stills(file) && !checked.lacks_pictures());
+            drop((results, checked));
+        }
+
         // No place has.
         {
             let folder = small();

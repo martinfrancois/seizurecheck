@@ -65,8 +65,10 @@ and 128 KiB is the default of that one too.
   That was not measurable.
 * Bad, because glibc still gets new memory for an arena when it can't make a mapping: when the system
   refuses one, and from 65,536 such mappings on. Linux often allows a process about as many mappings in
-  all. With at least 128 KiB each they hold 8 GiB. A film of two hours in HD peaked at 4.34 GiB with
-  musl ([Performance](../performance.md)), so a check like that stays below.
+  all. With at least 128 KiB each they hold 8 GiB. With glibc and the limits of
+  [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md) no whole
+  film has been measured, so nothing shows that a check of one stays below. An intermediate build with musl
+  peaked at 4.34 GiB on a film of two hours in HD ([Performance](../performance.md)).
 
 ### Confirmation
 

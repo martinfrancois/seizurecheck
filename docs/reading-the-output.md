@@ -1252,7 +1252,8 @@ written, so it needs room for the pictures and the reports at the same time. The
 take about three quarters of the size of the HTML report, or less when several rule sets fail at the
 same frames. For a film of two hours under all six rule sets that is about 3.2 GB, beside a report
 of 5.8 to 6.1 GB, estimated from
-[a measured film](performance.md#reproducing-the-full-dominion-measurements). A run with `--no-html`,
+[a measured film](performance.md#reproducing-the-full-dominion-measurements). It can be more, because the
+file also keeps pictures of frames that no failure needs in the end. A run with `--no-html`,
 or with `--json -` and no `--html`, keeps no pictures.
 
 The file goes into the folder of the report: that of the path `--html` gives, otherwise the folder you
@@ -1260,7 +1261,8 @@ run seizurecheck from. When that folder takes no file, it goes to `/var/tmp` on 
 otherwise to the temporary folder.
 
 When the disk has no room for the pictures and the reports, the pictures move into memory, and the
-reports are the same as on a disk with room. The pictures take no more memory than the system has
+reports are the same as on a disk with room. While the video is read, the oldest pictures are dropped if
+the others need their place in memory, and are read from the video again at the end, which takes longer. The pictures take no more memory than the system has
 available and `--memory` leaves. When the memory has no room for them either, the HTML report can lose
 its still frames, and a warning on standard error then says so. The verdict and the JSON report stay
 the same ([ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md)).

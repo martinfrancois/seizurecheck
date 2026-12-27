@@ -12,6 +12,8 @@ Narrowed by [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md): th
 
 Narrowed by [ADR 0671](0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md): so is the last frame of a pattern failure that the detailed replay finds.
 
+Narrowed by [ADR 0674](0674-pictures-on-the-disk-do-not-count-as-memory.md): the limit applies to pictures in memory, not to those that wait on the disk.
+
 ## Context and Problem Statement
 
 The CLI needs the first picture of each failure. Retaining full pictures

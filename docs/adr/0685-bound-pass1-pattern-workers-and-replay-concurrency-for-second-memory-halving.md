@@ -273,7 +273,7 @@ concurrent workers.
 
 ## More Information
 
-* Full *Dominion* measurements, warmed alternating passage comparisons, and all 12 rejected or
+* Full *Dominion* measurements, warmed alternating passage comparisons, and the rejected or
   abandoned Phase-2 memory experiments are documented in [Performance](../performance.md).
 * Related records:
   [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md),
