@@ -19,6 +19,8 @@ Narrowed by [ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md). Missi
 
 Narrowed by [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) on 2026-12-23: a failure of more than one frame also shows its last frame. The analysis keeps the last frame of a flash failure as it keeps the first; the second pass gives the last frame of a pattern.
 
+Narrowed by [ADR 0671](0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md) on 2026-12-26: the detailed replay of the patterns hands out the last frame of a pattern failure too, and the second pass gives it only where it is still missing.
+
 Narrowed by [ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md) on 2026-12-23: with an HTML report, up to three short stretches of the file per rule set are decoded and counted again to mark the pixels over the limit.
 
 ## Context and Problem Statement

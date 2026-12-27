@@ -371,6 +371,77 @@ section, which costs 4% of time and no CPU time. The rest is the program.
 [issue 1010](https://github.com/martinfrancois/seizurecheck/issues/1010) about the speed check in CI, which didn't
 show the loss.
 
+#### Full Dominion before version 1.0.0
+
+**These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
+changes for version 1.0.0 and the changes of [issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097)
+and [issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009). The same code was built twice, once with
+musl's own allocator, which `main` has, and once with `mimalloc` 3.3.2. Version 1.0.0 will not have that version of
+`mimalloc`. The rows with musl's allocator show the code with the allocator that `main` has now. The code and the
+allocator can still change before that release.
+
+Measured once for each row on 2026-12-27 with 24 threads, both reports and no `--memory`, on a Core Ultra 9 285
+limited to 65 W on average over 56 seconds. Everything else on the machine, the measuring included, took 0.6 to 0.9
+cores on average beside each run. An earlier run of the `mimalloc` build with all six took 20 minutes and is left out,
+because other programs used 5 to 11 cores beside it:
+
+| Allocator and rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| musl's own, Ofcom Annex 1 (`--rule-set ofcom`) | 14m30.57s (870.57 s) | 206.8 | 12,390 core-s | 14.2 | 4.83 GiB | 1 |
+| musl's own, all six rule sets | 19m35.36s (1,175.36 s) | 153.1 | 21,249 core-s | 18.1 | 7.26 GiB | 1 |
+| `mimalloc` 3.3.2, Ofcom Annex 1 (`--rule-set ofcom`) | 14m13.98s (853.98 s) | 210.8 | 12,085 core-s | 14.2 | 5.17 GiB | 1 |
+| `mimalloc` 3.3.2, all six rule sets | 17m15.60s (1,035.60 s) | 173.8 | 20,024 core-s | 19.3 | 8.24 GiB | 1 |
+
+The JSON and HTML reports of the two builds are the same byte for byte.
+
+The musl archive of version 0.7.0 has musl's own allocator too, so the first two rows are the ones to compare with it.
+Under Ofcom the newer code takes 12% less time and 7% less CPU time. Under all six it takes 3% less time and 5% less
+CPU time. The peak RSS is about the same, 1% lower under Ofcom and less than 1% lower under all six. The runs were on
+different days and there is one of each, so 3% is too little to be sure of.
+
+On the same code, `mimalloc` 3.3.2 takes 12% less time than musl's allocator under all six and its peak RSS is 13%
+higher. Under Ofcom it takes 2% less time, which one run of each can't tell from chance, and its peak RSS is 7%
+higher. Version 3.7.2 was not measured on the whole film. On 12 cuts of 20 to 23 s from it, under all six rule sets, a
+build with 3.7.2 took 10.5% less time than the same code with musl's allocator, and its peak memory was 4.8% higher in
+the median (two rounds on 2026-12-27). Both of those had older code, from shortly after version 0.7.0.
+
+In these runs, Ofcom was within the 15 minutes of
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) with either allocator, and all six
+were not. With musl's allocator Ofcom had only 29 s to spare, so one run can't show that it always stays within them.
+
+A build of the same program code without the changes of the two issues ran once on 2026-12-26 with all six rule sets.
+It had `mimalloc` 3.3.2 with the same settings, so it can be compared with the last row above. The JSON and HTML
+reports are the same byte for byte. The steps, read from the processor time and the memory of the program four times a
+second:
+
+| Step, all six rule sets, both with `mimalloc` 3.3.2 | Elapsed before | After | CPU time before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Until the analysis starts | 7.0 s | 1.3 s | 7 s | 7 s |
+| First pass | 927 s | 937 s | 18,455 s | 18,433 s |
+| Detailed replay | 79 s | 80 s | 1,482 s | 1,496 s |
+| Missing still frames are read again | 8.1 s | 2.5 s | 69 s | 18 s |
+| Pixels are counted for the marked pictures | 5.2 s | 5.2 s | 55 s | 57 s |
+| Last look at the file, and the reports | 8.9 s | 9.1 s | 13 s | 12 s |
+| Whole check | 1,035 s | 1,035 s | 20,081 s | 20,024 s |
+
+The start and the second reading of still frames together got 11 s shorter. The first pass took 10 s longer. Its CPU
+time is nearly the same in total, but not at the same places in the film. This is one run of each build, so it can't
+show how much the two changes save in the whole check:
+
+- After three minutes the later run was 11.6 s ahead. About half of that came from the shorter start. The other half
+  came while the processor ran at a higher clock, 3.9 GHz on the performance cores in the first minute against 3.1. The
+  earlier run started on a busier and warmer machine, so this half is no gain from the changes.
+- Between about minutes 5 and 15 the later run fell 16 s behind that, at the same clock. About 12 s of it go with fewer
+  cores at work, 19.6 against 20.0, and about 4 s with some 80 core-s more CPU time for the same part of the film. Other
+  programs were first seen beside the later run in minute 5, and some ran beside the earlier run too. How much processor
+  time they took in these minutes was not recorded. They may be the cause, but that is not proven, and more work from
+  the changes themselves can't be ruled out.
+- The fingerprint that now runs beside the first pass hashes the file twice more. That is about 15 core-s by
+  calculation, and it is part of the CPU time of the first pass.
+
+The last step did not get shorter, although the last look at the file did. That look ended about 7 s before the check,
+and the rest was writing the HTML report of 6.0 GB, which takes about as long as the whole step did before.
+
 ### Reproducing the full Dominion measurements
 
 To reproduce the 1080p *Dominion* timings anchored at
@@ -407,6 +478,22 @@ and verify byte-identical reports on a Linux machine:
    concurrent builds or tests. Warm the OS page cache once
    (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk
    seek latency does not distort the first run.
+
+   Record the clock for the whole run as well: once a second the mean of
+   `/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq`, separately for the 8 performance cores and the
+   16 efficient cores. The Core Ultra 9 285 machine may draw 65 W on average over 56 seconds and more than
+   twice that for moments. Linux shows two sets of limits in `/sys/class/powercap/`, and the lower one
+   counts: on this machine 65 W in `intel-rapl-mmio:0` against 200 W in `intel-rapl:0`. The processor states
+   up to 5.6 and 4.7 GHz for the two kinds of cores. In a minute with all 24 already busy with other work
+   they ran at a median of 3.3 and 3.4 GHz, at 86 °C and without thermal throttling (2026-12-26). The power
+   itself was not measured. Two things to expect:
+
+   - A short run can profit from a high clock at first, and so can whichever program runs first. Load the
+     machine for a minute right before the first run that counts, and use the ABBA order of
+     [Performance engineering](agents/performance-engineering.md).
+   - Over a long video, more cores at work share the same power, so each can run at a lower clock. Filling
+     idle cores can still save much time, but less than the number of cores suggests. Compare the elapsed
+     time and the instructions. Core-seconds also rise when the clock falls.
 
 4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
    outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
@@ -540,7 +627,9 @@ in memory. Two runs of each in turn, and the mean of the elapsed time in seconds
 | ProRes 422, 80 MB, 5 s | 24 | 1.51 | 1.30 | 16.4 | 16.6 |
 
 The JSON and HTML reports and the exit codes are the same, and the peak memory rises by about 1%. The
-whole film was not run for this change.
+whole film ran with this change only together with others, above all that of
+[issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097)
+([the steps](#full-dominion-before-version-100)).
 
 Where the time goes for the film, from when the program opens the file, seen with `strace`, which makes
 each run a little longer. In seconds, again the mean of two runs:
@@ -2331,6 +2420,15 @@ analysis is the second count for the marks. A film has the same number of marks 
 by the time for one image, the 4,717 of the film report above take an estimated 430 to 630 s at the
 old level and about 20 s at the new one. No feature film was measured.
 
+In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
+pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
+decoder and another analysis would raise the most memory held, and after it nothing is left that could
+run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, the
+last frame of that failure normally needs no reading of its own
+([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
+missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
+read again.
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same
@@ -2460,6 +2558,35 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `decode_threads <= 5` on 24 cores (never push total runnable threads
     past physical cores) and keep teardown synchronous unless `Analyzer::finish` drop itself exceeds
     `1 s`.
+
+* **Counting the marked pictures of the HTML report side by side (tried in
+  [#1053](https://github.com/martinfrancois/seizurecheck/issues/1053), not kept).**
+  * *Tried:* The second count of [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)
+    takes one stretch of frames after the other, with all rule sets in one analysis. One trial counted
+    up to three stretches at once, one gave each rule set an analysis of its own, one did both. Each
+    analysis got as many threads as the whole check.
+  * *Measured outcome:* Three passages of films with all six rule sets on 16 reserved threads, the
+    median of two runs that took turns. The JSON and HTML reports were the same.
+
+    | Whole run | 1080p, 824 frames, failures far apart | 1080p, 812 frames, failures close together | 1280 x 534, 227 frames, one stretch |
+    | --- | ---: | ---: | ---: |
+    | As it is | 6.57 s, 60 core-s | 11.50 s, 111 core-s | 4.18 s, 37 core-s |
+    | Stretches at once | 5.74 s, 62 core-s | 11.38 s, 120 core-s | 4.13 s, 38 core-s |
+    | Rule sets at once | 6.43 s, 63 core-s | 12.54 s, 143 core-s | 4.58 s, 49 core-s |
+    | Both | 5.71 s, 64 core-s | 12.01 s, 144 core-s | 4.42 s, 49 core-s |
+
+    The second count itself takes 2.0 to 4.7 s of these runs. It is limited to three failures of each
+    rule set, so its cost doesn't grow with the length of the video. No whole film was measured.
+    Stretches at once gained 0.83 s on one passage and at most 0.12 s on the others. They held at most
+    2% more memory.
+  * *Root cause:* Stretches that overlap are joined, so failures that lie close together leave one
+    long stretch that takes most of the time. Within it WCAG 2.3.1 alone takes as long as all rule
+    sets together, and the others repeat work that one analysis shares.
+  * *Why not kept:* Only a short check whose failures lie far apart ends sooner. For that, each
+    stretch would start its own threads and decoder, the memory estimate would have to cover up to
+    three of them, and one that couldn't start would have to be counted again alone.
+  * *Revisit criteria:* If the second count can read several frames in one batch as the first one
+    does, or can start while the first one still runs.
 
 ### Y'CbCr conversion and photometry
 
@@ -2695,6 +2822,49 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* When a level with 256-bit vectors becomes the baseline, or for content where nearly
     every pixel turns in every frame and the detection leads the profile.
 
+* **One shared table of places for the flash maps, and one shared read of the starts.**
+  * *Tried:* On top of [#1079](https://github.com/martinfrancois/seizurecheck/pull/1079), looked up the
+    place of a block on the map in a table, and read the starts once for all maps that share a counter
+    ([#1082](https://github.com/martinfrancois/seizurecheck/issues/1082)).
+  * *Measured outcome:* No gain that stands out from the spread, on two passages of a feature film in HD
+    (818 and 542 frames), all six rule sets, both reports, 24 threads on 8 reserved processors. #1079
+    took 95.4% and 98.0% of the processor time of version 0.7.0, and with this change 95.6% and 98.4%
+    (medians of four pairs). Together with the change of the next entry it took 99.9% and 100.5% of
+    #1079 (medians of six pairs, single pairs 88.6% to 112.1%). A gain below about 1% could be hidden.
+    For 77 frames Callgrind counted 0.30 thousand million instructions for the maps, against 0.29 before.
+  * *Root cause:* The estimate came from timing that step alone, 24 ns a block against 4 to 7 ns, and
+    did not hold in the whole program. The maps need as many instructions as before.
+  * *Revisit criteria:* Only with a change that lowers the instructions of the maps in a whole run. They
+    were about 0.5% of all instructions here, and 2.4% of the processor time over ten one-minute passages.
+
+* **A function of its own for the loop that joins three colour planes into pixels.**
+  * *Tried:* The Callgrind totals of two programs differed by about 1 thousand million instructions, and
+    the loop `dst[i] = [now_r[i], now_g[i], now_b[i]]`, which keeps the last frames of a batch, seemed to
+    be the cause. Moved it out of the large closure around it, on top of #1079.
+  * *Measured outcome:* 100.4% and 100.3% of the processor time of #1079 on the same two passages (single
+    pairs 90.5% to 110.4%).
+  * *Root cause:* The loop did not cause the difference. With several threads the frames are grouped
+    differently from run to run, and one and the same program counted 53.5 to 55.1 thousand million.
+    Compare single functions, or totals of runs with one thread.
+  * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
+
+* **Skipping the cells of moving flashes on frames that cannot need them.**
+  * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
+    keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
+    core-seconds.
+  * *Measured outcome:* On four other, shorter passages (502 to 818 frames), the rules on the whole frame
+    need the cells on 0.2% to 1% of the frames of the two calm ones, and on up to 15% of the frames of the
+    others. Two counts are read by rules that measure in a window. One needs the cells on 81% to 100% of
+    the frames of all four, the other on 2% and 5% of the calm frames and on over 90% of the others. The
+    saving was estimated, not measured, at under 0.5% of the processor time.
+  * *Root cause:* Only the exact total of the changed pixels shows that a frame does not need the cells.
+    Getting that total is most of the work of the function that fills the cells from the changed words
+    (about 9.4 of the 27.7 core-seconds). A limit that costs almost nothing, 64 pixels for each word with
+    a change, still lets 54% to 100% of the frames through for one of the counts of the whole frame. It
+    was not counted fully for all of them.
+  * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
+    rules ask for on most frames.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
@@ -2800,6 +2970,51 @@ future work does not repeat dead ends unless the listed assumptions change.
     `ITU-R`/`NHK`-only runs without `WCAG`). Only revisit WCAG deferral if exact local settlement
     guarantees `max_uncert == 0` with zero disk replay.
 
+* **Finer steps for the limit of the quick red check (tried in
+  [#1072](https://github.com/martinfrancois/seizurecheck/issues/1072), not kept).**
+  * *Tried:* The quick check compares a block of 64 pixels with one limit, rounded up to one of 16
+    steps (`Q_BUCKETS`), in the range that matters most by up to half. The trial had 89 steps, eight
+    for each doubling, so that fewer pixels go on to the slower check, `filter_nonred_one_soa`.
+  * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 300
+    frames each, every 48th row). The pixels left fell from 61% to 40% and from 40% to 18%, and the
+    blocks with more than 4 pixels left from 73% to 59% and from 49% to 30%. The slower check takes
+    2.1 of 62 to 67 core-milliseconds a frame, so the blocks promised 0.6% to 1.2% of the time.
+  * *Measured outcome:* All six rule sets, musl release builds that differ in this change alone. The
+    base was commit 8154e494 with the changes then waiting for 1.0.0. Callgrind counted 98.43 to
+    98.30 billion instructions (-0.13%) and 85.06 to 84.73 billion (-0.39%) on 152 frames of each
+    passage with 24 threads. Four runs of each program that took turns on 16 threads gave a paired
+    difference in processor time of -0.9% (from -9.0% to +2.0%) on 818 frames and +0.7% (from -1.2%
+    to +1.2%) on 804 frames, so no gain shows. Four other clips gave -1.6%, 0.0%, +0.7% and +1.0%.
+    The JSON reports of the last run of each program were the same.
+  * *Root cause:* Far more blocks go on in the program than in the simulation: 95% and 98% of the
+    checked blocks before, 93% and 92% after, where the simulation had 78% and 55% before. Why they
+    differ was not found. The slower check reads all 64 pixels unless at most 4 are left in each
+    half of the block, and its cost per call fell by under 2%. The quick check itself got 2.5% and
+    8% dearer.
+  * *Revisit criteria:* When a simulation reproduces the program's 95% and 98%, or with a limit for
+    each 16 pixels.
+
+* **One check of the red share for a batch of frames (bounded, not built).**
+  * *Idea:* Keep the least red and the most green and blue of each pixel over the frames of a batch,
+    and check the red share once for all of them where no frame shows a saturated red. Exact, without
+    a second reading of the file.
+  * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 360
+    frames each, every 24th row). Over 4, 8 and 20 frames the check settles 90%, 84% and 73% of the
+    pixels in the first passage, and 62%, 43% and 22% in the second. Of the blocks of 64 pixels it
+    settles 37% and 7% over 20 frames.
+  * *Root cause:* Red, green and blue reach their extremes in different frames, so the combined
+    colour is less red than any that was shown. The passage where red costs most gains least.
+  * *Revisit criteria:* With a cheap bound of the share itself for each frame, not of its three
+    parts.
+
+* **Merging the red work of rule sets that share a formula (looked for, none found).**
+  * *Outcome:* WCAG, ITU-R and NHK/JBA already share one red share on every frame. Ofcom and ISO
+    share another, which is put off
+    ([ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md)). The Trace Center
+    2024 proposal follows none. The check of single channels already reads both photometric models at
+    once.
+  * *Revisit criteria:* When Ofcom's and ISO's red share has to be followed on every frame too.
+
 ### Pattern scanning, probing and compaction
 
 #### Mathematically unsound approaches and theoretical dead ends (not shipped)
@@ -2833,7 +3048,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     but breaks regularity at relaxed `C' = 11.15` (0% coverage, false negative). Moreover, because
     of the concave EOTF ratio across RGB, a `20 cd/m²` edge in one photometry only guarantees an
     `11.15–11.7 cd/m²` edge in the other (`9.13 cd/m²` at super-white `255`).
-  * *Revisit criteria:* Only zero-relaxation edge-count-only domination on identical-EOTF pairings
+  * *Revisit criteria:* For an edge count alone, see the scan that clears line groups further down.
+    Otherwise only zero-relaxation edge-count-only domination on identical-EOTF pairings
     (or dark `max_rgb <= 142` subsets, though line-wide dark-group skipping also regressed in
     practice because a single bright pixel disqualifies a 1,920-px line).
 
@@ -2844,6 +3060,28 @@ future work does not repeat dead ends unless the listed assumptions change.
     tracking over `prev_q` would add `+720 GB` of frame reads across the 2-hour film while a single
     moving block invalidates an entire 1,920-px row group.
   * *Revisit criteria:* Only for synthetic/screen-capture content with large stationary regions.
+
+* **One scan that clears line groups for both photometric models, or for several frames (bounded,
+  not built).**
+  * *Idea:* Count edges only. A group of 16 lines with too few edges for a pattern at 11.15 cd/m2
+    has too few at 20 cd/m2 under either photometric model, except above nominal white, where the
+    bound is 9.13 cd/m2. Regularity plays no part in a count, so the counterexample to the relaxed
+    probing above does not apply. A group with too few edges in the extremes of several frames has
+    too few in each of them.
+  * *Bound:* A count on the luma of two calm passages of a feature film (104 frames each, 1080p).
+    Range over rows, columns and the two diagonals, in % of the groups:
+
+    | Scan | Passage 1 | Passage 2 |
+    | --- | ---: | ---: |
+    | One frame, one model | 15 to 53 | 56 to 78 |
+    | One frame, both models | 5 to 46 | 22 to 58 |
+    | 4 frames together | 7 to 47 | 36 to 64 |
+    | 8 frames together | 5 to 43 | 20 to 49 |
+
+  * *Root cause:* The scan for both models comes on top of the two exact ones and clears at most
+    58% of their groups in any direction. The groups that a scan of several frames clears have few
+    edges and are the cheap ones, so little time is left to gain. How little was not measured.
+  * *Revisit criteria:* If scanning a group without edges ever costs as much as one with many.
 
 #### Scanning, tile layout and `EdgeQ` representation
 
@@ -2978,6 +3216,50 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `strong_line_ub` O(1) zero-load ALU and keep `#3B` strictly pre-probe
     at `<= 600` candidate lines.
 
+* **Another quarter of the lines before the last one, and all lines at once where the half has many
+  candidates.**
+  * *Counted, not built:* On ten passages of a feature film (15,174 frames, all six rule sets, 631
+    core-seconds of stripe search) half of the lines wasn't enough in 5,292 of 26,097 searches. (a)
+    A tighter bound after another quarter of the lines settles 1,886 of these. (b) Whether to read
+    all lines at once was decided by the number of candidates in the half, before they are probed.
+  * *Outcome:* (a) saves at most 13.2 core-seconds (2.1%), before the cost of a third pass. 112 of
+    its 1,886 searches need no further line, only the tighter bound. (b) saves at most 5.6 (0.9%):
+    the best threshold catches 37% of the searches that need all lines, and 544 that don't.
+  * *Root cause:* (a) The searches it settles are the cheap ones, which need no map. (b) Busy frames
+    have many candidates whether they hold patterns or not.
+  * *Revisit criteria:* Only with a sign that tells the two kinds of frame apart before the half is
+    probed.
+
+* **The missing lines only through the tiles that are still open.**
+  * *Counted, not built:* Where half of the lines isn't enough, the search would read the others
+    only beside the tiles that can still change the result, and stop once a bound shows that the
+    area stays under the limit. Counted on the same ten passages. In 5,292 searches the other lines
+    and the map after them take 203 core-seconds. The bound was timed in a separate program at 1.7
+    ms for a 1080p frame, without drawing the bit planes it needs, so a real one costs more.
+  * *Outcome:* Without any cost, at most 43 core-seconds can be saved with whole lines, and 69 with
+    only the parts inside the tiles. The other searches need the exact area for the report, or don't
+    settle. The table shows what is left with the cost of the bound, by the width over which the
+    lines are read. A rule chooses how many tiles to open. It was fitted on nine passages and
+    applied to the tenth. The lower figure of a range reads parts of lines again where the rule
+    fails, the higher one doesn't. The count takes for granted that the bound can prove every area
+    that stays under the limit, so the figures are rather too high.
+
+    | Width | Bound | Core-seconds saved |
+    | --- | ---: | ---: |
+    | Only the tiles | 1.7 ms | 20 to 28 |
+    | Only the tiles | 2.2 ms | 13 to 21 |
+    | Twice the tiles | 1.7 ms | 9 to 12 |
+    | Twice the tiles | 2.2 ms | 6 to 7 |
+    | Three times the tiles | 1.7 ms | 2 at most, or a loss |
+    | Whole lines | 1.5 ms | 7 |
+    | Whole lines | 2 ms | 0 |
+
+  * *Root cause:* A chain usually can't be recognised inside one tile of 16 pixels, so the lines
+    have to be read beside it too, and the bound uses up much of what is saved. The width that is
+    needed was not measured. At twice the tiles less than 2% of the search is saved.
+  * *Revisit criteria:* If the bound takes well under 1 ms at 1080p, or if a measurement shows that
+    hardly more than the tiles themselves has to be read.
+
 * **Reordering `'bucket_probe_q` / `'bucket_all4` away from descending-edge-count-first.**
   * *Tried:* Replaced descending-edge-count buckets with 4 spatial-order buckets, cheap-first order,
     or 16-line band-averaged buckets.
@@ -3007,6 +3289,47 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 #### Compaction and detailed frame-map construction
 
+* **Keeping the places of the strong chains from the search for the drawing of the planes.**
+  * *Counted, not built:* The search finds a chain with enough pairs, a strong one, and the drawing
+    then looks for it again. On three cuts of a feature film (two of them busy, 196 core-seconds of
+    search) drawing the strong chains took 19.4 core-seconds:
+
+    | What was drawn | Core-seconds |
+    | --- | ---: |
+    | Lines whose strong chains the search had found | 2.2 |
+    | Lines that the search never read, because it stops once the area is over the limit | 5.1 |
+    | Lines of very full frames, where strong and weak chains are drawn in one pass | 10.4 |
+    | Everything else | 1.7 |
+
+  * *Outcome:* At most 2.2 core-seconds (1%) could be saved, before the cost of keeping the places.
+  * *Root cause:* Drawing costs most where the search stopped early or never ran.
+  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+
+* **Drawing the weak chains only in the tiles that stay.**
+  * *Tried:* The weak chains, those with too few pairs to be a pattern, only show whether a tile is
+    a checkerboard. They are drawn in every tile with stripes once all stripes together are over the
+    area limit. The trial (#1086) ran the tests of each tile on the strong chains first, and drew
+    the weak ones only where the tile stayed.
+  * *Outcome:* Reports the same on nine clips, and no gain shown. Two sampling profiles of each
+    program on passages of one minute of a feature film, 1080p with 6 threads: on a busy passage the
+    pattern search took 351 and 363 core-seconds before, 357 and 347 in the trial, on a calm one 46
+    and 39 before, 44 and 40 in the trial. Two profiles of the same program differ by more than the
+    means of the two programs do. In both pairs the tests of the tiles took about 7.5 core-seconds
+    more on the busy passage, and counting the fine pixels, which the program does today outside the
+    frames drawn in one pass, 3.9 less.
+  * *Root cause:* The trial tests a tile up to three times: before the weak chains, after them and
+    for the map. That uses up about what the drawing and the counting save.
+  * *Revisit criteria:* If the map can take over the first tests of a tile.
+
+* **The exact area only for the frames of a run that can be its largest.**
+  * *Counted, not built:* In a run of frames whose uncounted patterns are over the limit, the report
+    needs the largest area alone. On ten passages of a feature film (631 core-seconds of search) a
+    bound for the other frames could save at most 28.9 core-seconds.
+  * *Outcome:* About 15 (2.4%) are left after the lines that the search doesn't read today (9), the
+    frames that still need the exact area (4) and the bound itself (1 to 2).
+  * *Root cause:* Such a run needs all lines for its bound, and the search stops before that today.
+  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+
 * **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
   4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
   and `rm_q_covers_crit_for_clone`.**
@@ -3025,8 +3348,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     intersect ~70% of diagonals; splitting pays two edge passes, turns write-only weak fills into
     read-modify-write loops (`if target[p] < 32768`), and re-enables Stage-1 diagonal backfill.
   * *Revisit criteria:* Keep 1-pass `AllWithFineMask` fused across all 4 directions when
-    `single_pass_all == true`, keep `prune_weak_if_not_exceeds` strictly to O(1) `!exceeds(upper_fine)`,
-    and keep `probe_and_write_compact_chains_q <= 3 KiB`.
+    `single_pass_all == true`, and keep `probe_and_write_compact_chains_q <= 3 KiB`. Outside of these
+    frames the program does count with `count_tile_fine_pixels` before it draws the weak chains.
 
 * **Dirty-span/dirty-tile scatter-clearing, per-sample `cur_col / tile_side` tracking, and `w_len = 1`
   Boyer-Moore probing in `Chains::detailed`.**
@@ -3186,6 +3509,29 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `wf || tg` parallel inside `p1b`, keep `RED_P1B_PAR_THRESHOLD = 65_536`
     with coarse `run`/`run_scratch`, and do not add extra nested `bands.join` layers inside `p1b`.
 
+* **Keeping a pattern search out of an unfinished share of a batch.**
+  * *Tried:* A thread that waits for the rest of a batch can pick up a pattern search of about 43 ms, and
+    the batch then waits for that thread. In the trial each thread counted the shares it was in. It put
+    a search aside that it came across inside a share, and the first thread outside any share took it
+    ([#1088](https://github.com/martinfrancois/seizurecheck/issues/1088)).
+  * *Measured outcome:* 35.31 s against 35.64 s (-0.9%) for the first pass of three one-minute passages
+    of a feature film in HD, all six rule sets, both reports, 24 threads, in a glibc build (the released
+    Linux program uses musl). The three rounds of each program overlap: 35.27, 35.96 and 35.71 s before,
+    35.74, 35.13 and 35.06 s after. Processor time rose from 690 to 694 s. The idle time of all threads
+    fell from 165.2 to 153.5 s. Of that, the time a batch waited for a share held up by a search fell from
+    18.1 to 10.8 s, and the time in which the thread that puts the batches together sat in a search rose
+    from 13.7 to 16.1 s. Together that is 15% of what the two could have brought at most. The trial was to
+    go on only from a third.
+  * *Root cause:* The estimate rested on the calls found on the stack below a search. Such entries can be
+    left over from earlier calls, and the changed program shows them as often as before. A power limit
+    may also have taken a part of the gain: when one more thread gets busy, the clock of the others can
+    fall, so that thread brings less than its own work, but still something. The clock was not recorded in
+    this trial. See the paragraph on the clock in
+    [Reproducing the full Dominion measurements](#reproducing-the-full-dominion-measurements).
+  * *Revisit criteria:* A count inside the program, not from the stack, that shows how long a batch waits
+    for a search. Compare the elapsed time and the instructions. Core-seconds also rise when the clock
+    falls.
+
 ### Batching, memory and cache architecture
 
 * **Raising `ALL6_MAX_BATCH_FRAMES` past the L2 / temporal-staleness sweet spot (`k = 12` pre-bit-sliced;
@@ -3333,6 +3679,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
+  * *Such a redesign of the pattern scan alone (not built):* a rough guess, not a measurement, is 1%
+    to 2% of a calm frame on the Core Ultra 9 285, if only its 8 P-cores gain and its 16 E-cores
+    don't.
 
 * **Breaking branchless `u16` SIMD max-finding and fused mask-packing consolidation on baseline SSE2.**
   * *Tried:* Replaced a `u16` representation that lowered to branchless SSE2 maximum-finding, and

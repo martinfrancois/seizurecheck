@@ -64,8 +64,9 @@ video has to change.
 
 ### Consequences
 
-* Good, because a check of the first ten seconds of a film of 4.6 GB takes about 9 s instead of
-  15 on 24 and on 4 threads. Nearly all of that time is the fingerprint.
+* Good, because a check of the first ten seconds of a film of 4.6 GB takes 8.5 s instead of
+  14.6 on 24 threads. On 4 threads, timed with `strace`, it takes 9.6 s instead of 15.0. Nearly all of
+  that time is the fingerprint.
 * Good, because nothing that opens or reads the video changes, so no reader can be forgotten.
 * Bad, because the processor hashes the file four times instead of twice, about 3 to 3.5
   core-seconds more for each GB. Where checks run side by side and keep every processor busy, or an

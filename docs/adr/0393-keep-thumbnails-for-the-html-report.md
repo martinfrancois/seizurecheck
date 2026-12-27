@@ -10,6 +10,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md): the last frame of a flash failure is kept too, under the same limit.
 
+Narrowed by [ADR 0671](0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md): so is the last frame of a pattern failure that the detailed replay finds.
+
 ## Context and Problem Statement
 
 The CLI needs the first picture of each failure. Retaining full pictures

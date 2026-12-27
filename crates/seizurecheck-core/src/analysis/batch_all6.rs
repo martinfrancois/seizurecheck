@@ -7986,10 +7986,10 @@ impl Analyzer {
         for (photometry, ranges) in ready_block_ranges {
             self.photometries[photometry].recycle_block_ranges(ranges);
         }
-        if let Some((oldest, frames)) = win_replayed
+        if let Some((oldest, _)) = win_replayed
             && let Some(w) = sync_window
         {
-            win_captures = self.drain_ledger_capturing(&w.pictures, oldest, frames);
+            win_captures = self.drain_ledger_capturing(&w.pictures, oldest);
         } else if had_recycled {
             if let Some(w) = window.filter(|w| w.budget > 0 && !w.pictures.is_empty())
                 && let Some(timeline) = self.timeline.as_ref()
@@ -7997,8 +7997,7 @@ impl Analyzer {
                 && let Ok(buffered) = u32::try_from(w.pictures.len())
                 && let Some(earlier) = committed.min(timeline.frames()).checked_sub(buffered)
             {
-                let frames = committed.min(timeline.frames());
-                win_captures = self.drain_ledger_capturing(&w.pictures, earlier + 1, frames);
+                win_captures = self.drain_ledger_capturing(&w.pictures, earlier + 1);
             } else {
                 self.drain_ledger();
             }

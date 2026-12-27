@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A failure shows its first and its last frame
 
+Narrowed by [ADR 0671](0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md): the replay of the patterns hands out the last frame of a pattern failure, and the second reading stays for a frame that is still missing.
+
 ## Context and Problem Statement
 
 The HTML report showed one still per failure, its first frame

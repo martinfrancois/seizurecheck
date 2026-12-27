@@ -641,9 +641,12 @@ The program:
   asked for that takes the room of the summary is removed, and the rest of the summary is written
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393, ADR 0397,
-  ADR 0454 and ADR 0511
+  ADR 0454, ADR 0511 and ADR 0671
 - [ADR 0454](adr/0454-a-failure-shows-its-first-and-its-last-frame.md): a failure shows its first
-  frame and, when it lasts more than one frame, its last frame, each captioned with which it is
+  frame and, when it lasts more than one frame, its last frame, each captioned with which it is,
+  narrowed by ADR 0671
+- [ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md): the replay of
+  the patterns hands out the last frame of a pattern failure for its still frame
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
   frames before it, or says why it does not
@@ -655,7 +658,7 @@ The program:
 - [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md): the still frames of
   the HTML report are compressed at the fast level of the `png` crate
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
-  retains for the HTML report, narrowed by ADR 0454.
+  retains for the HTML report, narrowed by ADR 0454 and ADR 0671.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
   progress when it discovers more work during analysis, narrowed by ADR 0520
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
