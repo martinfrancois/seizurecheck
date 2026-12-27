@@ -123,6 +123,17 @@ impl Bounds {
             bottom: self.bottom.max(other.bottom),
         }
     }
+
+    /// The rectangle both hold, if they share a pixel.
+    pub(crate) fn intersection(self, other: Self) -> Option<Self> {
+        let shared = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (shared.left < shared.right && shared.top < shared.bottom).then_some(shared)
+    }
 }
 
 /// The lenient readings of a pixel's runs that change which pixels are over

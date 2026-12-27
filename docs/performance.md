@@ -2974,6 +2974,31 @@ Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 t
 10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
 memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
+### Rectangles near the limit of extended flashing
+
+A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
+the rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that
+the warning counts as near the limit. Of a frame that can only join the open warning it reads only the
+pixels outside of the rectangle that this warning has already, unless another reading needs them all. The
+comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27 release builds with glibc of
+7ba44d08a and of an earlier version of this change, which reads the same pixels, checked clips of the [real
+footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on one runner, in turn, ten
+times each, with all six rule sets, `--threads 24 --memory 8GB` and both reports. Processor time is user and
+system time together, here the median of the ten runs. The share is the median of the ten pairs, with the
+lowest and the highest, so it can differ a little from the share of the two medians.
+
+| Clip | Before | After | After as a share of before |
+| --- | ---: | ---: | ---: |
+| `big-buck-bunny-fast-cuts-1080p30.mp4`, three times in a row | 64.25 s | 63.29 s | 98.4% (97.5 to 99.5) |
+| `tears-of-steel-bridge-daylight.mov` | 11.56 s | 11.49 s | 98.7% (96.9 to 101.4) |
+| `tears-of-steel-dark-interior.mov`, three times in a row | 24.74 s | 24.48 s | 99.0% (98.7 to 99.3) |
+| `sintel-cave-dark.mkv` | 7.38 s | 7.32 s | 99.2% (97.6 to 100.1) |
+| `tears-of-steel-street-pan.mov`, three times in a row | 49.76 s | 50.61 s | 100.7% (97.5 to 105.4) |
+
+The median is 0.8% to 1.6% lower on four clips. On two of them, and on the street pan, whose median is 0.7%
+higher, the spread reaches past 100%. The reports and exit codes of all runs were the same byte for byte,
+also with 1 and 4 threads.
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same
@@ -3434,6 +3459,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     was not counted fully for all of them.
   * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
     rules ask for on most frames.
+
+* **Counting the outer blocks of a rectangle back one by one.**
+  * *Tried:* A rectangle alone no longer started the running counts of a group. The search went from the
+    outside in and counted each block it met back to its frame.
+  * *Measured outcome:* On 2026-12-27, against 7ba44d08a with 24 threads and all six rule sets, the medians
+    of twelve pairs were 99.8% to 102.1% of the processor time on the five clips of
+    [the table for these rectangles](#rectangles-near-the-limit-of-extended-flashing), each played once, with
+    the same reports.
+  * *Root cause:* Counting a block back costs more than stepping its running count, and most groups ask
+    for the rectangle in many of their frames.
+  * *Revisit criteria:* Only where few frames of a group need a rectangle.
 
 ### Red flash and lazy red share
 

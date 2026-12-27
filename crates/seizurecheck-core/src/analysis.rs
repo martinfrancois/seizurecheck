@@ -447,6 +447,10 @@ pub struct Analyzer {
     /// without the spill (test observation only).
     #[cfg(test)]
     pub(crate) whole_snapshots_asked_for: usize,
+    /// How many rectangles near a limit the batches of all rule sets asked for only outside of
+    /// those a warning has already (test observation only).
+    #[cfg(test)]
+    pub(crate) bounds_asked_for_in_part: usize,
     /// Largest single-standard band batch committed through production `run_band_batch`
     /// (test observation only).
     #[cfg(test)]

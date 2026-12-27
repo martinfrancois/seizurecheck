@@ -8,7 +8,7 @@ use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::tally::{CountFound, PixelsPerCount};
 use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, PACING_FRAMES, RunReadings};
-use crate::flash::extended::{ExtendedFlashingState, Near};
+use crate::flash::extended::{BoundsNeeded, ExtendedFlashingState, Near};
 use crate::flash::in_view::LargeInView;
 use crate::flash::moving::MovingFlashState;
 use crate::flash::moving_count::{Finder, Moment, MovingFlashes, Part};
@@ -596,6 +596,47 @@ impl RuleState {
         }
     }
 
+    /// Whether a frame is near the limit of the warning for extended flashing of the flashes at
+    /// `kinds[kind_index]`, whose counter has `hist_totals` pixels with each number of runs or
+    /// more.
+    fn is_near(&self, kind_index: usize, hist_totals: &[u64; 12], frame_pixels: u64) -> bool {
+        self.extended[kind_index].as_ref().is_some_and(|extended| {
+            let rule = extended.rule();
+            rule.is_near(
+                &self.rule_set.luminance_flash.area,
+                hist_totals[runs_over(rule.near_limit()) - 1],
+                hist_totals[self.runs_over_the_flash_limit() - 1],
+                self.region_pixels(frame_pixels),
+            )
+        })
+    }
+
+    /// Adds to `needed` what the warnings of this rule set for extended flashing need
+    /// to know of the bounds of the next `frames`, which the counter at `counting_idx` counted.
+    pub(super) fn add_bounds_needed(
+        &self,
+        counting_idx: usize,
+        counting_for: &[usize],
+        frames: &[(FrameTime, [u64; 12])],
+        frame_pixels: u64,
+        needed: &mut [BoundsNeeded],
+    ) {
+        for (kind_index, state) in self.kinds.iter().enumerate() {
+            let Some(extended) = &self.extended[kind_index] else {
+                continue;
+            };
+            if counting_for[state.counting] != counting_idx {
+                continue;
+            }
+            let near = frames.iter().map(|&(at, ref hist_totals)| {
+                (at, self.is_near(kind_index, hist_totals, frame_pixels))
+            });
+            for (needed, also) in needed.iter_mut().zip(extended.bounds_needed(near)) {
+                *needed = needed.and(also);
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -630,19 +671,11 @@ impl RuleState {
             if !reads(&self.kinds[kind_index]) {
                 continue;
             }
-            let flash = &self.rule_set.luminance_flash;
-            let region_pixels = self.region_pixels(frame_pixels);
+            let is_near = self.is_near(kind_index, hist_totals, frame_pixels);
             if let Some(extended) = &mut self.extended[kind_index] {
-                let rule = extended.rule();
-                let runs = runs_over(rule.near_limit());
-                let near = if rule.is_near(
-                    &flash.area,
-                    hist_totals[runs - 1],
-                    hist_totals[fail_runs - 1],
-                    region_pixels,
-                ) {
+                let near = if is_near {
                     let area =
-                        near_area.expect("batch precomputed near area when the frame may be near");
+                        near_area.expect("batch precomputed near area when the frame is near");
                     area.bounds.map(|bounds| Near {
                         area_pixels: area.pixels,
                         bounds,

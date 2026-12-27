@@ -32,8 +32,33 @@ struct Moment {
     reported: bool,
 }
 
+/// What the warnings for extended flashing need to know of the bounds of a frame's flash area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundsNeeded {
+    /// Nothing: the frame is not near the limit.
+    Nothing,
+    /// The pixels outside of these bounds. Those inside are in the warning already, so their
+    /// bounds may be taken for the frame's own.
+    Outside(Bounds),
+    /// All.
+    All,
+}
+
+impl BoundsNeeded {
+    /// What two warnings need together.
+    pub(crate) fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Nothing, needed) | (needed, Self::Nothing) => needed,
+            (Self::Outside(one), Self::Outside(two)) => {
+                one.intersection(two).map_or(Self::All, Self::Outside)
+            }
+            _ => Self::All,
+        }
+    }
+}
+
 /// The extended flashing of one rule set, with the warnings found so far.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ExtendedFlashingState {
     rule: ExtendedFlashing,
     /// The pixels of the region the area limit is a share of.
@@ -84,6 +109,52 @@ impl ExtendedFlashingState {
         self.first.get_or_insert(begins);
         self.end_newest(begins, at.timestamp.time_base);
         self.recent.push_back(Moment { at, near, reported });
+    }
+
+    /// What the warnings need to know of the flash area of each of the next frames, given when
+    /// each begins and whether it is near the limit.
+    ///
+    /// A warning has the bounds around every frame near the limit of each span that drew it. A
+    /// span joins the open warning when its first such frame begins no later than one frame after
+    /// that warning's end. So a frame that begins no later than that can only ever get into the
+    /// open warning: every span that holds it starts with it or before it, and the end of a
+    /// warning never moves back. The bounds the open warning has today then add nothing to it.
+    ///
+    /// This takes every frame as one the result reports, as frames are not analysed in batches when
+    /// the result leaves some out.
+    pub(crate) fn bounds_needed(
+        &self,
+        frames: impl Iterator<Item = (FrameTime, bool)>,
+    ) -> Vec<BoundsNeeded> {
+        let Some(open) = self.open else {
+            return frames
+                .map(|(_, near)| {
+                    if near {
+                        BoundsNeeded::All
+                    } else {
+                        BoundsNeeded::Nothing
+                    }
+                })
+                .collect();
+        };
+        let mut ahead = self.clone();
+        frames
+            .map(|(at, near)| {
+                let of_frame = Near {
+                    area_pixels: 0,
+                    bounds: open.bounds,
+                };
+                ahead.track(at, near.then_some(of_frame), true);
+                let joins = ahead.open.is_some_and(|now| {
+                    now.start.frame == open.start.frame && at.frame <= now.end.frame + 1
+                });
+                match (near, joins) {
+                    (false, _) => BoundsNeeded::Nothing,
+                    (true, true) => BoundsNeeded::Outside(open.bounds),
+                    (true, false) => BoundsNeeded::All,
+                }
+            })
+            .collect()
     }
 
     /// Ends the video. Its last frame lasts until `end`, in ticks of the frames' time base, where
@@ -193,6 +264,80 @@ fn compare(ticks: i128, time_base: TimeBase, span: Interval) -> Ordering {
 mod tests {
     use super::*;
     use crate::frame::Timestamp;
+
+    /// Random runs of frames near the limits of two warnings that share the bounds of a frame. They
+    /// take them in full, or only where [`ExtendedFlashingState::bounds_needed`] asks for them,
+    /// group by group.
+    #[test]
+    fn a_warning_is_the_same_with_only_the_bounds_it_needs() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |limit: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state % u64::from(limit)).expect("below a limit of 32 bits")
+        };
+        let time_base = TimeBase::new(1, 25).expect("a time base");
+        let rule = ExtendedFlashing::of_clause("a clause");
+        let (mut outside, mut two_warnings) = (0, 0);
+        for _ in 0..400 {
+            let mut full = [(); 2].map(|()| ExtendedFlashingState::new(rule, 1_000));
+            let mut needed_only = full.clone();
+            let (mut frame, mut pts) = (0_u64, 0_i64);
+            // How many of 16 frames are near each limit. It changes, so that warnings end.
+            let mut shares = [(); 2].map(|()| 8 + below(9));
+            while frame < 900 {
+                let group: Vec<(FrameTime, Near, [bool; 2])> = (0..=below(20))
+                    .map(|_| {
+                        if below(75) == 0 {
+                            shares[below(2) as usize] = below(17);
+                        }
+                        let at = FrameTime {
+                            frame,
+                            timestamp: Timestamp { pts, time_base },
+                        };
+                        frame += 1;
+                        pts += if below(40) == 0 { 30 } else { 1 };
+                        let [left, top] = [0, 1].map(|_| below(1_000));
+                        let near = Near {
+                            area_pixels: u64::from(below(500)),
+                            bounds: Bounds {
+                                left,
+                                top,
+                                right: left + 1 + below(50),
+                                bottom: top + 1 + below(50),
+                            },
+                        };
+                        (at, near, shares.map(|share| below(16) < share))
+                    })
+                    .collect();
+                let [one, two] = [0, 1].map(|of| {
+                    needed_only[of].bounds_needed(group.iter().map(|&(at, _, is)| (at, is[of])))
+                });
+                for ((at, near, is_near), (one, two)) in
+                    group.into_iter().zip(one.into_iter().zip(two))
+                {
+                    let mut in_part = near;
+                    if let BoundsNeeded::Outside(known) = one.and(two) {
+                        outside += 1;
+                        in_part.bounds = near.bounds.union(known);
+                    }
+                    let states = full.iter_mut().zip(&mut needed_only);
+                    for ((full, needed_only), is_near) in states.zip(is_near) {
+                        full.track(at, is_near.then_some(near), true);
+                        needed_only.track(at, is_near.then_some(in_part), true);
+                    }
+                    assert_eq!(one.and(two) == BoundsNeeded::Nothing, is_near == [false; 2]);
+                }
+            }
+            for (full, needed_only) in full.into_iter().zip(needed_only) {
+                let expected = full.finish(None);
+                two_warnings += usize::from(expected.len() > 1);
+                assert_eq!(needed_only.finish(None), expected);
+            }
+        }
+        assert!(outside > 0 && two_warnings > 0, "{outside} {two_warnings}");
+    }
 
     /// Tracks frames that begin at the given tenths of a second, each near the limit on one
     /// pixel or not, and finishes the video.

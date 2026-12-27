@@ -218,6 +218,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
+use crate::flash::extended::BoundsNeeded;
 use crate::flash::map::{Grid, Started, Tally};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
@@ -643,6 +644,26 @@ struct BoundsSnapJob {
     target_frame: FrameNumber,
     target_wf: FrameNumber,
     is_near: bool,
+    needed: BoundsNeeded,
+}
+
+/// Adds a reading of bounds to those of its frame, which begin at `of_frame`. A reading of the same
+/// pixels takes over what this one needs, and its index comes back.
+fn add_bounds_job(
+    jobs: &mut Vec<BoundsSnapJob>,
+    of_frame: usize,
+    job: BoundsSnapJob,
+) -> Option<usize> {
+    let same = |other: &BoundsSnapJob| {
+        other.ci == job.ci && other.parent_ci == job.parent_ci && other.place == job.place
+    };
+    let Some(shared) = jobs[of_frame..].iter().position(same) else {
+        jobs.push(job);
+        return None;
+    };
+    let shared = of_frame + shared;
+    jobs[shared].needed = jobs[shared].needed.and(job.needed);
+    Some(shared)
 }
 
 type BandTierUndo = Vec<Vec<Vec<(u8, Vec<(u32, u32, u32)>)>>>;
@@ -1392,8 +1413,8 @@ impl Analyzer {
                 };
                 let stage = &self.countings[ci];
                 // Only compute `near_area` in Phase 1 on intermediate frames `0..k_safe - 1`;
-                // frame `k_safe - 1` computes `near_area` lazily in Phase 2 ONLY when `hist_total_at(np)`
-                // actually passes `near_area_may_matter`!
+                // frame `k_safe - 1` computes `near_area` lazily in Phase 2 ONLY when a warning
+                // needs it, see `near_bounds_needed`.
                 for (f, need) in need_near_area[bpos].iter_mut().enumerate().take(k_safe - 1) {
                     let step = f + 1;
                     *need = if step <= np {
@@ -6855,6 +6876,26 @@ impl Analyzer {
         let mut reuse_bounds_from_task: Vec<(usize, usize, bool, usize)> = Vec::new();
         let mut reuse_balance_pairs: Vec<(usize, usize, usize)> = Vec::new();
         let mut precomputed_all6: Vec<Vec<PrecomputedAll6Count>> = Vec::with_capacity(k);
+        let near_bounds_needed: Vec<Vec<BoundsNeeded>> = plan
+            .batch_counts
+            .iter()
+            .zip(&bpos_frame_stats)
+            .map(|(&ci, stats)| {
+                let frames: Vec<(FrameTime, [u64; 12])> = plan
+                    .frames
+                    .iter()
+                    .zip(stats)
+                    .map(|(fp, stat)| {
+                        let at = FrameTime {
+                            frame: fp.position,
+                            timestamp: fp.timestamp,
+                        };
+                        (at, stat.hist_totals)
+                    })
+                    .collect();
+                self.near_bounds_needed(ci, &counting_for, &frames)
+            })
+            .collect();
         for f in 0..k {
             let fp = &plan.frames[f];
             let number = fp.number;
@@ -6892,26 +6933,24 @@ impl Analyzer {
                 if let Some(np) = plan.near_place[bpos]
                     && (is_last_f || plan.spill_ok)
                 {
-                    let near_exceeds = self.near_area_may_matter(ci, active_near);
-                    if near_exceeds {
+                    let needed = near_bounds_needed[bpos][f];
+                    if needed != BoundsNeeded::Nothing {
                         if plan.spill_ok {
-                            if let Some(rel_idx) =
-                                bounds_jobs[frame_bounds_start..].iter().position(|j| {
-                                    j.ci == eff_ci && j.parent_ci == eff_parent_ci && j.place == np
-                                })
+                            let job = BoundsSnapJob {
+                                f,
+                                bpos,
+                                ci: eff_ci,
+                                parent_ci: eff_parent_ci,
+                                place: np,
+                                target_frame: number,
+                                target_wf: fp.window_from,
+                                is_near: true,
+                                needed,
+                            };
+                            if let Some(shared) =
+                                add_bounds_job(&mut bounds_jobs, frame_bounds_start, job)
                             {
-                                bounds_aliases.push((f, bpos, true, frame_bounds_start + rel_idx));
-                            } else {
-                                bounds_jobs.push(BoundsSnapJob {
-                                    f,
-                                    bpos,
-                                    ci: eff_ci,
-                                    parent_ci: eff_parent_ci,
-                                    place: np,
-                                    target_frame: number,
-                                    target_wf: fp.window_from,
-                                    is_near: true,
-                                });
+                                bounds_aliases.push((f, bpos, true, shared));
                             }
                             near_area = Some(FlashArea {
                                 pixels: active_near,
@@ -6977,30 +7016,21 @@ impl Analyzer {
                                     && bpos_to_tier[bpos].is_none()
                                     && wo_proven_exceeds)
                             {
-                                if let Some(rel_idx) =
-                                    bounds_jobs[frame_bounds_start..].iter().position(|j| {
-                                        j.ci == eff_ci
-                                            && j.parent_ci == eff_parent_ci
-                                            && j.place == fp_place
-                                    })
+                                let job = BoundsSnapJob {
+                                    f,
+                                    bpos,
+                                    ci: eff_ci,
+                                    parent_ci: eff_parent_ci,
+                                    place: fp_place,
+                                    target_frame: number,
+                                    target_wf: fp.window_from,
+                                    is_near: false,
+                                    needed: BoundsNeeded::All,
+                                };
+                                if let Some(shared) =
+                                    add_bounds_job(&mut bounds_jobs, frame_bounds_start, job)
                                 {
-                                    bounds_aliases.push((
-                                        f,
-                                        bpos,
-                                        false,
-                                        frame_bounds_start + rel_idx,
-                                    ));
-                                } else {
-                                    bounds_jobs.push(BoundsSnapJob {
-                                        f,
-                                        bpos,
-                                        ci: eff_ci,
-                                        parent_ci: eff_parent_ci,
-                                        place: fp_place,
-                                        target_frame: number,
-                                        target_wf: fp.window_from,
-                                        is_near: false,
-                                    });
+                                    bounds_aliases.push((f, bpos, false, shared));
                                 }
                                 lazy_snap = Some(BatchOverSnap {
                                     area: FlashArea {
@@ -7336,6 +7366,8 @@ impl Analyzer {
             let later = fused_tasks.iter().filter(|task| !task.balance_only);
             self.whole_snapshots_asked_for +=
                 in_phase_1.filter(|&&asked| asked).count() + later.count();
+            let in_part = |job: &&BoundsSnapJob| matches!(job.needed, BoundsNeeded::Outside(_));
+            self.bounds_asked_for_in_part += bounds_jobs.iter().filter(in_part).count();
         }
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
@@ -10056,7 +10088,9 @@ fn prepare_fused_snaps_band_plan<'a>(
 /// Computes the exact band-local bounding box of pixels with `> place` runs in
 /// `[target_wf, target_frame]` for a bit-sliced band (with optional twin parent).
 /// Unioning the returned `Option<Bounds>` across all bands is bit-identical to
-/// `Counter::bounds_at_frame`.
+/// `Counter::bounds_at_frame`, unless `known` gives bounds that may be taken for part of it: then
+/// the blocks inside of them aren't read, and the union holds every pixel and stays
+/// within the rectangle around those bounds and the area's own.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -10073,6 +10107,7 @@ fn bounds_at_frame_bs_band(
     place: usize,
     target_frame: FrameNumber,
     target_wf: FrameNumber,
+    known: Option<Bounds>,
 ) -> Option<Bounds> {
     let blocks_per_row = width / 64;
     let thresh = place + 1;
@@ -10108,21 +10143,23 @@ fn bounds_at_frame_bs_band(
         }
     };
 
-    // Pass 1: Top-down to find `top` and initial `(left, right)`.
-    let mut top = usize::MAX;
-    let mut left = width;
-    let mut right = 0_usize;
-    'top: for row in 0..rows {
+    // Pass 1: Top-down to find `top` and initial `(left, right)`, down to the known rows.
+    let [mut top, mut bottom, mut left, mut right] = known
+        .map_or([usize::MAX, 0, width, 0], |known| {
+            [known.top, known.bottom, known.left, known.right].map(|edge| edge as usize)
+        });
+    let known_rows = known.map(|_| (top - first_row, bottom - first_row));
+    'top: for row in 0..known_rows.map_or(rows, |(from, _)| from) {
         for bx in 0..blocks_per_row {
             let m = block_mask(row, bx);
             if m != 0 {
                 top = first_row + row;
-                left = bx * 64 + m.trailing_zeros() as usize;
-                right = bx * 64 + (64 - m.leading_zeros() as usize);
+                left = left.min(bx * 64 + m.trailing_zeros() as usize);
+                right = right.max(bx * 64 + (64 - m.leading_zeros() as usize));
                 for bx2 in (bx + 1..blocks_per_row).rev() {
                     let m2 = block_mask(row, bx2);
                     if m2 != 0 {
-                        right = bx2 * 64 + (64 - m2.leading_zeros() as usize);
+                        right = right.max(bx2 * 64 + (64 - m2.leading_zeros() as usize));
                         break;
                     }
                 }
@@ -10134,10 +10171,10 @@ fn bounds_at_frame_bs_band(
         return None;
     }
 
-    // Pass 2: Bottom-up to find `bottom` and widen `(left, right)`.
-    let mut bottom = top + 1;
+    // Pass 2: Bottom-up to find `bottom` and widen `(left, right)`, up to the known rows.
+    bottom = bottom.max(top + 1);
     let top_local = top - first_row;
-    'bot: for row in (top_local + 1..rows).rev() {
+    'bot: for row in (known_rows.map_or(top_local + 1, |(_, to)| to)..rows).rev() {
         for bx in 0..blocks_per_row {
             let m = block_mask(row, bx);
             if m != 0 {
@@ -10156,10 +10193,12 @@ fn bounds_at_frame_bs_band(
         }
     }
 
-    // Pass 3: Outer columns ONLY on interior rows `(top + 1)..(bottom - 1)`.
-    if (left > 0 || right < width) && bottom > top + 2 {
-        let r0 = top_local + 1;
-        let r1 = bottom - 1 - first_row;
+    // Pass 3: Outer columns ONLY, on each row that the passes above may not have read in full.
+    let (r0, r1) = match known {
+        Some(_) => (top_local, bottom - first_row),
+        None => (top_local + 1, bottom - 1 - first_row),
+    };
+    if (left > 0 || right < width) && r0 < r1 {
         for row in r0..r1 {
             if left > 0 {
                 let bx_end = left.div_ceil(64);
@@ -10682,6 +10721,20 @@ fn run_fused_snaps_on_band(
         // The bounds of the frame, from the counts already stepped to it above.
         for &j_idx in &fp.bounds_by_frame[f] {
             let bjob = &fs.bounds_jobs[j_idx];
+            let band = Bounds {
+                left: 0,
+                top: u32::try_from(first_row).expect("a row fits 32 bits"),
+                right: u32::try_from(width).expect("a column fits 32 bits"),
+                bottom: u32::try_from(first_row + rows).expect("a row fits 32 bits"),
+            };
+            let known = match bjob.needed {
+                BoundsNeeded::Outside(known) => known.intersection(band),
+                _ => None,
+            };
+            if known == Some(band) {
+                bounds_out[j_idx] = known;
+                continue;
+            }
             let Some(source) =
                 countings.source(bjob.ci, bjob.parent_ci, bjob.place, bjob.target_wf)
             else {
@@ -10702,6 +10755,7 @@ fn run_fused_snaps_on_band(
                 bjob.place,
                 bjob.target_frame,
                 bjob.target_wf,
+                known,
             );
         }
     }
@@ -13939,6 +13993,474 @@ mod tests {
         );
     }
 
+    /// 24 frames of tiles that flash by different amounts, in luminance or red. Some skip a change.
+    fn tiles_that_flash_differently(width: usize, height: usize) -> (FrameFormat, Vec<Frame>) {
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 24).expect("24fps");
+        let frames = (0..24_i64)
+            .map(|pts| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let tile = (row / 24) * 31 + (col / 40) * 5;
+                    let bright = pts % 2 == 0;
+                    match (pts, tile % 7) {
+                        // Weak changes that turn strong late in the batch, after the tile is
+                        // over the limit, so that an earlier frame needs the older tier.
+                        (_, 6) if bright => (if pts < 18 { 114 } else { 235 }, 128, 128),
+                        (_, 6) => (18, 128, 128),
+                        (0, _) => (16, 128, 128),
+                        (1, _) => (220, 120, 140),
+                        (2, _) => (20, 128, 128),
+                        (_, 0) if pts % 5 == 0 => (60, 128, 128),
+                        // Too dark a red for a change under Ofcom, but not under ITU-R, so
+                        // the red counter of the one parts from that of the other there.
+                        (_, 1) if bright && pts < 8 && tile % 14 == 1 => (24, 122, 140),
+                        (_, 1) if bright => (82, 90, 240),
+                        (_, 2) if bright => (90, 128, 128),
+                        (_, 3) if bright && col % 3 == 0 => (170, 128, 128),
+                        (_, 4) if pts > 12 => (128, 128, 128),
+                        // Both states are bright, which only NHK/JBA counts.
+                        (_, 5) => (if bright { 235 } else { 218 }, 128, 128),
+                        _ if bright => (235, 128, 128),
+                        _ => (18, 128, 128),
+                    }
+                })
+            })
+            .collect();
+        (format, frames)
+    }
+
+    /// 24 frames of a diamond that flashes: each row is two columns wider than the next one away
+    /// from the row in the `middle`.
+    fn a_diamond_that_flashes(
+        width: usize,
+        height: usize,
+        middle: usize,
+    ) -> (FrameFormat, Vec<Frame>) {
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 24).expect("24fps");
+        let frames = (0..24_i64)
+            .map(|pts| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let away = row.abs_diff(middle) + col.abs_diff(width / 2);
+                    match pts {
+                        // Batches begin once the video has colour.
+                        1 if row >= height - 2 && col < 2 => (60, 120, 140),
+                        _ if away >= 126 => (60, 128, 128),
+                        _ if pts % 2 == 0 => (18, 128, 128),
+                        _ => (235, 128, 128),
+                    }
+                })
+            })
+            .collect();
+        (format, frames)
+    }
+
+    /// The bounds of an earlier frame against the counters of the whole frame, with each block
+    /// counted back by itself, from running counts, and from a mix of both. Then with a part of
+    /// the frame that need not be read.
+    #[test]
+    fn bounds_of_earlier_frames_match_those_of_the_whole_frame() {
+        let (width, height) = (384, 256);
+        let tiles = tiles_that_flash_differently(width, height);
+        assert!(
+            bounds_of_earlier_frames_match(width, height, tiles),
+            "no band has a twin that follows its parent only in part"
+        );
+        // Only the row in the middle reaches the outermost columns, so that leaving it out changes
+        // the bounds. It is the first row of a band, then the last one.
+        let first_of_a_band = 8 * BAND_ROWS;
+        for middle in [first_of_a_band, first_of_a_band - 1] {
+            let diamond = a_diamond_that_flashes(width, height, middle);
+            bounds_of_earlier_frames_match(width, height, diamond);
+        }
+    }
+
+    /// Whether a band had a twin that follows its parent only in part.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of bounds and each way to read it"
+    )]
+    fn bounds_of_earlier_frames_match(
+        width: usize,
+        height: usize,
+        (format, frames): (FrameFormat, Vec<Frame>),
+    ) -> bool {
+        let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
+        let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
+        let k = prep.plan.frames.len();
+        let counts = &prep.plan.batch_counts;
+        let parents: Vec<Option<usize>> = prep
+            .plan
+            .twin_parent_pos
+            .iter()
+            .map(|parent| parent.map(|ppos| counts[ppos]))
+            .collect();
+
+        fs.tasks.clear();
+        fs.tasks_by_frame = vec![Vec::new(); k];
+        fs.band_tier_undo.clear();
+        fs.bounds_jobs.clear();
+        for (f, of_frame) in prep.plan.frames.iter().enumerate() {
+            for (bpos, &ci) in counts.iter().enumerate() {
+                for place in [2, prep.plan.fail_place[bpos]] {
+                    fs.bounds_jobs.push(BoundsSnapJob {
+                        f,
+                        bpos,
+                        ci,
+                        parent_ci: parents[bpos],
+                        place,
+                        target_frame: of_frame.number,
+                        target_wf: of_frame.window_from,
+                        is_near: false,
+                        needed: BoundsNeeded::All,
+                    });
+                }
+            }
+        }
+
+        let boxes = analyzer.boxes;
+        let mut ci_to_p1: Vec<Option<usize>> = vec![None; analyzer.countings.len()];
+        let mut p1_countings = Vec::new();
+        for (ci, stage) in analyzer.countings.iter_mut().enumerate() {
+            if counts.contains(&ci) {
+                ci_to_p1[ci] = Some(p1_countings.len());
+                p1_countings.push(stage);
+            }
+        }
+        let stage_of = |ci: usize| &*p1_countings[ci_to_p1[ci].expect("a counter of the batch")];
+        let blocks_of = |band: usize| {
+            u32::try_from(BAND_ROWS.min(height - band * BAND_ROWS) * width / 64)
+                .expect("few blocks")
+        };
+        let in_part = counts.iter().zip(&parents).any(|(&ci, parent)| {
+            parent.is_some()
+                && stage_of(ci)
+                    .twin_detached
+                    .iter()
+                    .enumerate()
+                    .any(|(band, blocks)| {
+                        let detached: u32 = blocks.iter().map(|word| word.count_ones()).sum();
+                        detached > 0 && detached < blocks_of(band)
+                    })
+        });
+        let expected: Vec<Option<Bounds>> = fs
+            .bounds_jobs
+            .iter()
+            .map(|job| {
+                let stage = stage_of(job.ci);
+                let parent = job
+                    .parent_ci
+                    .map(|pi| (&stage_of(pi).counter, stage.twin_detached.as_slice()));
+                stage
+                    .counter
+                    .bounds_at_frame(parent, job.place, job.target_frame, job.target_wf)
+            })
+            .collect();
+        assert!(
+            expected.iter().any(Option::is_none),
+            "every area has pixels"
+        );
+        assert!(
+            expected
+                .iter()
+                .flatten()
+                .any(|bounds| bounds.left % 64 != 0),
+            "every area starts at the edge of a block"
+        );
+
+        let num_bands = height.div_ceil(BAND_ROWS);
+        let of_parents: Vec<bool> = (0..ci_to_p1.len())
+            .map(|ci| parents.contains(&Some(ci)))
+            .collect();
+        let read = |fs: &All6FusedSnapsPlan, walkers: &[bool]| {
+            let mut plan = prepare_fused_snaps_band_plan(
+                All6FusedSnapsContext {
+                    fs,
+                    k_prev: k,
+                    ci_to_p1: &ci_to_p1,
+                    tier_metas_prev: &prep.tier_metas,
+                    wcag_packed_ref: &prep.wcag_packed_all_frames,
+                    reduced_ref: &prep.reduced_frames,
+                },
+                &fs.bounds_jobs,
+                &p1_countings,
+                num_bands,
+            );
+            plan.ci_use_walker.copy_from_slice(walkers);
+            let band_outs = (0..num_bands)
+                .map(|band| {
+                    let first_row = band * BAND_ROWS;
+                    let countings = p1_countings
+                        .iter()
+                        .map(|stage| CountingOnBand::of_stage(stage, band))
+                        .collect();
+                    run_fused_snaps_on_band(
+                        band,
+                        first_row,
+                        BAND_ROWS.min(height - first_row),
+                        width,
+                        boxes,
+                        &plan,
+                        countings,
+                        &mut [],
+                    )
+                })
+                .collect();
+            fold_fused_band_outs(band_outs, 0, fs.bounds_jobs.len(), 0, 0).1
+        };
+        let all = vec![true; ci_to_p1.len()];
+        let none = vec![false; ci_to_p1.len()];
+        let of_others: Vec<bool> = of_parents.iter().map(|&parent| !parent).collect();
+        for walkers in [&none, &all, &of_parents, &of_others] {
+            assert_eq!(
+                read(&fs, walkers),
+                expected,
+                "running counts for {walkers:?}"
+            );
+        }
+
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state % limit as u64).expect("a small number")
+        };
+        let mut left_out = 0;
+        for round in 0..40 {
+            for job in &mut fs.bounds_jobs {
+                let (left, top) = (below(width), below(height));
+                job.needed = BoundsNeeded::Outside(Bounds {
+                    left: if round % 4 == 0 { 0 } else { left },
+                    top: if round % 5 == 0 { 0 } else { top },
+                    right: if round % 3 == 0 {
+                        u32::try_from(width).expect("a small width")
+                    } else {
+                        left + 1 + below(width - left as usize)
+                    },
+                    bottom: top + 1 + below(height - top as usize),
+                });
+            }
+            let got = read(&fs, if round % 2 == 0 { &none } else { &all });
+            for ((job, got), expected) in fs.bounds_jobs.iter().zip(got).zip(&expected) {
+                let BoundsNeeded::Outside(known) = job.needed else {
+                    unreachable!("each job has known bounds");
+                };
+                let Some(expected) = expected else {
+                    continue;
+                };
+                let got = got.expect("the area has pixels");
+                assert_eq!(got.union(known), expected.union(known), "{known:?}");
+                left_out += usize::from(got != *expected);
+            }
+        }
+        assert!(left_out > 0, "every area was read in full");
+        in_part
+    }
+
+    /// Readings of the same pixels in one frame become one that covers what each of them needs, in
+    /// either order. Those of other pixels or of an earlier frame stay apart.
+    #[test]
+    fn readings_of_the_same_pixels_share_what_they_need() {
+        let job = |f, ci, parent_ci, place, needed| BoundsSnapJob {
+            f,
+            bpos: 0,
+            ci,
+            parent_ci,
+            place,
+            target_frame: 0,
+            target_wf: 0,
+            is_near: true,
+            needed,
+        };
+        let known = |left, right| {
+            BoundsNeeded::Outside(Bounds {
+                left,
+                top: 0,
+                right,
+                bottom: 8,
+            })
+        };
+        let cases = [
+            (known(0, 40), known(30, 60), known(30, 40)),
+            (known(0, 40), known(10, 20), known(10, 20)),
+            (known(0, 40), known(50, 60), BoundsNeeded::All),
+            (known(0, 40), BoundsNeeded::All, BoundsNeeded::All),
+        ];
+        for (one, two, both) in cases {
+            for (first, second) in [(one, two), (two, one)] {
+                let mut jobs = vec![job(0, 1, None, 3, known(5, 6))];
+                assert_eq!(
+                    add_bounds_job(&mut jobs, 1, job(1, 1, None, 3, first)),
+                    None
+                );
+                assert_eq!(
+                    add_bounds_job(&mut jobs, 1, job(1, 2, None, 3, first)),
+                    None
+                );
+                assert_eq!(
+                    add_bounds_job(&mut jobs, 1, job(1, 1, Some(2), 3, first)),
+                    None
+                );
+                assert_eq!(
+                    add_bounds_job(&mut jobs, 1, job(1, 1, None, 6, first)),
+                    None
+                );
+                assert_eq!(
+                    add_bounds_job(&mut jobs, 1, job(1, 1, None, 3, second)),
+                    Some(1)
+                );
+                let needed: Vec<BoundsNeeded> = jobs.iter().map(|job| job.needed).collect();
+                assert_eq!(needed, [known(5, 6), both, first, first, first]);
+            }
+        }
+    }
+
+    /// The result of single frames, which batches must give too. Some of the batches must ask
+    /// for only a part of a rectangle near a limit.
+    fn same_with_bounds_asked_for_in_part(
+        format: FrameFormat,
+        frames: &[Frame],
+    ) -> super::super::Analysis {
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+        let mut batches = in_all6_batches(format, frames);
+        let primary = batches.primary_mut();
+        assert!(primary.max_committed_all6_batch > 1);
+        assert!(primary.bounds_asked_for_in_part > 0);
+        for (first, last) in batches.replay_stretches(None) {
+            for position in first..=last {
+                let index = usize::try_from(position).expect("small position");
+                batches.replay(position, &frames[index]);
+            }
+        }
+        let got = batches
+            .finish(None)
+            .expect("batches finish")
+            .expect("batches resolved");
+        assert_eq!(got, expected);
+        expected
+    }
+
+    /// Two spans of flashing near the limit, the second of them red, with a still picture between
+    /// them. A small patch moves on every one and a half seconds and widens the bounds of each
+    /// warning after it opened.
+    #[test]
+    fn a_warning_has_the_same_bounds_in_batches() {
+        const INSIDE: (usize, usize) = (30, 30);
+        const PATCHES: [(usize, usize); 16] = [
+            INSIDE,
+            (30, 16),
+            (6, 30),
+            (20, 100),
+            (30, 6),
+            (0, 60),
+            INSIDE,
+            INSIDE,
+            INSIDE,
+            (30, 16),
+            INSIDE,
+            (6, 30),
+            (20, 80),
+            (30, 6),
+            (0, 60),
+            (20, 122),
+        ];
+        let format = test_format(128, 64);
+        let time_base = TimeBase::new(1, 24).expect("24fps");
+        let frames: Vec<Frame> = (0..570_i64)
+            .map(|pts| {
+                let (top, left) = PATCHES[usize::try_from(pts / 36).expect("a small number")];
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let flashes = (8..56).contains(&row) && (20..70).contains(&col)
+                        || (top..top + 4).contains(&row) && (left..left + 4).contains(&col);
+                    match pts {
+                        // Batches begin once the video has colour.
+                        _ if row >= 62 && col < 4 => (100, 90, 150),
+                        _ if !flashes => (60, 128, 128),
+                        200..320 => (30, 128, 128),
+                        _ if pts / 6 % 2 == 0 => (30, 128, 128),
+                        0..200 => (200, 128, 128),
+                        _ => (82, 90, 240),
+                    }
+                })
+            })
+            .collect();
+        let expected = same_with_bounds_asked_for_in_part(format, &frames);
+        let widest_of_two = expected.results.iter().any(|of| {
+            let edges: Vec<[u32; 3]> = of
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::ExtendedFlashing)
+                .map(|warning| {
+                    [
+                        warning.bounds.left,
+                        warning.bounds.top,
+                        warning.bounds.right,
+                    ]
+                })
+                .collect();
+            edges.contains(&[6, 0, 104]) && edges.contains(&[6, 0, 126])
+        });
+        assert!(widest_of_two, "{:?}", expected.results[0].warnings);
+    }
+
+    /// A wide strip flashes at first in colours that only one of ITU-R and Ofcom counts as a red
+    /// flash, so that the warning of that one has wider bounds. One red that both count then gives
+    /// the strip the same last changes for both, and later both read the same pixels, which spread
+    /// a little.
+    #[test]
+    fn two_warnings_with_other_bounds_share_a_reading() {
+        let (itu_r, ofcom) = (RuleSetId::ItuRBt1702, RuleSetId::OfcomAnnex1);
+        let cases = [
+            // Too dark a red for a change under Ofcom.
+            ([(24, 122, 140), (18, 128, 128)], itu_r, ofcom),
+            // The dark colour is a saturated red under ITU-R, so only Ofcom counts a change to red.
+            ([(50, 110, 190), (16, 128, 129)], ofcom, itu_r),
+        ];
+        for ([bright_strip, dark_strip], wide, narrow) in cases {
+            let format = test_format(128, 64);
+            let time_base = TimeBase::new(1, 24).expect("24fps");
+            let frames: Vec<Frame> = (0..330_i64)
+                .map(|pts| {
+                    make_ycbcr_frame(format, pts, time_base, |row, col| {
+                        let bright = pts / 6 % 2 == 0;
+                        let large = (8..56).contains(&row) && (20..70).contains(&col);
+                        let strip = row < 8 && col < 100 && pts < 120;
+                        let small = row < 4 && (90..94).contains(&col) && pts >= 210;
+                        let once = row < 8 && col < 100 && (132..138).contains(&pts);
+                        match bright {
+                            _ if once => (82, 90, 240),
+                            true if large || small => (82, 90, 240),
+                            true if strip => bright_strip,
+                            false if strip => dark_strip,
+                            _ => (18, 128, 128),
+                        }
+                    })
+                })
+                .collect();
+            let expected = same_with_bounds_asked_for_in_part(format, &frames);
+            let right_edges = |id: RuleSetId| -> Vec<u32> {
+                let result = expected.result(id).expect("a result");
+                let extended = result
+                    .warnings
+                    .iter()
+                    .filter(|warning| warning.kind == WarningKind::ExtendedFlashing);
+                extended.map(|warning| warning.bounds.right).collect()
+            };
+            let [of_wide, of_narrow] = [wide, narrow].map(right_edges);
+            assert!(of_wide.contains(&100), "{wide:?}: {of_wide:?}");
+            assert!(
+                of_narrow.contains(&94) && !of_narrow.contains(&100),
+                "{narrow:?}: {of_narrow:?}"
+            );
+        }
+    }
+
     /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
     /// without running counts, without the snapshots of other tasks, and with a twin read
     /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
@@ -13951,38 +14473,7 @@ mod tests {
         // A batch keeps running counts only for a counter that more than one frame reads.
         for (width, one_frame) in [(384_usize, false), (384, true), (400, false), (400, true)] {
             let height = 256_usize;
-            let format = test_format(width, height);
-            let time_base = TimeBase::new(1, 24).expect("24fps");
-            // Tiles flash by different amounts, in luminance or red, and some skip a change.
-            let frames: Vec<Frame> = (0..24_i64)
-                .map(|pts| {
-                    make_ycbcr_frame(format, pts, time_base, |row, col| {
-                        let tile = (row / 24) * 31 + (col / 40) * 5;
-                        let bright = pts % 2 == 0;
-                        match (pts, tile % 7) {
-                            // Weak changes that turn strong late in the batch, after the tile is
-                            // over the limit, so that an earlier frame needs the older tier.
-                            (_, 6) if bright => (if pts < 18 { 114 } else { 235 }, 128, 128),
-                            (_, 6) => (18, 128, 128),
-                            (0, _) => (16, 128, 128),
-                            (1, _) => (220, 120, 140),
-                            (2, _) => (20, 128, 128),
-                            (_, 0) if pts % 5 == 0 => (60, 128, 128),
-                            // Too dark a red for a change under Ofcom, but not under ITU-R, so
-                            // the red counter of the one parts from that of the other there.
-                            (_, 1) if bright && pts < 8 && tile % 14 == 1 => (24, 122, 140),
-                            (_, 1) if bright => (82, 90, 240),
-                            (_, 2) if bright => (90, 128, 128),
-                            (_, 3) if bright && col % 3 == 0 => (170, 128, 128),
-                            (_, 4) if pts > 12 => (128, 128, 128),
-                            // Both states are bright, which only NHK/JBA counts.
-                            (_, 5) => (if bright { 235 } else { 218 }, 128, 128),
-                            _ if bright => (235, 128, 128),
-                            _ => (18, 128, 128),
-                        }
-                    })
-                })
-                .collect();
+            let (format, frames) = tiles_that_flash_differently(width, height);
             let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
             let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
             let k = prep.plan.frames.len();
@@ -14315,6 +14806,7 @@ mod tests {
                     target_frame: fp.number,
                     target_wf: fp.window_from,
                     is_near: false,
+                    needed: BoundsNeeded::All,
                 });
             }
         }

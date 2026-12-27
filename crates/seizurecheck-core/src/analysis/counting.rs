@@ -16,6 +16,7 @@ use crate::flash::counting::{
     WithRuns,
 };
 use crate::flash::detection::{Direction, pack_bools_into_bits};
+use crate::flash::extended::BoundsNeeded;
 use crate::flash::map::Tally;
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
@@ -1856,6 +1857,28 @@ impl Analyzer {
                 })
             })
         })
+    }
+
+    /// What the warnings for extended flashing need to know of the bounds of the flash area of the
+    /// next `frames`: when each begins, and how many pixels the counting stage at `index` has with
+    /// each number of runs or more.
+    pub(super) fn near_bounds_needed(
+        &self,
+        index: usize,
+        counting_for: &[usize],
+        frames: &[(FrameTime, [u64; 12])],
+    ) -> Vec<BoundsNeeded> {
+        let mut needed = vec![BoundsNeeded::Nothing; frames.len()];
+        for rule in &self.rules {
+            rule.add_bounds_needed(
+                index,
+                counting_for,
+                frames,
+                frame_pixels(self.frame),
+                &mut needed,
+            );
+        }
+        needed
     }
 
     /// Rebuilds the cached `countings_for` mapping whenever `countings` changes length or

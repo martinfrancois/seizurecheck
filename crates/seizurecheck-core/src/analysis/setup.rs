@@ -196,6 +196,10 @@ impl Analyzer {
     /// of [`RULE_SETS`](crate::rule_set::RULE_SETS) has.
     /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
     /// the threads.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one long list of the fields an analyzer starts with"
+    )]
     pub fn with_options(
         rule_sets: &[RuleSet],
         viewing_condition: ViewingCondition,
@@ -271,6 +275,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             whole_snapshots_asked_for: 0,
+            #[cfg(test)]
+            bounds_asked_for_in_part: 0,
             #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
@@ -385,6 +391,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             whole_snapshots_asked_for: 0,
+            #[cfg(test)]
+            bounds_asked_for_in_part: 0,
             #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]

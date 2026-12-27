@@ -2198,8 +2198,7 @@ mod tests {
             prefer_direct_compact: false,
             clean_release_mask: None,
         };
-        let mut pool =
-            AsyncPatternBounds::new(1, width, Arc::new(Bands::new(width)), Vec::new());
+        let mut pool = AsyncPatternBounds::new(1, width, Arc::new(Bands::new(width)), Vec::new());
         let mut after = |number| {
             pre_scan_job(&pool.shared, job(number), &mut pool.caller_scratch);
             let newest = &pool.shared.newest_part;
