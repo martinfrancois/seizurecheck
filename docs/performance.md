@@ -3012,12 +3012,38 @@ other work. The report has 2.7 GB. The runs took turns, three of each kind.
 | --- | ---: | ---: | ---: |
 | Time | 4.9, 5.9 and 6.8 s | 2.7, 2.9 and 3.4 s | 3.5, 3.5 and 3.6 s |
 
-So room for more than 8 pictures brings nothing. While other work ran on the same machine, one thread
-took 6.7 to 10.2 s and the helpers with 8 pictures 5.9 to 6.7 s, again three runs each.
+So room for more than 8 pictures brought nothing while the helpers took turns to read. While other work
+ran on the same machine, one thread took 6.7 to 10.2 s and the helpers with 8 pictures 5.9 to 6.7 s,
+again three runs each.
 
 Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 to 11.5 s with one thread and
 10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
 memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
+
+On the evening of 2026-12-27 a trial build of edd7bd9c5 (musl, `mimalloc` 3.7.2) with the helpers checked the
+whole film with all six rule sets and 24 threads in 993 s, on a machine with little other work. Writing the
+report of 6.0 GB took about the last 7 s. In the first two of them the last look at the file ran beside it.
+After that the writer and the four helpers together kept about one processor busy, so they mostly waited. The
+helpers still took turns to read from the file of the pictures.
+[ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md) ends that.
+
+A throw-away test like the first one wrote a report of 5.8 GB with 24 threads that evening. It has 7,000
+made-up pictures, 3.85 GB in all, and shows 972 of them twice. The kinds took turns, in the opposite order in
+every second round. Other work ran on the machine the whole time (load average 8 to 16), so the times of one
+kind differ a lot.
+
+| | Round 1 | Round 2 | Round 3 | Round 4 |
+| --- | ---: | ---: | ---: | ---: |
+| Four helpers that take turns to read | 22.9 s | 15.0 s | 11.8 s | 13.0 s |
+| Four helpers that read at the same time | 8.7 s | 9.5 s | 4.4 s | 8.7 s |
+| Eight helpers that read at the same time, at most 16 pictures wait | 4.3 s | 7.9 s | 3.3 s | 5.5 s |
+| Four helpers that read at the same time, the pictures already in memory | 6.3 s | 5.9 s | 7.8 s | 8.3 s |
+
+The pictures of the first three kinds were not in memory when the writing began. Helpers that take turns were
+not timed with the pictures in memory. At the end of a check most of them are probably still there, so the
+check of a film probably gains less. That is not measured. Starting to write the report to the disk early,
+with four helpers that read at the same time, showed no clear gain: 17.6 s instead of 8.7 s in the first
+round, and 6.3, 4.3 and 8.2 s instead of 9.5, 4.4 and 8.7 s in the others.
 
 ### Rectangles near the limit of extended flashing
 

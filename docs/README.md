@@ -489,7 +489,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
 - [ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md): the red check tells a rising red share of 8-bit BT.1886 video from the code values, without the light of the pixel.
 - [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials, narrowed by ADR 0685.
-- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0685 and ADR 0701
+- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0685 and ADR 0701
 - [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md): Pass-1 pattern workers, replay concurrency, chunked scratch fan-out and idle-buffer release tighten the ADR 0404, ADR 0603, ADR 0642 and ADR 0651 limits for the second feature-film memory reduction, narrowed by ADR 0701
 - [ADR 0701](adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): blocks from 128 KiB on get a mapping of their own under glibc, because an arena can refuse a larger one than its spare memory; narrows ADR 0642 and ADR 0685
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
@@ -669,7 +669,10 @@ The program:
   the HTML report are compressed at the fast level of the `png` crate
 - [ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md): threads
   read and encode the pictures of the HTML report shortly before the writer needs them; narrows
-  ADR 0642
+  ADR 0642, narrowed by ADR 0677
+- [ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md): the store of
+  the pictures lets these threads, now up to eight, read at the same time, which helps on Unix;
+  narrows ADR 0642 and ADR 0672
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454, ADR 0671 and ADR 0674.
 - [ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md): the pictures for the HTML report

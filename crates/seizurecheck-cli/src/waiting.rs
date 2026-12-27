@@ -12,19 +12,44 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use seizurecheck_report::{PngSource, StillData};
 
 /// The temporary file, or what a test puts in its place.
-trait PictureFile: Read + Write + Seek + Send {
+trait PictureFile: Write + Seek + Send + Sync {
+    /// Fills `buffer` with what starts at `offset`. Several threads can do so at once.
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<()>;
+
     /// Cuts the file off after `length` bytes.
     fn shorten(&mut self, length: u64) -> io::Result<()>;
 }
 
 impl PictureFile for File {
+    #[cfg(unix)]
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
+        std::os::unix::fs::FileExt::read_exact_at(self, buffer, offset)
+    }
+
+    /// This moves the place where the file is written next, so every write seeks first.
+    #[cfg(windows)]
+    fn read_at(&self, mut offset: u64, mut buffer: &mut [u8]) -> io::Result<()> {
+        while !buffer.is_empty() {
+            match std::os::windows::fs::FileExt::seek_read(self, buffer, offset) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(read) => {
+                    buffer = &mut buffer[read..];
+                    offset += read as u64;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     fn shorten(&mut self, length: u64) -> io::Result<()> {
         self.set_len(length)
     }
@@ -38,8 +63,12 @@ enum Place {
 }
 
 /// The pictures of one check that wait for its report. Every clone is the same store.
+///
+/// The threads that write the report can read pictures at the same time. With one read at a time
+/// they would wait for each other:
+/// `docs/adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md`.
 #[derive(Clone, Default)]
-pub(super) struct WaitingPictures(Arc<Mutex<State>>);
+pub(super) struct WaitingPictures(Arc<RwLock<State>>);
 
 #[derive(Default)]
 struct State {
@@ -85,27 +114,31 @@ impl fmt::Debug for WaitingPictures {
 impl WaitingPictures {
     /// A store whose file goes into `folder` when that takes one.
     pub(super) fn beside(folder: Option<PathBuf>) -> Self {
-        Self(Arc::new(Mutex::new(State {
+        Self(Arc::new(RwLock::new(State {
             folder,
             ..State::default()
         })))
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn state(&self) -> RwLockReadGuard<'_, State> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn state_to_change(&self) -> RwLockWriteGuard<'_, State> {
+        self.0.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Makes the file, once: in the folder of the report, which avoids a `/tmp` that is memory,
     /// then in `/var/tmp` on Unix, then in the folder for temporary files. Without one the pictures
     /// stay in memory. The system deletes the file when the process ends in any way.
     pub(super) fn use_a_file(&self) {
-        self.state().use_a_file();
+        self.state_to_change().use_a_file();
     }
 
     /// Lets the pictures take `bytes` of memory more than they do now, once the video is read. `None`
     /// sets no limit. Pictures that left a full disk before can get a file again when they need more.
     pub(super) fn may_take(&self, bytes: Option<u64>) {
-        let mut state = self.state();
+        let mut state = self.state_to_change();
         state.allow(bytes);
         // The disk may have been full of pictures that are gone now.
         state.asked_for_a_file = state.file.is_some() || state.gave_up;
@@ -117,7 +150,7 @@ impl WaitingPictures {
     /// When the disk is full, `make_room` can drop pictures before the others move into memory. It
     /// runs without the lock of this store.
     pub(super) fn keep(&self, png: &[u8], make_room: impl FnOnce()) -> Option<StillData> {
-        let mut state = self.state();
+        let mut state = self.state_to_change();
         if state.gave_up {
             return None;
         }
@@ -127,7 +160,7 @@ impl WaitingPictures {
         if !kept && state.file.is_some() {
             drop(state);
             make_room();
-            state = self.state();
+            state = self.state_to_change();
         }
         if !kept && state.move_into_memory() {
             kept = state.remember(id, png);
@@ -159,7 +192,7 @@ impl WaitingPictures {
     /// on the disk, and says whether that gave room back. When they need more memory, they stay in
     /// the file, without the gaps that dropped pictures left.
     pub(super) fn move_into_memory(&self, bytes: Option<u64>) -> bool {
-        let mut state = self.state();
+        let mut state = self.state_to_change();
         state.allow(bytes);
         state.file.is_some() && (state.move_into_memory() || state.close_the_gaps())
     }
@@ -167,7 +200,7 @@ impl WaitingPictures {
     /// Takes the pictures off the disk. Those that need more memory than `bytes` are given up. Says
     /// whether there was a file.
     pub(super) fn leave_the_disk(&self, bytes: Option<u64>) -> bool {
-        let mut state = self.state();
+        let mut state = self.state_to_change();
         state.allow(bytes);
         let had_a_file = state.file.is_some();
         if had_a_file && !state.move_into_memory() {
@@ -178,7 +211,7 @@ impl WaitingPictures {
 
     /// Frees the room and the memory of every picture. No report shows one afterwards.
     pub(super) fn give_up(&self) {
-        self.state().give_up();
+        self.state_to_change().give_up();
     }
 
     /// Whether the pictures were given up.
@@ -240,10 +273,7 @@ impl State {
         for (from, length, id) in self.on_disk() {
             if from != end {
                 let mut png = vec![0; length];
-                let read = file
-                    .seek(SeekFrom::Start(from))
-                    .and_then(|_| file.read_exact(&mut png));
-                if read.is_err() {
+                if file.read_at(from, &mut png).is_err() {
                     break;
                 }
                 let written = file
@@ -355,17 +385,14 @@ impl State {
         if !self.fits_in_memory(bytes) {
             return false;
         }
-        let Some(mut file) = self.take_file() else {
+        let Some(file) = self.take_file() else {
             return true;
         };
         // Once the video is read, the room this frees may take the next picture.
         self.asked_for_a_file = self.may_take.is_none();
         for (offset, length, id) in on_disk {
             let mut png = vec![0; length];
-            let read = file
-                .seek(SeekFrom::Start(offset))
-                .and_then(|_| file.read_exact(&mut png));
-            if read.is_err() {
+            if file.read_at(offset, &mut png).is_err() {
                 self.give_up();
                 return true;
             }
@@ -406,17 +433,15 @@ impl PngSource for Waiting {
     }
 
     fn read_at(&self, offset: usize, buffer: &mut [u8]) -> io::Result<()> {
-        let mut state = self.pictures.state();
-        match state.places.get(&self.id).cloned() {
+        let state = self.pictures.state();
+        match state.places.get(&self.id) {
             Some(Place::Memory(png)) => {
-                drop(state);
                 buffer.copy_from_slice(&png[offset..offset + buffer.len()]);
                 Ok(())
             }
             Some(Place::File { offset: start, .. }) => {
-                let file = state.file.as_mut().ok_or(io::ErrorKind::NotFound)?;
-                file.seek(SeekFrom::Start(start + offset as u64))?;
-                file.read_exact(buffer)
+                let file = state.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
+                file.read_at(start + offset as u64, buffer)
             }
             None => Err(io::Error::other("the picture was given up")),
         }
@@ -425,7 +450,7 @@ impl PngSource for Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let mut state = self.pictures.state();
+        let mut state = self.pictures.state_to_change();
         match state.places.remove(&self.id) {
             Some(Place::File { offset, length }) => state.unused.push((offset, length)),
             Some(Place::Memory(png)) => state.in_memory -= png.len() as u64,
@@ -436,9 +461,10 @@ impl Drop for Waiting {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
-    use std::sync::Arc;
+    use std::io::{self, Cursor, Seek, SeekFrom, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
 
     use seizurecheck_report::StillData;
 
@@ -455,6 +481,29 @@ pub(super) mod tests {
         readable: bool,
         /// Whether bytes written over others take new room, as on btrfs and ZFS.
         copies_on_write: bool,
+        /// When it is there, a read ends only once another one has begun.
+        reads: Option<Meeting>,
+    }
+
+    /// Where two reads wait for each other.
+    #[derive(Default)]
+    struct Meeting {
+        begun: Mutex<usize>,
+        changed: Condvar,
+    }
+
+    impl Meeting {
+        /// Whether another read began before this one gave up.
+        fn is_joined(&self) -> bool {
+            let mut begun = self.begun.lock().expect("no panic");
+            *begun += 1;
+            self.changed.notify_all();
+            let waited = self
+                .changed
+                .wait_timeout_while(begun, Duration::from_secs(60), |begun| *begun < 2)
+                .expect("no panic");
+            !waited.1.timed_out()
+        }
     }
 
     impl Write for FileOnFullDisk {
@@ -480,15 +529,6 @@ pub(super) mod tests {
         }
     }
 
-    impl Read for FileOnFullDisk {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            if !self.readable {
-                return Err(io::Error::other("the disk is gone"));
-            }
-            self.bytes.read(buffer)
-        }
-    }
-
     impl Seek for FileOnFullDisk {
         fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
             self.bytes.seek(to)
@@ -496,6 +536,19 @@ pub(super) mod tests {
     }
 
     impl super::PictureFile for FileOnFullDisk {
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
+            if !self.readable {
+                return Err(io::Error::other("the disk is gone"));
+            }
+            if self.reads.as_ref().is_some_and(|reads| !reads.is_joined()) {
+                return Err(io::Error::other("no other read began"));
+            }
+            let start = usize::try_from(offset).expect("a small file");
+            let bytes = self.bytes.get_ref().get(start..start + buffer.len());
+            buffer.copy_from_slice(bytes.ok_or(io::ErrorKind::UnexpectedEof)?);
+            Ok(())
+        }
+
         fn shorten(&mut self, length: u64) -> io::Result<()> {
             let length = usize::try_from(length).expect("a small file");
             let bytes = self.bytes.get_mut();
@@ -523,18 +576,24 @@ pub(super) mod tests {
         copies_on_write: bool,
     ) -> (WaitingPictures, Room) {
         let room = Arc::new(AtomicUsize::new(room));
+        let file = FileOnFullDisk {
+            bytes: Cursor::default(),
+            room: Arc::clone(&room),
+            readable,
+            copies_on_write,
+            reads: None,
+        };
+        (in_the_file(file), room)
+    }
+
+    fn in_the_file(file: FileOnFullDisk) -> WaitingPictures {
         let pictures = WaitingPictures::default();
-        *pictures.state() = State {
+        *pictures.state_to_change() = State {
             asked_for_a_file: true,
-            file: Some(Box::new(FileOnFullDisk {
-                bytes: Cursor::default(),
-                room: Arc::clone(&room),
-                readable,
-                copies_on_write,
-            })),
+            file: Some(Box::new(file)),
             ..State::default()
         };
-        (pictures, room)
+        pictures
     }
 
     /// Ten bytes that differ from picture to picture.
@@ -650,7 +709,7 @@ pub(super) mod tests {
     fn pictures_that_left_a_full_disk_get_a_file_again_after_the_analysis() {
         let folder = tempfile::tempdir().expect("a folder");
         let (pictures, _) = on_a_disk(35, true);
-        pictures.state().folder = Some(folder.path().to_path_buf());
+        pictures.state_to_change().folder = Some(folder.path().to_path_buf());
         let mut kept = keep(&pictures, 0..4);
         assert!(!pictures.has_a_file());
 
@@ -670,7 +729,7 @@ pub(super) mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         for memory in 0..60 {
             let (pictures, _) = on_a_disk(45, true);
-            pictures.state().folder = Some(folder.path().to_path_buf());
+            pictures.state_to_change().folder = Some(folder.path().to_path_buf());
             let mut kept = keep(&pictures, 0..4);
             drop((kept.remove(2), kept.remove(1)));
             pictures.may_take(Some(memory));
@@ -759,6 +818,53 @@ pub(super) mod tests {
         assert!(!pictures.has_a_file() && !pictures.gave_up());
         assert_eq!(room.load(Ordering::SeqCst), 35);
         assert_unchanged(&kept);
+    }
+
+    /// Each read waits for the other, so one after the other they would not end well.
+    #[test]
+    fn two_pictures_are_read_from_the_file_side_by_side() {
+        let pictures = in_the_file(FileOnFullDisk {
+            bytes: Cursor::default(),
+            room: Arc::new(AtomicUsize::new(35)),
+            readable: true,
+            copies_on_write: false,
+            reads: Some(Meeting::default()),
+        });
+        let kept = keep(&pictures, 0..2);
+
+        let read = std::thread::scope(|scope| {
+            [&kept[0], &kept[1]]
+                .map(|still| scope.spawn(|| still.to_validated_uri()))
+                .map(|reader| reader.join().expect("no panic"))
+        });
+
+        assert!(read.iter().all(Result::is_ok), "{read:?}");
+        assert_unchanged(&kept);
+    }
+
+    /// On Windows a read moves the place where the file is written next.
+    #[test]
+    fn a_picture_written_after_a_read_lands_behind_the_others() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let pictures = WaitingPictures::beside(Some(folder.path().to_path_buf()));
+        pictures.use_a_file();
+        let mut kept = keep(&pictures, 0..3);
+        assert_unchanged(&kept[..1]);
+
+        kept.extend(keep(&pictures, 3..5));
+
+        assert!(pictures.has_a_file());
+        assert_unchanged(&kept);
+    }
+
+    #[test]
+    fn a_picture_that_the_file_does_not_hold_in_full_is_an_error() {
+        let mut file = tempfile::tempfile().expect("a file");
+        file.write_all(&png(0)).expect("room");
+        let mut read = [0; 6];
+        super::PictureFile::read_at(&file, 4, &mut read).expect("the last six bytes");
+        assert_eq!(read, png(0)[4..]);
+        assert!(super::PictureFile::read_at(&file, 5, &mut read).is_err());
     }
 
     #[cfg(target_os = "linux")]

@@ -19,9 +19,9 @@ use super::view::Page;
 use super::{DATA_URI_PREFIX, StillData};
 
 /// The most threads that help the one that writes.
-const MOST_HELPERS: usize = 4;
-/// How many encoded pictures wait for the writer at most, which bounds their memory.
-const MOST_WAITING: usize = 8;
+const MOST_HELPERS: usize = 8;
+/// How many encoded pictures wait for the writer at most for each helper, which bounds their memory.
+const WAITING_PER_HELPER: usize = 2;
 
 /// A picture of the page, which a helper may encode before the template prints it.
 #[derive(Debug)]
@@ -45,7 +45,7 @@ enum Text {
 }
 
 /// The empty buffers for encoded pictures. A helper takes one for each picture and the writer gives
-/// it back, so the helpers wait while the writer is [`MOST_WAITING`] pictures behind.
+/// it back, so the helpers wait while the writer is [`WAITING_PER_HELPER`] pictures behind for each.
 #[derive(Debug)]
 struct Room {
     /// `None` once the report is written.
@@ -167,7 +167,7 @@ pub(super) fn write(
     let pictures: Vec<&Picture> = page.pictures().collect();
     let helpers = (threads.get() - 1).min(MOST_HELPERS).min(pictures.len());
     let room = Arc::new(Room {
-        buffers: Mutex::new(Some(vec![String::new(); MOST_WAITING])),
+        buffers: Mutex::new(Some(vec![String::new(); helpers * WAITING_PER_HELPER])),
         freed: Condvar::new(),
     });
     let next = AtomicUsize::new(0);
@@ -213,7 +213,7 @@ mod tests {
 
     use super::super::tests::{sample_report, time};
     use super::super::{PngSource, StillData};
-    use super::{DATA_URI_PREFIX, MOST_HELPERS, MOST_WAITING, lock};
+    use super::{DATA_URI_PREFIX, MOST_HELPERS, WAITING_PER_HELPER, lock};
 
     /// The numbers of the pictures read so far, in the order of the reads.
     type Reads = Arc<Mutex<Vec<usize>>>;
@@ -295,11 +295,14 @@ mod tests {
 
     #[test]
     fn helpers_do_not_change_a_byte() {
-        let alone = written(pictures(90, None).0, 1);
-        for threads in [2, 3, 5, 24] {
-            let (pictures, reads) = pictures(90, None);
-            assert_eq!(written(pictures, threads), alone, "{threads} threads");
-            assert_eq!(lock(&reads).len(), 90, "each picture is read once");
+        // Three pictures are fewer than the helpers there can be.
+        for count in [3, 90] {
+            let alone = written(pictures(count, None).0, 1);
+            for threads in [2, 3, 5, 24] {
+                let (pictures, reads) = pictures(count, None);
+                assert_eq!(written(pictures, threads), alone, "{threads} threads");
+                assert_eq!(lock(&reads).len(), count, "each picture is read once");
+            }
         }
     }
 
@@ -349,6 +352,8 @@ mod tests {
     /// Takes the beginning of the report and each picture only once the helpers stand still.
     struct Slow {
         reads: Reads,
+        /// How many pictures wait at most.
+        waiting: usize,
         /// How many pictures were read before this report.
         before: usize,
         /// How many pictures were read at the beginning and before each picture was taken.
@@ -357,10 +362,11 @@ mod tests {
     }
 
     impl Slow {
-        fn new(reads: Reads) -> Self {
+        fn new(reads: Reads, helpers: usize) -> Self {
             let before = lock(&reads).len();
             Self {
                 reads,
+                waiting: helpers * WAITING_PER_HELPER,
                 before,
                 seen: Vec::new(),
                 last_wait: Instant::now() + Duration::from_secs(30),
@@ -376,7 +382,7 @@ mod tests {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             if self.seen.is_empty() || bytes == DATA_URI_PREFIX.as_bytes() {
                 let pictures_taken = self.seen.len().saturating_sub(1);
-                let expected = (MOST_WAITING + pictures_taken).min(90);
+                let expected = (self.waiting + pictures_taken).min(90);
                 while self.read() < expected && Instant::now() < self.last_wait {
                     std::thread::yield_now();
                 }
@@ -394,21 +400,25 @@ mod tests {
     #[test]
     fn helpers_stay_a_few_pictures_ahead_until_the_end() {
         let half = written(pictures(90, None).0, 1).len() / 2;
-        let (pictures, reads) = pictures(90, None);
-        let write = writer(pictures, 1 + MOST_HELPERS);
-        let expected: Vec<usize> = std::iter::once(MOST_WAITING)
-            .chain((0..90).map(|taken| (MOST_WAITING + taken).min(90)))
-            .collect();
-        let mut slow = Slow::new(Arc::clone(&reads));
-        write(&mut slow).expect("every byte is taken");
-        assert_eq!(slow.seen, expected);
+        // Four threads, and more than there are helpers for.
+        for (threads, helpers) in [(4, 3), (24, MOST_HELPERS)] {
+            let (pictures, reads) = pictures(90, None);
+            let write = writer(pictures, threads);
+            let waiting = helpers * WAITING_PER_HELPER;
+            let expected: Vec<usize> = std::iter::once(waiting)
+                .chain((0..90).map(|taken| (waiting + taken).min(90)))
+                .collect();
+            let mut slow = Slow::new(Arc::clone(&reads), helpers);
+            write(&mut slow).expect("every byte is taken");
+            assert_eq!(slow.seen, expected, "{threads} threads");
 
-        // A report that broke off leaves nothing behind for the next one.
-        let holds = Vec::new();
-        assert!(write(&mut Disk { room: half, holds }).is_err());
-        let mut slow = Slow::new(reads);
-        write(&mut slow).expect("every byte is taken");
-        assert_eq!(slow.seen, expected, "after a full disk");
+            // A report that broke off leaves nothing behind for the next one.
+            let holds = Vec::new();
+            assert!(write(&mut Disk { room: half, holds }).is_err());
+            let mut slow = Slow::new(reads, helpers);
+            write(&mut slow).expect("every byte is taken");
+            assert_eq!(slow.seen, expected, "{threads} threads after a full disk");
+        }
     }
 
     #[test]
@@ -416,7 +426,7 @@ mod tests {
         let (alone, printed) = pictures(90, None);
         written(alone, 1);
         let (pictures, reads) = pictures(90, None);
-        writer(pictures, 2)(&mut Slow::new(Arc::clone(&reads))).expect("every byte is taken");
+        writer(pictures, 2)(&mut Slow::new(Arc::clone(&reads), 1)).expect("every byte is taken");
         assert_eq!(*lock(&reads), *lock(&printed));
     }
 }
