@@ -12,8 +12,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) shows the last frame of each failure
 in the HTML report. For a pattern failure it came from another reading of the file after the
-analysis. In a two-hour film in 1080p with all six rule sets on 24 threads, that reading took 8.5 s
-and 70 s of processor time, as
+analysis. In a two-hour film in 1080p with all six rule sets on 24 threads, that reading took about
+8 s and 70 s of processor time, as
 [the issue on this reading](https://github.com/martinfrancois/seizurecheck/issues/1097) records. By
 the JSON report, 18 frames only end a pattern failure there. How many frames were read again was not counted. The detailed replay
 of the patterns decodes and measures the same frames, and hands out the first frame of a pattern
@@ -53,8 +53,13 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
 
 ### Consequences
 
-* Good, because a check on 8 threads or more whose pattern failures all come from the replay doesn't
-  read the file again for their still frames.
+* Good, because a check on 8 threads or more whose pattern failures all come from the replay normally
+  doesn't read the file again for their still frames.
+* Good, because in the film above the second reading fell from 8.1 to 2.5 s and from 69 to 18 s of
+  processor time. The most memory held stayed at 8.2 GiB. Each build was
+  [measured once](../performance.md#full-dominion-before-version-100).
+* Bad, because some still frames of that film are read again all the same. Which ones was not looked
+  into. Of the reasons above, only the last two can apply to that check.
 * Good, because the final look at whether the file changed can start earlier when nothing else reads
   the file.
 * Bad, because a stretch that is replayed in parts can hand out a frame that no failure ends with.

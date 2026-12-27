@@ -371,6 +371,56 @@ section, which costs 4% of time and no CPU time. The rest is the program.
 [issue 1010](https://github.com/martinfrancois/seizurecheck/issues/1010) about the speed check in CI, which didn't
 show the loss.
 
+#### Full Dominion before version 1.0.0
+
+An unreleased musl build with the open speed changes for version 1.0.0, `mimalloc` as its allocator, and the
+changes of [issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097) and
+[issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009). It is no build of `main`. Measured once
+for each choice on 2026-12-27 with 24 threads, both reports and no `--memory`, on a Core Ultra 9 285 limited to
+65 W on average over 56 seconds. Everything else on the machine, the measuring included, took 0.7 cores on average
+beside all six rule sets and 0.9 beside Ofcom:
+
+| Rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ofcom Annex 1 (`--rule-set ofcom`) | 14m13.98s (853.98 s) | 210.8 | 12,085 core-s | 14.2 | 5.17 GiB | 1 |
+| all six rule sets | 17m15.60s (1,035.60 s) | 173.8 | 20,024 core-s | 19.3 | 8.24 GiB | 1 |
+
+That is 13% less time than the musl archive of version 0.7.0 under Ofcom and 15% less under all six, with 10% less
+CPU time in both. The peak RSS is 6% higher under Ofcom and 13% higher under all six. The runs were on different
+days. Ofcom is within the 15 minutes of
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md), all six are not.
+
+A build of the same program code without the two changes ran once on 2026-12-26 with all six rule sets. The JSON and
+HTML reports are the same byte for byte. The steps, read from the processor time and the memory of the program four times a second:
+
+| Step, all six rule sets | Elapsed before | After | CPU time before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Until the analysis starts | 7.0 s | 1.3 s | 7 s | 7 s |
+| First pass | 927 s | 937 s | 18,455 s | 18,433 s |
+| Detailed replay | 79 s | 80 s | 1,482 s | 1,496 s |
+| Missing still frames are read again | 8.1 s | 2.5 s | 69 s | 18 s |
+| Pixels are counted for the marked pictures | 5.2 s | 5.2 s | 55 s | 57 s |
+| Last look at the file, and the reports | 8.9 s | 9.1 s | 13 s | 12 s |
+| Whole check | 1,035 s | 1,035 s | 20,081 s | 20,024 s |
+
+The start and the second reading of still frames together got 11 s shorter. The first pass took 10 s longer. Its CPU
+time is nearly the same in total, but not at the same places in the film. This is one run of each build, so it can't
+show how much the two changes save in the whole check:
+
+- After three minutes the later run was 11.6 s ahead. About half of that came from the shorter start. The other half
+  came while the processor ran at a higher clock, 3.9 GHz on the performance cores in the first minute against 3.1. The
+  earlier run started on a busier and warmer machine, so this half is no gain from the changes.
+- Between about minutes 5 and 15 the later run fell 16 s behind that, at the same clock. About 12 s of it go with fewer
+  cores at work, 19.6 against 20.0, and about 4 s with some 80 core-s more CPU time for the same part of the film. Other
+  programs were first seen beside the later run in minute 5, and some ran beside the earlier run too. How much processor
+  time they took in these minutes was not recorded. They may be the cause, but that is not proven, and more work from
+  the changes themselves can't be ruled out.
+- The fingerprint that now runs beside the first pass hashes the file twice more. That is about 15 core-s by
+  calculation, and it is part of the CPU time of the first pass.
+
+The last step did not get shorter, although the last look at the file did. That look ended about 7 s before the check,
+and the rest was writing the HTML report of 6.0 GB, which takes about as long as the whole step did before.
+
 ### Reproducing the full Dominion measurements
 
 To reproduce the 1080p *Dominion* timings anchored at
@@ -2054,11 +2104,12 @@ seizurecheck --threads 8 --json report.json --html report.html long-bursts.mp4
 The file flashes. Check it without playing it.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
-pictures takes about 6 s and 50 s of processor time. It stays after the replay: beside it, another
+pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
 decoder and another analysis would raise the most memory held, and after it nothing is left that could
 run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, the
-last frame of that failure needs no reading of its own
-([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)).
+last frame of that failure normally needs no reading of its own
+([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
+missing still frames fell from 8.1 to 2.5 s, as some were still read again ([the steps](#full-dominion-before-version-100)).
 
 ## Special ways that stay beside a general one
 
