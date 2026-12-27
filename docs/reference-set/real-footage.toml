@@ -80,7 +80,7 @@ expected = "pass"
 basis = "The media repository chose each clip as ordinary footage with no flash in it: pans, grain, water, foliage, text, fades and cuts. Its README says that a checker which flags one of them has a false positive. The broadcast standards (ITU-R BT.1702-3, Ofcom, ISO 9241-391) must pass them. WCAG 2.3.1 and the Trace 2024 proposal limit a much smaller area and can fail a small flashing part by design, so a fail there is looked at frame by frame before it is called right or wrong."
 
 [shared_pattern_scan]
-clips = ["sintel-credits-slow-fade.mkv", "tears-of-steel-credits-crawl.mov"]
+clips = ["big-buck-bunny-fade-to-black-1080p30.mp4", "sintel-credits-slow-fade.mkv"]
 
 [[flashing]]
 file = "Lightningblackout1.webm"

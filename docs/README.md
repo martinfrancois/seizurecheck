@@ -652,6 +652,8 @@ The program:
   narrowed by ADR 0671
 - [ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md): the replay of
   the patterns hands out the last frame of a pattern failure for its still frame
+- [ADR 0700](adr/0700-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md): the
+  search for stripes reads every line at once where the frame before needed them
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
   frames before it, or says why it does not
@@ -1211,7 +1213,8 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
 - [ADR 0497](adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md): the release check runs
-  two clips on four threads and fails when the scan that serves two rule sets at once did not run
+  two clips on four threads and fails when the scan that serves two rule sets at once did not run;
+  narrowed by ADR 0700
 - [ADR 0501](adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md): a check runs
   the command on 12 threads and fails when it doesn't read patterns from the frames in memory
 - [ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md): check only private

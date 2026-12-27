@@ -6494,20 +6494,154 @@ mod tests {
     #[test]
     fn an_uncounted_pattern_is_the_same_whichever_scans_are_seen() {
         for rate in [12, 24, 25, 30] {
-            whichever_scans_are_seen(rate, &spots(rate));
+            let found = whichever_scans_are_seen(rate, &spots(rate));
+            assert!(found.contains("UncountedPattern"), "{rate} fps");
         }
     }
 
     #[test]
     fn stripes_on_lines_that_a_scan_left_out_are_an_uncounted_pattern() {
         for rate in [24, 25, 30] {
-            whichever_scans_are_seen(rate, &stripes_with_grey_pixels(rate));
+            let found = whichever_scans_are_seen(rate, &stripes_with_grey_pixels(rate));
+            assert!(found.contains("UncountedPattern"), "{rate} fps");
         }
     }
 
-    /// Compares all rule sets in groups with one frame at a time, on frames that hold an uncounted
-    /// pattern.
-    fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) {
+    /// Two seconds of pictures that change at random points: patches of stripes and squares of any
+    /// direction, width and strength on a grey ground, some with single pixels of noise. Together
+    /// they cover a tenth to four fifths of the picture, so some lie close to the limits of area.
+    fn random_patches(seed: u32) -> Vec<Frame> {
+        let (width, height) = (128_usize, 96_usize);
+        let mut state = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut draw = move |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            usize::try_from(state >> 8).expect("24 bits") % below
+        };
+        let mut luma = vec![90_u8; width * height];
+        (0..48_i64)
+            .map(|pts| {
+                if pts == 0 || draw(6) == 0 {
+                    // Half of the changes leave the other patches as they are, with their stripes.
+                    let more = pts > 0 && draw(2) == 0;
+                    if !more {
+                        luma.fill(90);
+                    }
+                    for _ in 0..=(if more { 0 } else { draw(3) }) {
+                        let (across, down) = (24 + draw(80), 24 + draw(60));
+                        let (left, top) = (draw(width - across + 1), draw(height - down + 1));
+                        let (kind, stripe, noise) = (draw(5), 2 + draw(6), draw(3));
+                        // Only NHK/JBA sees stripes whose dark state is the brightest of these.
+                        let dark = [16, 40, 120, 217][draw(4)];
+                        let light = dark + [45, 80, 110][draw(3)];
+                        for row in top..top + down {
+                            for column in left..left + across {
+                                let along = match kind {
+                                    0 => column / stripe,
+                                    1 => row / stripe,
+                                    2 => (row + column) / stripe,
+                                    3 => (row + width - column) / stripe,
+                                    _ => row / stripe + column / stripe,
+                                };
+                                let grain = if noise == 0 && draw(7) == 0 {
+                                    draw(60)
+                                } else {
+                                    0
+                                };
+                                let value = if along % 2 == 0 { dark } else { light };
+                                let value = (value + grain).min(235);
+                                luma[row * width + column] =
+                                    u8::try_from(value).expect("a code value");
+                            }
+                        }
+                    }
+                }
+                small_frame(pts, luma.clone())
+            })
+            .collect()
+    }
+
+    /// A frame of 128 x 96 pixels at 24 fps with a little colour, because groups begin once the
+    /// video has some.
+    fn small_frame(pts: i64, y: Vec<u8>) -> Frame {
+        let chroma = |first| {
+            let value = |at| if at < 64 { first } else { 128 };
+            (0..y.len() / 4).map(value).collect()
+        };
+        let pixels = Pixels::PlanarYCbCr8 {
+            subsampling: crate::frame::ChromaSubsampling::Cs420,
+            cb: chroma(128),
+            cr: chroma(140),
+            y,
+        };
+        let time_base = TimeBase::new(1, 24).expect("a rate");
+        let timestamp = Timestamp { pts, time_base };
+        Frame::new(narrow_format(128, 96), timestamp, pixels).expect("a frame")
+    }
+
+    /// Stripes on just under a quarter of the picture stay below every area limit. After a second
+    /// the same come beside them, and the two add up to more than the 40% for stripes that stand
+    /// still, which gives a warning. The first ones have not changed since a scan that read them, but
+    /// they still count. Between the two lie bars of uneven widths, which are no pattern. With them, a
+    /// scan has to probe the lines of the stripes to stay under a limit. A spot there changes in every
+    /// frame, because a repeated picture gets no scan.
+    #[test]
+    fn stripes_that_stay_count_when_others_come() {
+        let uneven = |along: usize| {
+            let widths = [1, 5, 2, 7, 1, 3, 6, 2].into_iter().cycle();
+            let ends = widths.scan(0, |end, width| {
+                *end += width;
+                Some(*end)
+            });
+            ends.take_while(|&end| end <= along).count()
+        };
+        let found_with_others_from = |first: i64, upright: bool| {
+            let frame = |pts: i64| {
+                let level = |at: usize| {
+                    let (row, column) = (at / 128, at % 128);
+                    let (across, along) = if upright {
+                        (row, column)
+                    } else {
+                        (column, row)
+                    };
+                    let bar = match across / 32 {
+                        0 if along < 92 => along / 4,
+                        1 if across >= 48 && along < 16 => {
+                            return [90, 99][usize::from(pts % 2 == 0)];
+                        }
+                        1 => uneven(along),
+                        2 if along < 92 && pts >= first => along / 4,
+                        _ => return 90,
+                    };
+                    [16, 200][bar % 2]
+                };
+                small_frame(pts, (0..128 * 96).map(level).collect())
+            };
+            whichever_scans_are_seen(24, &(0..48).map(frame).collect::<Vec<_>>())
+        };
+        for upright in [false, true] {
+            let both = found_with_others_from(24, upright);
+            assert!(both.contains("PatternsAddUp"), "upright {upright}: {both}");
+            let one = found_with_others_from(48, upright);
+            assert!(!one.contains("PatternsAddUp"), "upright {upright}: {one}");
+        }
+    }
+
+    #[test]
+    fn random_patterns_are_the_same_however_each_scan_reads_them() {
+        let (mut failed, mut warned) = (0, 0);
+        for seed in 1..=12 {
+            let found = whichever_scans_are_seen(24, &random_patches(seed));
+            failed += usize::from(found.contains("PatternFailure"));
+            warned += usize::from(found.contains("PatternWarning"));
+        }
+        assert!(failed > 0 && warned > 0, "{failed} failed, {warned} warned");
+    }
+
+    /// Compares all rule sets in groups with one frame at a time, whichever scans the analysis sees
+    /// early and however each scan reads its frame. Returns what they find.
+    fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) -> String {
         use super::pattern_async::ScansSeen;
         use crate::analysis::{ParallelAnalyzer, ParallelOptions};
         use crate::rule_set::RULE_SETS;
@@ -6519,10 +6653,6 @@ mod tests {
             alone.push(frame).expect("a frame in order");
         }
         let expected = alone.finish().expect("an analysis");
-        assert!(
-            format!("{expected:?}").contains("UncountedPattern"),
-            "{rate} fps"
-        );
         let threads = |count| std::num::NonZeroUsize::new(count).expect("some threads");
         let full = ParallelOptions {
             threads: threads(8),
@@ -6541,8 +6671,15 @@ mod tests {
             batch_frames: Some(4),
             ..ParallelOptions::default()
         };
+        let drawn = (0..4).map(|seed| (ScansSeen::AsTheyEnd, Some(seed)));
+        let seen = [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd];
+        let ways: Vec<_> = seen
+            .map(|seen| (seen, None))
+            .into_iter()
+            .chain(drawn)
+            .collect();
         for (pass, options) in [("full", full), ("small", small)] {
-            for seen in [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd] {
+            for &(seen, seed) in &ways {
                 let mut parallel = ParallelAnalyzer::with_options(
                     &RULE_SETS,
                     ViewingCondition::Default,
@@ -6551,6 +6688,9 @@ mod tests {
                 )
                 .expect("an analysis");
                 parallel.see_scans(seen);
+                if let Some(seed) = seed {
+                    parallel.draw_pattern_readings(seed);
+                }
                 let feed = parallel.feed_with_pictures(
                     |offer| {
                         for (index, frame) in frames.iter().enumerate() {
@@ -6581,10 +6721,11 @@ mod tests {
                 assert_eq!(
                     found.as_ref(),
                     Some(&expected),
-                    "{rate} fps, {pass} pass, {seen:?}"
+                    "{rate} fps, {pass} pass, {seen:?}, drawn from {seed:?}"
                 );
             }
         }
+        format!("{expected:?}")
     }
 
     #[test]

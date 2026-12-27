@@ -889,8 +889,8 @@ mod tests {
         assert_eq!(
             list.shared_pattern_scan_clips(),
             [
-                "sintel-credits-slow-fade.mkv",
-                "tears-of-steel-credits-crawl.mov"
+                "big-buck-bunny-fade-to-black-1080p30.mp4",
+                "sintel-credits-slow-fade.mkv"
             ]
         );
     }

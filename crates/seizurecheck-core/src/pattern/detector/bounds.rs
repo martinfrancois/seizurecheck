@@ -202,6 +202,13 @@ impl PreScanScratch {
             .map_or_default(|lines| std::mem::take(&mut lines.step))
     }
 
+    /// Whether the scan since the last call read part of the lines first and that was not enough.
+    pub(crate) fn take_part_was_too_little(&mut self) -> bool {
+        self.bound_lines
+            .as_mut()
+            .is_some_and(|lines| std::mem::take(&mut lines.part_was_too_little))
+    }
+
     /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
     /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
     pub(crate) fn trim_cold(&mut self) {
@@ -4784,6 +4791,24 @@ mod tests {
         };
         let _ = whole.shared_with(&after, criticals, Some(&skip), &mut scratch);
         assert_eq!(scratch.take_step(), scan::ScanStep::EveryLine);
+    }
+
+    /// The scan says once whether it read the other lines because part of them was too little.
+    #[test]
+    fn a_scan_says_whether_part_of_the_lines_was_too_little() {
+        let picture = bars_with_a_bright_edge((640, 360), false, (48, 192, 300), 0);
+        let mut scratch = PreScanScratch::default();
+        let mut too_little = |sampled, limit| {
+            let scans = Scans {
+                limit,
+                ..Scans::new(640, 360, sampled)
+            };
+            let _ = scans.shared_with(&picture, itu_r_and_nhk_jba(), None, &mut scratch);
+            [(); 2].map(|()| scratch.take_part_was_too_little())
+        };
+        assert_eq!(too_little(true, 0), [true, false]);
+        assert_eq!(too_little(true, 640 * 360), [false, false]);
+        assert_eq!(too_little(false, 0), [false, false]);
     }
 
     /// Upright stripes in the upper two thirds, with a grey pixel at every other place of every other

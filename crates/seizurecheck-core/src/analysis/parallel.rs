@@ -668,6 +668,18 @@ impl ParallelAnalyzer {
         pool.expect("pattern scans on other threads").see(seen);
     }
 
+    /// Lets each pattern scan of the first pass read its frame in a way drawn from `seed`. The rule
+    /// sets must share one analysis.
+    #[cfg(test)]
+    pub(super) fn draw_pattern_readings(&mut self, seed: u32) {
+        let [analyzer] = &mut self.analyzers[..] else {
+            panic!("one analysis");
+        };
+        let pool = analyzer.async_pattern.as_ref();
+        let pool = pool.expect("pattern scans on other threads");
+        pool.draw_readings(seed);
+    }
+
     /// The analysis with flash maps, for tests that set it up with [`Self::new`].
     #[cfg(test)]
     #[must_use]
