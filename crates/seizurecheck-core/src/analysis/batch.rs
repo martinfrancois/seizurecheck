@@ -1082,7 +1082,7 @@ impl Analyzer {
     }
 
     /// Whether a batch goes through the loop that keeps the transitions in compact bits.
-    fn batch_takes_compact_bits(&self) -> bool {
+    pub(super) fn batch_takes_compact_bits(&self) -> bool {
         let table: &[u32; 256] = self.photometries[0]
             .photometer
             .table()
@@ -2913,10 +2913,15 @@ impl Analyzer {
             let pattern_number = timeline.frames();
 
             if !self.unresolved {
+                let frame_bytes = if lum_q_arcs.is_empty() {
+                    self.exact_pattern_frame_bytes()
+                } else {
+                    self.quantized_pattern_frame_bytes()
+                };
                 while self
                     .async_pattern
                     .as_ref()
-                    .is_some_and(super::pattern_async::AsyncPatternBounds::is_full)
+                    .is_some_and(|pool| pool.is_full_for(frame_bytes))
                 {
                     let next = self
                         .async_pattern
@@ -2980,6 +2985,7 @@ impl Analyzer {
                         false
                     };
                     let prefer_direct_compact = use_soa_bits && self.pattern_need_clean_checkpoint;
+                    let clean_release_mask = self.clean_release_mask();
                     if let Some(pool) = self.async_pattern.as_mut() {
                         pool.submit(PreScanJob {
                             number: pattern_number,
@@ -2993,6 +2999,7 @@ impl Analyzer {
                             needs_empty_proof,
                             allow_sampled,
                             prefer_direct_compact,
+                            clean_release_mask,
                         });
                     }
                 } else if let Some(q_arc) = lum_q_arcs.pop_front() {

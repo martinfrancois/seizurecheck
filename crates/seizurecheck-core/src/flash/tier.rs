@@ -561,6 +561,15 @@ impl RunStrengths {
         self.bs_active
     }
 
+    /// Releases per-pixel run-strength planes once Pass 1 has finished counting all frames.
+    pub(crate) fn release_pass1_buffers(&mut self) {
+        self.strong = Vec::new();
+        self.before = Vec::new();
+        self.run_strong = Vec::new();
+        self.bs_bands = Vec::new();
+        self.bs_active = false;
+    }
+
     /// Unpacks `bs_bands` back into dense `strong` + `run_strong` when falling back to single-frame
     /// or non-spill paths.
     pub(crate) fn ensure_dense_synced(&mut self) {
@@ -2873,5 +2882,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn run_strengths_release_pass1_buffers_frees_vectors() {
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: crate::rule_set::Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let mut strengths = super::RunStrengths::new(256, limit);
+        assert_eq!(strengths.strong.len(), 256);
+        assert_eq!(strengths.before.len(), 256);
+        assert_ne!(strengths.run_strong.len(), 0);
+
+        strengths.release_pass1_buffers();
+        assert_eq!(strengths.strong.capacity(), 0);
+        assert_eq!(strengths.before.capacity(), 0);
+        assert_eq!(strengths.run_strong.capacity(), 0);
+        assert_eq!(strengths.bs_bands.capacity(), 0);
+        assert!(!strengths.bs_active);
     }
 }

@@ -89,6 +89,12 @@ impl Clone for RecentScratch {
 pub(super) struct RecentPlanes(VecDeque<RecentPlane>, RecentScratch);
 
 impl RecentPlanes {
+    pub(super) fn clear_scratch_map(&mut self) {
+        if self.1.scratch_map.capacity() > 0 {
+            self.1.scratch_map = Vec::new();
+        }
+    }
+
     fn push(&mut self, number: u32, data: RecentData, recycled: &mut Vec<BoundPlane>) {
         if self.0.len() == RETAINED_PLANES
             && let Some(evicted) = self.0.pop_front()
@@ -208,6 +214,29 @@ impl PreScanScratch {
         self.map = Vec::new();
         self.raster = Vec::new();
         self.touched = Vec::new();
+    }
+
+    /// Releases cold fallback buffers *and* full-frame `CompactPlanes` (16.6 MiB at 1080p) when
+    /// returning a scratch buffer to the infrequently used `Ledger::bound_scratches` pool.
+    pub(crate) fn trim_for_idle_ledger(&mut self) {
+        self.trim_cold();
+        self.compact = scan::CompactPlanes::default();
+    }
+
+    /// Monotonic count of compact-plane scans executed with this scratch buffer.
+    pub(crate) const fn compact_uses(&self) -> u64 {
+        self.compact.uses()
+    }
+
+    /// Whether `compact` currently holds a heap allocation.
+    pub(crate) fn has_compact(&self) -> bool {
+        self.compact.is_allocated()
+    }
+
+    /// Releases `CompactPlanes` (16.6 MiB at 1080p) after a worker finishes a calm run of frames
+    /// without compact scans.
+    pub(crate) fn trim_compact(&mut self) {
+        self.compact = scan::CompactPlanes::default();
     }
 }
 
@@ -1754,6 +1783,7 @@ impl PatternDetector {
     ) -> Option<(Dropped, u64)> {
         match prescanned {
             PreScanned::Empty => {
+                self.release_bound_maps();
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::Empty;
                 Some((Dropped::default(), 0))
@@ -1761,6 +1791,7 @@ impl PatternDetector {
             PreScanned::UnderCovered {
                 present: mapped, ..
             } => {
+                self.release_bound_maps();
                 if mapped == Some(false) {
                     self.recent.push(number, RecentData::Empty, recycled);
                 } else {
@@ -1775,11 +1806,13 @@ impl PatternDetector {
                 Some((Dropped::default(), 0))
             }
             PreScanned::MappedZero(dropped) => {
+                self.release_bound_maps();
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
                 Some((dropped, 0))
             }
             PreScanned::UnderMapped { dropped, presence } => {
+                self.release_bound_maps();
                 self.recent
                     .push(number, RecentData::Presence(presence), recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
@@ -1885,6 +1918,7 @@ impl PatternDetector {
                 Some((dropped, mapped - mature))
             }
             PreScanned::Unresolved(mapped) => {
+                self.release_bound_maps();
                 if mapped == Some(false) {
                     self.recent.push(number, RecentData::Empty, recycled);
                 } else if mapped.is_some() {
@@ -2429,8 +2463,8 @@ impl PatternDetector {
         scratch_map: &mut Vec<MapPixel>,
     ) -> Arc<Vec<u32>> {
         // Preserve the current map for repeated frames while scanning an older picture.
-        if scratch_map.len() != self.map.len() {
-            scratch_map.resize(self.map.len(), MapPixel::default());
+        if scratch_map.len() != self.pixels {
+            scratch_map.resize(self.pixels, MapPixel::default());
         }
         let mut scratch_arc = Arc::new(core::mem::take(scratch_map));
         core::mem::swap(&mut self.map, &mut scratch_arc);
@@ -2564,7 +2598,7 @@ impl PatternDetector {
             .saturating_sub(1)
             .max(1);
         let width = self.width;
-        let height = self.map.len() / width;
+        let height = self.pixels / width;
         let band = self.band;
         let critical = self.key.critical_difference;
         let least_pairs = self.key.least_pairs;
@@ -2583,6 +2617,7 @@ impl PatternDetector {
              recent: &mut RecentPlanes,
              scratch_pool: &mut Vec<PreScanScratch>,
              recycled: &mut Vec<BoundPlane>| {
+                const MAX_BOUND_SCRATCHES: usize = 2;
                 if range.is_empty() {
                     return;
                 }
@@ -2669,27 +2704,44 @@ impl PatternDetector {
                     }
                     impl Drop for ScratchGuard<'_> {
                         fn drop(&mut self) {
-                            if let Some(sc) = self.scratch.take() {
-                                self.pool
+                            if let Some(mut sc) = self.scratch.take() {
+                                sc.trim_for_idle_ledger();
+                                let mut guard = self
+                                    .pool
                                     .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .push(sc);
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if guard.len() < MAX_BOUND_SCRATCHES {
+                                    guard.push(sc);
+                                }
                             }
                         }
                     }
+                    let n_chunks = to_scan.len().min(MAX_BOUND_SCRATCHES);
+                    let mut chunks: Vec<Vec<_>> = (0..n_chunks).map(|_| Vec::new()).collect();
+                    for (idx, item) in to_scan.into_iter().enumerate() {
+                        chunks[idx % n_chunks].push(item);
+                    }
                     let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
-                    let out = par_bands.run(to_scan, |item| {
-                        let checked_out = pool_mtx
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .pop()
-                            .unwrap_or_default();
-                        let mut guard = ScratchGuard {
-                            pool: &pool_mtx,
-                            scratch: Some(checked_out),
-                        };
-                        scan_one(guard.scratch.as_mut().expect("checked out"), item)
-                    });
+                    let out: Vec<ScannedPresence> = par_bands
+                        .run(chunks, |chunk| {
+                            let checked_out = pool_mtx
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .pop()
+                                .unwrap_or_default();
+                            let mut guard = ScratchGuard {
+                                pool: &pool_mtx,
+                                scratch: Some(checked_out),
+                            };
+                            let scratch = guard.scratch.as_mut().expect("checked out");
+                            chunk
+                                .into_iter()
+                                .map(|item| scan_one(scratch, item))
+                                .collect::<Vec<_>>()
+                        })
+                        .into_iter()
+                        .flatten()
+                        .collect();
                     *scratch_pool = pool_mtx
                         .into_inner()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2700,9 +2752,16 @@ impl PatternDetector {
                         .into_iter()
                         .map(|item| scan_one(&mut scratch, item))
                         .collect();
-                    scratch_pool.push(scratch);
+                    scratch.trim_for_idle_ledger();
+                    if scratch_pool.len() < MAX_BOUND_SCRATCHES {
+                        scratch_pool.push(scratch);
+                    }
                     out
                 };
+                scratch_pool.truncate(MAX_BOUND_SCRATCHES);
+                for sc in &mut *scratch_pool {
+                    sc.trim_for_idle_ledger();
+                }
                 for past in range {
                     let frame = &mut recent.0[(past - start) as usize];
                     if let RecentData::Luminance(plane, _) = &frame.data {
@@ -2800,7 +2859,7 @@ impl PatternDetector {
         if let Some(mature) = result
             && trial
             && exceeds(mature)
-            && mature <= self.map.len() as u64 * 2 / 5
+            && mature <= self.pixels as u64 * 2 / 5
         {
             if prescanned {
                 let Some(last_hist) = self.probe.history.back() else {
@@ -4919,5 +4978,265 @@ mod tests {
         scratch.dot_rows = vec![42];
         scratch.trim_cold();
         assert_eq!(scratch.dot_rows, [42]);
+    }
+
+    #[test]
+    fn mature_pixels_caps_bound_scratch_pool_and_trims_cold_buffers() {
+        use crate::pattern::detector::DetectorKey;
+        use crate::pattern::still::GreyCodes;
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+        use core::num::NonZeroUsize;
+
+        let width: usize = 320;
+        let height: usize = 180;
+        let band = crate::pattern::Band::new(
+            ViewingCondition::Default,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
+        );
+        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
+        let lo = cd(10);
+        let hi = cd(120);
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let key = DetectorKey {
+            photometry: 0,
+            critical_difference: critical,
+            least_pairs: 5,
+            checkerboards_exempt: true,
+            time_on_screen: Interval::fraction(1, 2),
+        };
+        let bands = Bands::with_threads(width, NonZeroUsize::new(8).unwrap()).unwrap();
+        let mut timeline = Timeline::new(TimeBase::new(1, 25).unwrap());
+        let grey = GreyCodes::new((0_u32..256).map(cd).collect());
+        let mut det = PatternDetector::new(key, band, width, width * height, grey);
+        let mut staging = Staging::default();
+        // Pre-seed with 6 dirty scratches to verify the pool caps at 2 and trims every entry.
+        let mut scratch_pool: Vec<PreScanScratch> = (0..6)
+            .map(|_| PreScanScratch {
+                exact_u32: vec![1; 1024],
+                raster: vec![[1, 2, 3, 4]; 64],
+                ..Default::default()
+            })
+            .collect();
+        let mut recycled = Vec::new();
+        let half_p = usize::try_from(band.finest.div_ceil(2 * crate::pattern::band::PERIOD_UNITS))
+            .unwrap()
+            .max(4);
+        let mut stripe_plane = vec![lo; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                if (x / half_p) % 2 == 0 {
+                    stripe_plane[y * width + x] = hi;
+                }
+            }
+        }
+        // Push 20 unique luminance frames so compact_recent_range fans out across all 8 threads.
+        for i in 0..20_u32 {
+            timeline.push(i64::from(i));
+            let mut frame = stripe_plane.clone();
+            frame[usize::try_from(i).unwrap()] = cd(20 + i);
+            det.recent.push(
+                i + 1,
+                RecentData::Luminance(BoundPlane::Exact(Arc::new(frame)), None),
+                &mut recycled,
+            );
+        }
+        let end = timeline.end_of_newest();
+        let _ = det.scan_map(
+            &stripe_plane,
+            false,
+            &bands,
+            &mut staging.chains,
+            &mut staging.samples,
+            &mut staging.dot_rows,
+        );
+        let mature = det.mature_pixels(
+            20,
+            &timeline,
+            end,
+            &bands,
+            None,
+            &mut staging,
+            &mut scratch_pool,
+            &mut recycled,
+            &|_| false,
+        );
+        assert!(mature.unwrap_or(0) > 0);
+        assert!(
+            scratch_pool.len() <= 2,
+            "compact_recent_range must cap bound_scratches at 2, got {}",
+            scratch_pool.len()
+        );
+        for sc in &scratch_pool {
+            assert_eq!(sc.exact_u32.capacity(), 0);
+            assert_eq!(sc.raster.capacity(), 0);
+            assert!(
+                sc.compact.iter().all(|p| p.capacity() == 0),
+                "idle bound_scratches must release CompactPlanes"
+            );
+        }
+    }
+
+    #[test]
+    fn release_bound_maps_drops_idle_maps_and_recovers_on_scan() {
+        use crate::pattern::still::GreyCodes;
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+
+        let width: usize = 64;
+        let height: usize = 64;
+        let band = crate::pattern::Band::new(
+            ViewingCondition::Default,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
+        );
+        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let key = crate::pattern::DetectorKey {
+            photometry: 0,
+            critical_difference: critical,
+            least_pairs: 5,
+            checkerboards_exempt: false,
+            time_on_screen: Interval::fraction(1, 25),
+        };
+        let grey = GreyCodes::new((0_u32..256).map(cd).collect());
+        let mut det = PatternDetector::new(key, band, width, width * height, grey);
+        assert_eq!(det.map.len(), width * height);
+        det.release_bound_maps();
+        assert_eq!(det.map.len(), 0);
+        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
+
+        let mut timeline = Timeline::new(TimeBase::new(1, 25).unwrap());
+        timeline.push(0);
+        timeline.push(1);
+        let bands = Bands::new(width);
+        let mut staging = Staging::default();
+        let mut scratch_pool = Vec::new();
+        let mut recycled = Vec::new();
+        let bp = BoundPlane::Exact(Arc::new(vec![cd(50); width * height]));
+        let blocks = Arc::new(Vec::new());
+        let om = PreScanned::OverMapped {
+            dropped: Dropped::default(),
+            mapped: 1000,
+            map: vec![MapPixel::default(); width * height],
+            roles: vec![TileRole::default(); det.tiles.count()],
+            active_rows: vec![0; height.div_ceil(64)],
+            active_cols: vec![0; width.div_ceil(64)],
+            needs_cross_check: false,
+        };
+        let _ = det.apply_prescanned_bound(
+            1,
+            &timeline,
+            Some(2),
+            &bp,
+            &blocks,
+            om,
+            None,
+            &bands,
+            None,
+            &mut staging,
+            &mut scratch_pool,
+            &mut recycled,
+            &|_| false,
+        );
+        assert_eq!(det.map.len(), width * height);
+
+        let _ = det.apply_prescanned_bound(
+            2,
+            &timeline,
+            Some(3),
+            &bp,
+            &blocks,
+            PreScanned::Empty,
+            None,
+            &bands,
+            None,
+            &mut staging,
+            &mut scratch_pool,
+            &mut recycled,
+            &|_| false,
+        );
+        assert_eq!(det.map.len(), 0);
+        assert_eq!(det.roles.capacity(), 0);
+        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
+
+        // `scan_map` must still re-allocate cleanly from `self.pixels` after release.
+        let plane = vec![cd(50); width * height];
+        let _ = det.scan_map(
+            &plane,
+            false,
+            &bands,
+            &mut staging.chains,
+            &mut staging.samples,
+            &mut staging.dot_rows,
+        );
+        assert_eq!(det.map.len(), width * height);
+    }
+
+    #[test]
+    fn prescan_scratch_compact_uses_and_trim_compact() {
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+
+        let width: usize = 160;
+        let height: usize = 96;
+        let band = crate::pattern::Band::new(
+            ViewingCondition::Default,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
+        );
+        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let mut sc = PreScanScratch::default();
+        assert!(!sc.has_compact());
+        assert_eq!(sc.compact_uses(), 0);
+
+        let half_p = usize::try_from(band.finest.div_ceil(2 * crate::pattern::band::PERIOD_UNITS))
+            .unwrap()
+            .max(4);
+        let mut plane = vec![cd(10); width * height];
+        for y in 0..height {
+            for x in 0..width {
+                if (x / half_p) % 2 == 0 {
+                    plane[y * width + x] = cd(200);
+                }
+            }
+        }
+        let mut lines = scan::BoundLines::new(width, height);
+        let mut cache = scan::EdgeCache::default();
+        cache.reset(&lines);
+        let _ = scan::compact_planes_presence_view(
+            &mut sc.compact,
+            width,
+            PlaneView::exact(&plane),
+            critical,
+            &band,
+            &cache,
+            &mut lines,
+            5,
+            false,
+            None,
+            Some(&mut sc.fine_mask),
+        );
+        assert!(sc.has_compact());
+        assert_eq!(sc.compact_uses(), 1);
+        sc.trim_compact();
+        assert!(!sc.has_compact());
     }
 }

@@ -38,7 +38,7 @@ pub fn configure_allocator() {
         CONFIGURED.call_once(|| {
             const M_TRIM_THRESHOLD: std::ffi::c_int = -1;
             const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
-            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 1024 * 1024;
+            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 256 * 1024;
             const TRIM_THRESHOLD_BYTES: std::ffi::c_int = 128 * 1024;
             #[expect(
                 unsafe_code,

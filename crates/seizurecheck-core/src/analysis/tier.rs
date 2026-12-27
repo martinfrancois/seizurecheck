@@ -359,6 +359,11 @@ impl TierState {
         self.tier.transition_limit()
     }
 
+    /// Releases per-pixel run-strength buffers once Pass 1 has finished counting all frames.
+    pub(super) fn release_pass1_buffers(&mut self) {
+        self.strengths.release_pass1_buffers();
+    }
+
     /// The failures of each limit of the tier.
     pub(super) fn failures(&self) -> [&Spans; 4] {
         [

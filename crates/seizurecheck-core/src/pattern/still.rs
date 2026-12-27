@@ -93,7 +93,7 @@ const HELD: u8 = 1;
 const LIGHT: u8 = 2;
 
 /// Maximum number of recycled grey-code planes kept per [`GreyCodePool`].
-const GREY_CODE_POOL_MAX: usize = 24;
+const GREY_CODE_POOL_MAX: usize = 12;
 
 /// Thread-safe reusable buffer pool for precomputed [`GreyCodePlane`]s across replay batches.
 #[derive(Debug, Default)]
@@ -1053,6 +1053,7 @@ pub(crate) struct FusedHoldOutcome {
 pub(crate) struct Stillness {
     tiles: Tiles,
     width: usize,
+    pixels: usize,
     grey: GreyCodes,
     /// Per pixel, [`HELD`] while it is a pattern pixel or was one a gap ago, with [`LIGHT`] when
     /// its stripe was light at its last showing.
@@ -1182,35 +1183,36 @@ impl Stillness {
 
     /// The stage for frames of `pixels` pixels in rows of `width`, with the tiles `tiles` and
     /// the grey codes of the detector's photometric model.
+    ///
+    /// Heavy per-pixel and per-tile scratch planes stay unallocated until the first detailed
+    /// observation, so Pass-1 bounds-only detectors and motion-synced peer detectors hold no
+    /// unused stillness buffers.
     pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize, grey: GreyCodes) -> Self {
-        let height = pixels / width;
-        let num_bands = height.div_ceil(BAND_ROWS);
-        let col_words = tiles.columns.div_ceil(64);
         let chunk_width = width.div_ceil(64).max(1);
         let num_chunks = width.div_ceil(chunk_width);
-        let total_chunks = num_bands * num_chunks;
         Self {
             tiles,
             width,
+            pixels,
             grey,
-            held: vec![0; pixels],
-            held_col_vertical_edges: vec![0; col_words],
+            held: Vec::new(),
+            held_col_vertical_edges: Vec::new(),
             hold_through: 0,
             before: Vec::new(),
             now: Vec::new(),
             code_state: CodeState::Empty,
             reference: Vec::new(),
             reference_at: 0,
-            sums: vec![Sums::default(); tiles.count()],
+            sums: Vec::new(),
             active_tiles: Vec::new(),
-            active_rows: vec![false; tiles.rows],
+            active_rows: Vec::new(),
             active_row_bounds: (0, 0),
             active_col_bounds: (0, 0),
-            horiz_around: vec![Around::default(); tiles.count()],
-            col_acc: vec![Around::default(); tiles.columns],
-            around: vec![Around::default(); tiles.count()],
-            col_tile: (0..width).map(|c| c / tiles.side).collect(),
-            row_tile: (0..height).map(|r| r / tiles.side).collect(),
+            horiz_around: Vec::new(),
+            col_acc: Vec::new(),
+            around: Vec::new(),
+            col_tile: Vec::new(),
+            row_tile: Vec::new(),
             frames: VecDeque::new(),
             alt_traces: Vec::new(),
             last_floor: None,
@@ -1220,15 +1222,15 @@ impl Stillness {
             held_stale: false,
             skip_ambiguous: false,
             spare: Vec::new(),
-            within: vec![[false; SERIES]; tiles.count()],
+            within: Vec::new(),
             still: vec![Still::default(); tiles.count()],
             row_parts: Vec::new(),
             col_parts: Vec::new(),
             band_any_held: [0; 2],
-            tile_any_held: vec![0; tiles.count().div_ceil(64)],
+            tile_any_held: Vec::new(),
             chunk_width,
             num_chunks,
-            band_held_chunks: vec![0; num_bands],
+            band_held_chunks: Vec::new(),
             now_codes: None,
             before_codes: None,
             ref_codes: None,
@@ -1239,10 +1241,43 @@ impl Stillness {
             now_gen: 0,
             before_gen: 0,
             ref_gen: 0,
-            now_chunk_gen: vec![0; total_chunks],
-            before_chunk_gen: vec![0; total_chunks],
-            ref_chunk_gen: vec![0; total_chunks],
+            now_chunk_gen: Vec::new(),
+            before_chunk_gen: Vec::new(),
+            ref_chunk_gen: Vec::new(),
         }
+    }
+
+    /// Allocates per-pixel and per-tile stillness working buffers lazily on the first detailed
+    /// observation.
+    fn ensure_allocated(&mut self) {
+        if self.held.len() == self.pixels || self.pixels == 0 {
+            return;
+        }
+        let pixels = self.pixels;
+        let width = self.width;
+        let height = pixels / width;
+        let num_bands = height.div_ceil(BAND_ROWS);
+        let col_words = self.tiles.columns.div_ceil(64);
+        let tile_count = self.tiles.count();
+        let total_chunks = num_bands * self.num_chunks;
+        self.held = vec![0; pixels];
+        self.held_col_vertical_edges = vec![0; col_words];
+        self.sums = vec![Sums::default(); tile_count];
+        self.active_rows = vec![false; self.tiles.rows];
+        self.horiz_around = vec![Around::default(); tile_count];
+        self.col_acc = vec![Around::default(); self.tiles.columns];
+        self.around = vec![Around::default(); tile_count];
+        self.col_tile = (0..width).map(|c| c / self.tiles.side).collect();
+        self.row_tile = (0..height).map(|r| r / self.tiles.side).collect();
+        self.within = vec![[false; SERIES]; tile_count];
+        if self.still.len() != tile_count {
+            self.still = vec![Still::default(); tile_count];
+        }
+        self.tile_any_held = vec![0; tile_count.div_ceil(64)];
+        self.band_held_chunks = vec![0; num_bands];
+        self.now_chunk_gen = vec![0; total_chunks];
+        self.before_chunk_gen = vec![0; total_chunks];
+        self.ref_chunk_gen = vec![0; total_chunks];
     }
 
     /// Whether no pixel is currently held (`CodeState::Empty`).
@@ -1450,6 +1485,7 @@ impl Stillness {
         any_held_exact: Option<bool>,
         bands: &Bands,
     ) {
+        self.ensure_allocated();
         let reset_empty = |this: &mut Self| {
             this.code_state = CodeState::Empty;
             this.held_col_vertical_edges.fill(0);
@@ -2104,6 +2140,7 @@ impl Stillness {
         peer: Option<&Self>,
         bands: &Bands,
     ) -> FusedHoldOutcome {
+        self.ensure_allocated();
         if self.held_stale {
             self.held.fill(0);
             self.band_any_held = [0; 2];
@@ -5974,6 +6011,12 @@ mod tests {
         );
     }
 
+    fn allocated_stillness(tiles: Tiles) -> Stillness {
+        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
+        st.ensure_allocated();
+        st
+    }
+
     #[test]
     fn far_history_elision_joint_neighbor_ambiguity_caught() {
         use super::{
@@ -6011,7 +6054,7 @@ mod tests {
         // under both axes (so `still[v]` is ALWAYS `false`), while `v`'s `own` edge is `Value`
         // under primary (`still[u].in_place = true`) and `Jumped` under alt (`still[u].in_place = false`).
         // Only a neighbor-aware check catches that `still[u]` flips!
-        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st = allocated_stillness(tiles);
         let mut kept_tiles = vec![Entry::default(); tiles.count()];
         kept_tiles[12] = make_entry(0, all_ok);
         kept_tiles[13] = make_entry(0, no_around_place);
@@ -6034,7 +6077,7 @@ mod tests {
         // Case 2: Two adjacent ambiguous tiles `v1 = (2, 2)` (12) and `v2 = (2, 3)` (13), where
         // each tile's primary `within` has all true, and each tile's alt fails `OWN_DIFFERENCE`
         // (leaving `in_place` true but flipping `unchanged` on both tiles jointly).
-        let mut st2 = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st2 = allocated_stillness(tiles);
         let mut kept_tiles2 = vec![Entry::default(); tiles.count()];
         kept_tiles2[12] = make_entry(0, all_ok);
         kept_tiles2[13] = make_entry(0, all_ok);
@@ -6062,7 +6105,7 @@ mod tests {
         // on `AROUND_DIFFERENCE` / `OWN_DIFFERENCE`, BUT an unambiguous shared neighbor `w = (2, 1)`
         // (index 11) and `w2 = (2, 4)` (index 14) already force `in_place = false` for ALL affected
         // tiles (`11, 12, 13, 14`) -> `still_min == still_max == Still::default()` -> MUST NOT flag!
-        let mut st3 = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st3 = allocated_stillness(tiles);
         let mut kept_tiles3 = vec![Entry::default(); tiles.count()];
         let mut fixed_fail = all_ok;
         fixed_fail[0] = Known::Jumped;
@@ -6776,5 +6819,43 @@ mod tests {
             };
             assert_eq!(got[t], expected, "tile {t} frame-outer show mismatch");
         }
+    }
+
+    #[test]
+    fn stillness_defers_working_buffers_until_first_observation() {
+        let width = 32;
+        let height = 32;
+        let pixels = width * height;
+        let tiles = Tiles::new(16, width, height);
+        let mut stillness = Stillness::new(tiles, width, pixels, grey());
+        assert_eq!(stillness.held.capacity(), 0);
+        assert_eq!(stillness.sums.capacity(), 0);
+        assert_eq!(stillness.around.capacity(), 0);
+        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
+        assert_eq!(stillness.still().len(), tiles.count());
+
+        let map = vec![MapPixel::default(); pixels];
+        let last = vec![0_u32; pixels];
+        let luminance = vec![0_u32; pixels];
+        stillness.observe(
+            Observed {
+                number: 1,
+                map: &map,
+                last: &last,
+                gap_from: 1,
+                memory_from: 1,
+                luminance: &luminance,
+                least_change: 1,
+            },
+            &Bands::new(width),
+        );
+        assert_eq!(stillness.held.len(), pixels);
+        assert_eq!(stillness.sums.len(), tiles.count());
+
+        stillness.release_pass1_buffers();
+        assert_eq!(stillness.held.capacity(), 0);
+        assert_eq!(stillness.sums.capacity(), 0);
+        assert_eq!(stillness.around.capacity(), 0);
+        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
     }
 }

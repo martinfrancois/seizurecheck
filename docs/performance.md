@@ -363,6 +363,63 @@ less memory. The JSON reports of the two builds are the same byte for byte.
 With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with the memory reduction above, and
 7% less CPU time. The JSON report is the same as that of version 0.6.0 except for `tool_version`.
 
+#### Second feature-film memory reduction (post-0.7.0)
+
+[ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
+tightens Pass-1 and parallel replay bounds and lowers the peak of the whole 1080p *Dominion* film
+from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON and HTML
+reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is not
+known because other programs ran beside it. The Pass-1 and full-film peaks listed below were
+measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
+before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
+`lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
+checks are reported per workload below:
+
+* **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
+  six rule sets, 24 threads, musl, JSON + HTML, base `fca747eb3` vs an intermediate pre-fix build
+  not in this history, measured 2026-12-27; exit code `1` on all four turns, JSON and HTML reports
+  byte-identical by SHA-256 between base and modified build):
+
+| Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base (turn 1) | 5.26 GiB (`5,515,600` KiB) | 57.78 s | 818.74 s | 59.15 s | 7.02 M |
+| Modified (turn 1) | 3.46 GiB (`3,629,620` KiB) | 56.39 s | 815.64 s | 57.77 s | 6.89 M |
+| Modified (turn 2) | 3.48 GiB (`3,651,060` KiB) | 55.38 s | 814.52 s | 57.00 s | 6.93 M |
+| Base (turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
+
+* **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
+  24 threads, musl, JSON + HTML, base `4d4df7057` vs an intermediate build not in this history;
+  exit code `1`, JSON byte-identical between base and modified build): overall peak RSS dropped
+  49.9% from `7.22` GiB (`7,566,836` KiB, peaking in replay) down to `3.62` GiB (`3,791,216` KiB,
+  Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern workers.
+* **Full 1080p *Dominion*** (before the three follow-up Pass-1 fixes below; musl without mimalloc,
+  24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because external
+  browser/FFmpeg load started after minute 8; JSON SHA-256
+  `ced965be2421e5233a8287c694ab0df4403f8d3203ff1ffc9649ca32eb2502d8` matches the unmodified pre-1.0.0
+  build bit for bit): Replay peaked at `3.51` GiB (`p95 = 3.29` GiB, median `2.74` GiB, down from
+  `6.24` to `7.26` GiB), post-replay stills/marks/HTML streaming peaked at `0.66` GiB, and Pass 1
+  peaked at `4.34` GiB (`4,552,416` KiB, `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet
+  spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to
+  116m40s).
+* **Follow-up build with three Pass-1 spike fixes (`5e9d66969` vs the build above, musl, 24
+  threads, JSON + HTML):** compared against the pre-fix build above, a later build adding chunked
+  `eval_exact_dropped_batch` (4 concurrent scratches), idle-trimmed worker `CompactPlanes` after
+  64 calm frames, and Pass-1 `PatternDetector` bound-map release (alongside intervening lazy
+  red-share, counting and batching changes; the three fixes were not isolated in this comparison)
+  lowered the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB
+  (`3,399,508` KiB, `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to
+  116m40s passage from `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB,
+  `-6.2` s sys, `-317k` faults). The whole film was not measured with this build. The JSON reports
+  differ only in `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports
+  had the same byte size and were not compared byte by byte.
+* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, base `fca747eb3`
+  vs an intermediate build not in this history; all four figures were measured before
+  `release_flash_on_feed_end` was enabled in `film_speed`, and the 24-thread figures were also
+  measured before `film_speed` was updated from 4 replay workers to 2, while the 4-thread CI gate
+  already used 2 workers under the old formula):** lowered peak RSS in all four cases (`-158` MiB
+  at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the
+  ADR 0642 `film_speed` CI ceilings in `docs/performance-baseline.toml` remain unchanged.
+
 The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
 15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
 time. The operating system of the machine was installed anew after the runs of 2026-12-17 at the top of this
@@ -370,6 +427,34 @@ section, which costs 4% of time and no CPU time. The rest is the program.
 [Issue 861](https://github.com/martinfrancois/seizurecheck/issues/861) is about winning the time back, and
 [issue 1010](https://github.com/martinfrancois/seizurecheck/issues/1010) about the speed check in CI, which didn't
 show the loss.
+
+##### Workers and batches of the replay
+
+After the full parallel pass the replay runs on 3 workers from 18 threads on, after the small one always
+on 2, and each measures batches of 4 frames. Seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
+16 reserved processors, both reports, `--memory 20GB`, two rounds in opposite order. Measured
+2026-12-27 with a trial build (musl, mimalloc 3.7.2) that also holds other speed changes planned for
+1.0.0. Only the two numbers differ between the programs. All 14 checks ended with exit code `1` and
+wrote the same two reports:
+
+| Workers x batch | Replay, two rounds | Whole check, two rounds | Highest peak RSS |
+| --- | ---: | ---: | ---: |
+| 4 x 12 | 31.5 / 31.1 s | 143.5 / 142.9 s | 6,923 MiB |
+| 4 x 6 | 31.7 / 31.1 s | 144.3 / 142.9 s | 6,622 MiB |
+| 3 x 6 | 32.9 / 31.9 s | 151.6 / 143.9 s | 5,584 MiB |
+| 3 x 5 | 33.4 / 32.6 s | 155.4 / 145.0 s | 4,984 MiB |
+| **3 x 4** | 33.9 / 32.5 s | 150.3 / 145.0 s | 4,728 MiB |
+| 4 x 4 | 34.7 / 32.8 s | 165.6 / 149.5 s | 5,649 MiB |
+| 2 x 6 | 37.2 / 36.8 s | 150.3 / 148.9 s | 4,095 MiB |
+
+The two numbers do not act in the first pass, whose time still differed by up to 19 s. The column of
+the replay is therefore the one to compare. The peak lies in the replay, except with 2 workers,
+where it lies in the first pass.
+
+Two runs of the whole film on 2026-12-26 with 4 workers and batches of up to 12 frames, all six rule
+sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc) and 88 s with both
+reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
+about 15 s. That is an estimate: the film was not measured with these numbers.
 
 #### Full Dominion before version 1.0.0
 
@@ -3669,6 +3754,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     core-efficient than 6-thread workers when decode-heavy stretches run alongside.
   * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
     allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
+    [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
+    caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
+    6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
   `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,
@@ -3868,6 +3956,189 @@ future work does not repeat dead ends unless the listed assumptions change.
     or on two excerpts of *Dominion*.
   * *Root cause:* The queue ran empty that often only while frames were analysed one by one.
   * *Revisit criteria:* When `trim_cold` shows up in kernel time on a video that is analysed in groups.
+
+* **Capping glibc `MALLOC_ARENA_MAX` (8, 4, or 2) on top of `M_MMAP_THRESHOLD` tuning.**
+  * *Tried:* Set `MALLOC_ARENA_MAX` to 8, 4, and 2 on the 120-second 1080p *Dominion* excerpt
+    (all six rule sets, 24 threads, glibc build) after `mallopt(M_MMAP_THRESHOLD, 1 MiB)` was
+    already active.
+  * *Measured outcome:* Cut peak RSS by only 56 to 132 MiB while slowing wall time by up to 11%
+    at `MALLOC_ARENA_MAX=2`.
+  * *Root cause:* Once `M_MMAP_THRESHOLD` bypasses per-thread arenas for multi-megabyte buffers,
+    only small high-frequency allocations remain in arenas; squeezing 24+ threads onto 2 to 4 arenas
+    serializes arena locks for negligible RSS savings.
+  * *Revisit criteria:* None while `M_MMAP_THRESHOLD <= 1 MiB` handles multi-megabyte buffers.
+
+* **Shrinking `BS_RING_W` in `flash::counting` from 64 to 32 slots.**
+  * *Tried:* Evaluated halving the bit-sliced ring width `BS_RING_W` from 64 to 32 in
+    `crates/seizurecheck-core/src/flash/counting.rs` to save half the bit-sliced ring memory.
+  * *Measured outcome:* Rejected on design inspection before building.
+  * *Root cause:* At 25 fps, a 1-second counting window holds 25 frames and `batch_all6` commits up
+    to 20 frames per batch (`25 + 20 = 45 > 32` slots needed across a single batch without wrap
+    overwrite). Halving `BS_RING_W` would force smaller batches or break lossless bit-sliced batch
+    indexing.
+  * *Revisit criteria:* Only if `ALL6_MAX_BATCH_FRAMES` drops to `<= 6` frames.
+
+* **Hard-capping `replay_parallel`'s `shared_worker_pool` to 8 entries under all six rule sets.**
+  * *Tried:* Bounded `shared_worker_pool` in `crates/seizurecheck-core/src/analysis/replay.rs` to
+    8 `ReplayBatchWorkerScratch` entries regardless of concurrency.
+  * *Measured outcome:* Starved 16 concurrent Phase-1 replay jobs under all six rule sets, adding
+    `+320k` voluntary context switches and `+590k` minor page faults as workers dropped and
+    reallocated scratch sets.
+  * *Root cause:* Under all six rule sets, the replay batch pool must keep a scratch set for each
+    frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here, and
+    12 with the 3 workers and batches of 4 frames of today. A frame can split into more jobs than
+    one. A smaller cap churns multi-megabyte scratch allocations on every batch.
+  * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
+    (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
+
+* **Lowering `History::MAX_SPARES` to 8 or 12.**
+  * *Tried:* Reduced `History::MAX_SPARES` in `crates/seizurecheck-core/src/flash/history.rs` from
+    16 to 8 and then to 12.
+  * *Measured outcome:* Under Ofcom alone on the 120-second *Dominion* excerpt (musl), lowering
+    to 8 added `+383k` minor page faults as `History::take_buffer` missed the spare pool and
+    zero-faulted fresh 8.3 MiB luminance planes.
+  * *Root cause:* `History::spares` must cover `batch.rs` (`MAX_BATCH_FRAMES = 7`) and pipelined
+    replay batch lookbacks without evicting planes that the next batch immediately needs.
+  * *Revisit criteria:* Revisit only if `History` spare caps are split per plane element width or
+    per pass (e.g. a smaller cap for 2-frame `batch_all6` tail histories vs `batch.rs`).
+
+* **Misaligning `PhotometryStage::MAX_LUM_Q_SPARES` or `AsyncPatternBounds::max_in_flight`
+  against `ALL6_MAX_BATCH_FRAMES = 20`.**
+  * *Tried:* (a) Capped `MAX_LUM_Q_SPARES` at 24 while `AsyncPatternBounds::max_in_flight` was
+    still 48; (b) lowered `max_in_flight` to 18 (`< ALL6_MAX_BATCH_FRAMES`) and `MAX_LUM_Q_SPARES`
+    to 20.
+  * *Measured outcome:* Both caused continuous 4.15 MiB `lum_q` drop/re-fault churn across
+    overlapped 20-frame batches. In (b), Pass-1 minor page faults on the 580-second *Dominion*
+    passage (musl) jumped by `+10.82 M` (`15.27 M -> 26.09 M`) and Pass-1 kernel time rose by
+    `+80.4 s` (`85.3 s -> 165.7 s`).
+  * *Root cause:* Without early `lum_q` release, lowering `max_in_flight` below
+    `ALL6_MAX_BATCH_FRAMES` or capping `MAX_LUM_Q_SPARES` below 24 let overlapped `p1(N+1)` batches
+    drain spares to zero while `batch N`'s frames were still in flight and then drop excess planes
+    on return. Once proven-clean Pass-1 frames return their `lum_q` plane directly on pattern
+    workers (`BoundPlane::OracleOnly`), `MAX_LUM_Q_SPARES = 20` is enough to cover one full
+    `ALL6_MAX_BATCH_FRAMES` batch of idle spares without drop/re-fault churn.
+  * *Revisit criteria:* Keep `max_in_flight` at or above two `ALL6_MAX_BATCH_FRAMES` batches
+    (`(max_concurrent * 8).clamp(48, 80)` bounded by the `512` MiB luminance cap) and pair
+    `MAX_LUM_Q_SPARES = 20` with early `lum_q` return (`BoundPlane::OracleOnly`) on proven-clean
+    Pass-1 frames.
+
+* **Lowering `ReplayWindow`'s hard 256-frame cap in `ParallelAnalyzer`.**
+  * *Tried:* Lowered the hard 256-frame eviction cap inside `ReplayWindow::trim` in
+    `crates/seizurecheck-core/src/analysis/parallel.rs` to 128, 176, and 192 frames.
+  * *Measured outcome:* Failed `phase_checkpoint_outlives_the_256_picture_window`, which verifies
+    small-resolution checkpoint behavior across a 256-picture window.
+  * *Root cause:* Low-resolution clips fit 256 frames in a few megabytes and rely on the 256-frame
+    window for in-memory replay; HD+ memory pressure comes from byte size (`3.0 MiB` per 1080p
+    YUV420p8 frame), not small-frame count.
+  * *Revisit criteria:* Bound HD+ retention through the CLI byte budget (`recent_budget`) rather
+    than shrinking the small-frame 256-picture cap.
+
+* **Sharing a single `MapBufferPool` (`MAX_POOLED = 8`) across parallel replay workers.**
+  * *Tried:* Replaced per-worker `MapBufferPool`s in `replay_parallel` with one shared
+    `Arc<MapBufferPool>` (`MAX_POOLED = 8`) across concurrent replay workers.
+  * *Measured outcome:* On the 580-second multi-stretch *Dominion* passage (all six rule sets,
+    24 threads, musl), replay peak RSS fell to 3.42 GiB, but total user time regressed by `+70 s`
+    (`2,739.9 -> 2,809.9 s`, `+2.6%`) and minor faults rose to `43.51 M`. Restoring per-worker
+    `MapBufferPool` with 2 replay workers (16 pooled maps total vs 32 with 4 workers) recovered the
+    entire `+70 s` (`2,731.6 s` user, faster than the 4-worker base) while keeping replay peak RSS
+    at `3.34 to 3.41 GiB`.
+  * *Root cause:* Two concurrent replay workers racing on one 8-slot `MapBufferPool` caused lock
+    contention and pool misses that forced repeated 16.6 MiB `MapPixel` allocations and zeroing.
+  * *Revisit criteria:* Keep one `MapBufferPool` per replay worker (bounding total map memory by
+    capping `replay_worker_count` instead).
+
+* **Stripping `Integral` and `Cover` buffers in `P1B_SYNC_SCRATCH_FULL_CAP = 2`.**
+  * *Tried:* Kept only 2 full `Scratch` entries in `P1B_SYNC_SCRATCH_POOL` and cleared `set`,
+    `other_set`, and `cover` (`24.9 MiB` total at 1080p) on the remaining 6 pooled entries in
+    `crates/seizurecheck-core/src/flash/admission.rs`.
+  * *Measured outcome:* Added `+11.3 M` Pass-1 minor page faults (`14.59 M -> 25.88 M` in Pass 1)
+    and `+36 to +87 s` of Linux kernel time on the 580-second *Dominion* passage (musl).
+    Reverting full-buffer stripping and instead capping the intact pool at 6 entries eliminated those
+    `+11.3 M` extra Pass-1 faults (`25.88 M -> 14.59 M`) and cut Pass-1 system time from `149.6 s`
+    to `113.2 s` (and `85.3 s` after later flash-stage cleanups).
+  * *Root cause:* `SynchronyGate::decide_batch_packed` checks out up to 6 `Scratch`es concurrently
+    on flashing batches; stripping `24.9 MiB` (`6,374` 4 KiB pages) from 4 to 6 of them forced
+    re-faulting on every flashing batch.
+  * *Revisit criteria:* Keep pooled `SynchronyGate` scratches intact and bound memory via pool
+    count (`P1B_SYNC_SCRATCH_POOL_CAP = 6`) rather than stripping hot fields on drop.
+
+* **Per-frame `Staging::trim_pass1_cold()` during Pass 1.**
+  * *Tried:* Freed `Staging::chains` and `Staging::samples` after every active Pass-1 pattern
+    frame.
+  * *Measured outcome:* Added roughly `+2 M` minor page faults on dense pattern passages without
+    lowering steady-state Pass-1 peak RSS (the fallback buffers were still allocated during dense
+    frames).
+  * *Root cause:* Dropping and immediately reallocating `Chains` (`~39 MiB`) across consecutive
+    dense pattern frames adds kernel zero-fill overhead while leaving peak RSS unchanged during
+    dense scenes.
+  * *Revisit criteria:* Trim cold `Staging` buffers only at phase boundaries or idle worker return,
+    never per frame.
+
+* **Capping `Ledger::bound_scratches` on return while fanning out 24 concurrent `compact_recent_range`
+  tasks.**
+  * *Tried:* Capped `bound_scratches.len()` at 4 in `ScratchGuard::drop` while still submitting
+    every frame in `to_scan` as a separate Rayon task across 24 threads in
+    `crates/seizurecheck-core/src/pattern/detector/bounds.rs`.
+  * *Measured outcome:* Up to 20 Rayon workers still allocated throwaway `PreScanScratch` sets
+    concurrently and immediately dropped them, causing `+500 MiB` transient Pass-1 RSS spikes and
+    thousands of extra minor faults.
+  * *Root cause:* Bounding a pool on return does not bound peak concurrent allocations unless the
+    fan-out itself is chunked to the pool cap. Chunking `to_scan` into `<= 2` chunks and clearing
+    idle `CompactPlanes` on return removed the transient spike cleanly.
+  * *Revisit criteria:* Always chunk `compact_recent_range` to `MAX_BOUND_SCRATCHES`.
+
+* **Raising multi-worker 1080p replay `current_batch_cap` from 6 to 8.**
+  * *Tried:* Raised `current_batch_cap` in `replay_parallel` from 6 to 8 after restoring per-worker
+    `MapBufferPool` to see if wider batches reduced replay user time.
+  * *Measured outcome:* Raised replay peak RSS on the 580-second *Dominion* passage by `+930 MiB`
+    (`3.36 -> 4.27 GiB`) while delivering worse user time (`2,745.9 s` at `batch_cap = 8` vs
+    `2,731.6 s` at `batch_cap = 6`).
+  * *Root cause:* Two extra in-flight replay frames per worker across 2 workers allocate additional
+    luminance, grey-code, and map working sets and increase L3 cache pressure without improving
+    12-thread per-worker scaling.
+  * *Revisit criteria:* Measure workers and batch size together, as in
+    [Workers and batches of the replay](#workers-and-batches-of-the-replay).
+
+* **Lowering steady `AsyncPatternBounds` workers on `>= 16` threads from 8 to 6.**
+  * *Tried:* Changed `target_pattern_workers` / `default_workers` on `>= 16` threads from
+    `(threads / 3).clamp(4, 8)` (8 on 24 threads) to `(threads / 4).clamp(4, 6)` (6 on 24 threads)
+    while keeping `max_burst = 1`, `flush_max_burst = 0`, `max_in_flight = 24`, and
+    `MAX_LUM_Q_SPARES = 24`.
+  * *Measured outcome:* In warmed alternating A/B/C on the stripe-heavy 120-second *Dominion*
+    passage (all six rule sets, 24 threads, musl, base `9e96adfe8`), 6 steady workers saved only
+    `38 MiB` peak RSS over 8 steady workers (`3.39 GiB` vs `3.42 GiB`, both `-1.89 GiB` below the
+    `5.23 GiB` base), while regressing mean user time by `+28.4 s` (`823.7 s` vs `795.3 s` for 8
+    workers and `814.4 s` for base). On the 580-second passage, 8 steady workers cost only `+43 MiB`
+    peak RSS (`3.62 GiB` vs `3.57 GiB`) while cutting `-0.53 M` minor faults (`33.60 M` vs
+    `34.13 M`) and `-20.5 s` kernel time (`173.5 s` vs `194.0 s`).
+  * *Root cause:* Under that trial's tight burst limits (`max_burst = 1`, `flush_max_burst = 0`,
+    and disabled `caller_scratch` on large pools), the 2 extra steady workers added only ~40 MiB
+    while preventing pattern queue starvation on dense stripe scenes. (On 24 threads today,
+    `max_burst` and `flush_max_burst` are restored to `8` and `8` alongside caller draining; see
+    the next entry.)
+  * *Revisit criteria:* Keep 8 steady pattern workers on `>= 16` threads (`(threads / 3).clamp(4, 8)`).
+
+* **Tight Pass-1 `AsyncPatternBounds` queue (`20..=24` frames) and disabled burst/caller workers
+  (`max_burst = 1`, `flush_max_burst = 0`, no caller drain on `>= 6` workers).**
+  * *Tried:* Capped `max_in_flight` to `(max_concurrent * 4).clamp(20, 24)`, `max_burst` to `1`,
+    and `flush_max_burst` to `0` (with no caller-thread draining in `take_next_blocking`) on
+    `max_concurrent >= 6` alongside `MAX_LUM_Q_SPARES = 24`.
+  * *Measured outcome:* On three 60-second *Dominion* passages (first pass, all six rule sets,
+    24 threads on 24 processors), those tight limits lowered peak RSS to `3,669` MiB (against
+    `4,846` MiB on the unmodified base) but cost **`+18.9%` first-pass elapsed time** (`14.3`
+    busy processors against `18.3` on the base). Restoring only burst/caller workers reduced the
+    loss to `+12.5%` (`15.6` busy, `3,758` MiB); restoring only the `48..=80`-frame queue reduced
+    it to `+9.5%` to `+10.4%` (`15.9` busy, `4,043` MiB); restoring both together cut the elapsed
+    difference to **`+1.9%`** (rounds `+3.5%`, `+0.2%`, `18.2` busy processors, `4,126` MiB peak
+    before adding early `lum_q` return on proven-clean frames and capping idle spares to `20`).
+  * *Root cause:* A 20-to-24-frame queue equals one `ALL6_MAX_BATCH_FRAMES` (`20`) batch, forcing
+    `batch_all6` to drain in-flight pattern frames to zero before submitting the next batch, while
+    disabling burst workers and caller draining starved pattern pre-scans during busy scenes.
+  * *Revisit criteria:* Keep the `(max_concurrent * 8).clamp(48, 80)` frame cap bounded by `512`
+    MiB of retained luminance and restored burst/caller workers; save Pass-1 memory instead by
+    returning `lum_q` early on proven-clean frames (`BoundPlane::OracleOnly`), capping idle
+    `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
+    blocking.
 
 ### Compiler, target codegen and SIMD dispatch
 

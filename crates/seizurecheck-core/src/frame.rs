@@ -480,6 +480,23 @@ impl PlanePool {
         Self::default()
     }
 
+    /// Drops all cached plane buffers so idle Pass-1 frames do not stay resident across replay.
+    pub fn clear(&self) {
+        let mut guard = self
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.clear();
+        guard.shrink_to_fit();
+        drop(guard);
+        let mut guard_u8 = self
+            .buffers_u8
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard_u8.clear();
+        guard_u8.shrink_to_fit();
+    }
+
     /// Returns a cleared buffer with capacity at least `len`, reusing a pooled one when available.
     #[must_use]
     pub fn take(&self, len: usize) -> Vec<u16> {
@@ -797,5 +814,26 @@ mod tests {
             frame_from(&pool, 8).returning_to(&pool),
             frame_from(&pool, 8)
         );
+    }
+
+    #[test]
+    fn plane_pool_clear_drops_cached_buffers() {
+        let pool = PlanePool::new();
+        let u16_buf = vec![0_u16; 64];
+        let u16_ptr = u16_buf.as_ptr();
+        let u8_buf = vec![0_u8; 64];
+        let u8_ptr = u8_buf.as_ptr();
+        pool.put(u16_buf);
+        pool.put_u8(u8_buf);
+
+        let reused_u16 = pool.take(64);
+        assert_eq!(reused_u16.as_ptr(), u16_ptr);
+        pool.put(reused_u16);
+        let reused_u8 = pool.take_u8(64);
+        assert_eq!(reused_u8.as_ptr(), u8_ptr);
+        pool.put_u8(reused_u8);
+
+        pool.clear();
+        assert_eq!(waiting(&pool), [0, 0]);
     }
 }

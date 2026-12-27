@@ -6117,6 +6117,7 @@ impl Analyzer {
         // entire WCAG/Trace/Cohorts Phase 1b window instead of stalling idle until Phase 2.
         let mut early_pattern_submitted = 0_usize;
         let mut ready_pattern: Vec<super::pattern_async::PreScanOut> = Vec::new();
+        let mut ready_pattern_bytes = 0_usize;
         if !self.unresolved && self.async_pattern.is_some() {
             // Non-blockingly pop completed results to free queue slots immediately. When a replay
             // ledger is active, record their clean groups right away for `build_prescan_plans` and
@@ -6133,6 +6134,9 @@ impl Analyzer {
                 };
                 if defer_pattern {
                     self.record_prescanned_clean_groups(&mut done);
+                    ready_pattern_bytes = ready_pattern_bytes.saturating_add(
+                        super::pattern_async::snapshots_luminance_bytes(&done.snapshots),
+                    );
                     ready_pattern.push(done);
                 } else {
                     self.apply_prescanned_pattern_frame_recycling(done);
@@ -6186,12 +6190,19 @@ impl Analyzer {
                     }
                 }
                 if !stand_in_changes {
+                    let quant_frame_bytes = self.quantized_pattern_frame_bytes();
                     if defer_pattern {
                         while !self.unresolved
-                            && self
-                                .async_pattern
-                                .as_ref()
-                                .is_some_and(|pool| pool.remaining_capacity() < k)
+                            && self.async_pattern.as_ref().is_some_and(|pool| {
+                                let target = k.min(pool.max_frames_with_reserved(
+                                    quant_frame_bytes,
+                                    ready_pattern_bytes,
+                                ));
+                                pool.remaining_capacity_with_reserved(
+                                    quant_frame_bytes,
+                                    ready_pattern_bytes,
+                                ) < target
+                            })
                         {
                             let next = self.async_pattern.as_mut().and_then(
                                 super::pattern_async::AsyncPatternBounds::take_next_blocking,
@@ -6200,6 +6211,9 @@ impl Analyzer {
                                 break;
                             };
                             self.record_prescanned_clean_groups(&mut done);
+                            ready_pattern_bytes = ready_pattern_bytes.saturating_add(
+                                super::pattern_async::snapshots_luminance_bytes(&done.snapshots),
+                            );
                             ready_pattern.push(done);
                         }
                     }
@@ -6222,10 +6236,12 @@ impl Analyzer {
                     let max_submit = self
                         .async_pattern
                         .as_ref()
-                        .map_or(
-                            0,
-                            super::pattern_async::AsyncPatternBounds::remaining_capacity,
-                        )
+                        .map_or(0, |pool| {
+                            pool.remaining_capacity_with_reserved(
+                                quant_frame_bytes,
+                                ready_pattern_bytes,
+                            )
+                        })
                         .min(k);
                     let mut batch_jobs: Vec<PreScanJob> = Vec::with_capacity(max_submit);
                     for f in 0..max_submit {
@@ -6313,6 +6329,7 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
+                        let clean_release_mask = self.clean_release_mask();
                         batch_jobs.push(PreScanJob {
                             number: pattern_number,
                             timestamp: fp.timestamp,
@@ -6325,6 +6342,7 @@ impl Analyzer {
                             needs_empty_proof,
                             allow_sampled,
                             prefer_direct_compact,
+                            clean_release_mask,
                         });
                         early_pattern_submitted += 1;
                     }
@@ -8139,7 +8157,7 @@ fn fill_coarse_level_from_fused(
 static P1B_INTEGRAL_POOL: std::sync::Mutex<Vec<crate::flash::window::Integral>> =
     std::sync::Mutex::new(Vec::new());
 
-const P1B_INTEGRAL_POOL_CAP: usize = 12;
+const P1B_INTEGRAL_POOL_CAP: usize = 6;
 
 fn drain_p1b_integral_pool_inner() {
     let mut guard = P1B_INTEGRAL_POOL
@@ -11081,7 +11099,7 @@ fn run_all6_p1b_parts(
 impl Analyzer {
     #[inline]
     fn packed_u64_cap(&self) -> usize {
-        (12288 / self.packed_u64_pool.len().max(1)).clamp(32, 160)
+        (5440 / self.packed_u64_pool.len().max(1)).clamp(64, 80)
     }
 
     #[inline]
@@ -11408,10 +11426,11 @@ impl Analyzer {
                     }
                 }
                 if !self.unresolved {
+                    let quant_frame_bytes = self.quantized_pattern_frame_bytes();
                     while self
                         .async_pattern
                         .as_ref()
-                        .is_some_and(super::pattern_async::AsyncPatternBounds::is_full)
+                        .is_some_and(|pool| pool.is_full_for(quant_frame_bytes))
                     {
                         let next = self
                             .async_pattern
@@ -11473,6 +11492,7 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
+                        let clean_release_mask = self.clean_release_mask();
                         if let Some(pool) = self.async_pattern.as_mut() {
                             pool.submit(PreScanJob {
                                 number: pattern_number,
@@ -11486,6 +11506,7 @@ impl Analyzer {
                                 needs_empty_proof,
                                 allow_sampled,
                                 prefer_direct_compact,
+                                clean_release_mask,
                             });
                         }
                     }
@@ -15879,7 +15900,7 @@ mod tests {
                 .collect()
         };
 
-        // Batch 1 (`k = 4`, far below `max_in_flight >= 160` -> strictly non-blocking).
+        // Batch 1 (`k = 4`, far below `max_in_flight >= 20` -> strictly non-blocking).
         let batch1 = make_batch(3, 7);
         let plan1 = analyzer.plan_all6_batch(&batch1).expect("plan batch 1");
         let raw1 = analyzer.run_all6_p1(&batch1, plan1);
@@ -15895,12 +15916,13 @@ mod tests {
             .as_ref()
             .expect("async_pattern")
             .wait_workers_idle();
+        let quant_frame_bytes = analyzer.quantized_pattern_frame_bytes();
         assert!(
             analyzer
                 .async_pattern
                 .as_ref()
                 .expect("async_pattern")
-                .remaining_capacity()
+                .remaining_capacity_for(quant_frame_bytes)
                 >= 4,
             "queue must remain non-blocking before batch 2"
         );
@@ -15928,6 +15950,130 @@ mod tests {
         );
         let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
         analyzer.commit_all6_p2(prep2, p1b_2, 7, &mut |_, _| {});
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises consecutive repeated vs clean All-6 batches with replay enabled under a 16-frame byte budget"
+    )]
+    fn consecutive_repeated_batches_respect_deferred_luminance_byte_cap() {
+        use super::super::pattern_async::snapshots_luminance_bytes;
+        use core::num::NonZeroUsize;
+
+        let (width, height) = (192_usize, 128_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        let run_case = |repeated: bool| -> (usize, usize, usize, usize) {
+            let frames: Vec<Frame> = (0..35_usize)
+                .map(|idx| {
+                    let y_val = if idx == 0 {
+                        40_u8
+                    } else if idx == 1 {
+                        80_u8
+                    } else if repeated {
+                        64_u8
+                    } else {
+                        u8::try_from(48 + idx * 3).expect("y fits")
+                    };
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |_, _| (y_val, 120, 136),
+                    )
+                })
+                .collect();
+            let mut analyzer =
+                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
+            analyzer.bands =
+                Arc::new(Bands::with_threads(width, NonZeroUsize::new(4).unwrap()).unwrap());
+            analyzer.measure_part(MeasurementPass::FlashAndBounds);
+            analyzer.enable_async_pattern_bounds(8);
+            analyzer.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
+            let frame_bytes = analyzer.quantized_pattern_frame_bytes();
+            let budget = 16 * frame_bytes;
+            analyzer
+                .async_pattern
+                .as_mut()
+                .expect("async_pattern")
+                .set_max_in_flight_bytes(budget);
+            for f in &frames[..3] {
+                analyzer.push(f).expect("opening frame");
+            }
+            analyzer.flush_async_pattern_bounds();
+
+            let make_batch = |start: usize, end: usize| -> Vec<(Arc<Frame>, Option<Timestamp>)> {
+                frames[start..end]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        let next = frames.get(start + i + 1).map(Frame::timestamp);
+                        (Arc::new(f.clone()), next)
+                    })
+                    .collect()
+            };
+
+            let batch1 = make_batch(3, 19);
+            let plan1 = analyzer.plan_all6_batch(&batch1).expect("plan batch 1");
+            let raw1 = analyzer.run_all6_p1(&batch1, plan1);
+            let mut prep1 = analyzer.prepare_all6_p1b(raw1);
+            assert_eq!(prep1.early_pattern_submitted, 16);
+            let (p1b_1, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep1, None, None);
+            analyzer.commit_all6_p2(prep1, p1b_1, 3, &mut |_, _| {});
+            analyzer
+                .async_pattern
+                .as_ref()
+                .expect("async_pattern")
+                .wait_workers_idle();
+
+            let batch2 = make_batch(19, 35);
+            let plan2 = analyzer.plan_all6_batch(&batch2).expect("plan batch 2");
+            let raw2 = analyzer.run_all6_p1(&batch2, plan2);
+            let mut prep2 = analyzer.prepare_all6_p1b(raw2);
+            let deferred_bytes: usize = prep2
+                .ready_pattern
+                .iter()
+                .map(|done| snapshots_luminance_bytes(&done.snapshots))
+                .sum();
+            let in_flight_bytes = analyzer
+                .async_pattern
+                .as_ref()
+                .expect("async_pattern")
+                .in_flight_bytes();
+            let early2 = prep2.early_pattern_submitted;
+            assert_eq!(prep2.ready_pattern.len(), 16);
+            assert!(
+                deferred_bytes + in_flight_bytes <= budget,
+                "deferred ({deferred_bytes}) + in_flight ({in_flight_bytes}) must stay within budget ({budget})"
+            );
+            let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
+            analyzer.commit_all6_p2(prep2, p1b_2, 19, &mut |_, _| {});
+            analyzer.flush_async_pattern_bounds();
+            assert_eq!(
+                analyzer
+                    .async_pattern
+                    .as_ref()
+                    .expect("async_pattern")
+                    .in_flight_bytes(),
+                0
+            );
+            (early2, deferred_bytes, in_flight_bytes, budget)
+        };
+
+        // Consecutive repeated-frame batches retain quantized planes in `ready_pattern`, filling
+        // the 16-frame byte budget so batch 2 defers submission instead of doubling memory.
+        let (rep_early2, rep_deferred, rep_in_flight, budget) = run_case(true);
+        assert_eq!(rep_deferred, budget);
+        assert_eq!(rep_early2, 0);
+        assert_eq!(rep_in_flight, 0);
+
+        // Consecutive clean non-repeated batches downgrade `ready_pattern` to `OracleOnly` (0
+        // retained luminance bytes), so batch 2 still overlaps all 16 frames early.
+        let (clean_early2, clean_deferred, clean_in_flight, _) = run_case(false);
+        assert_eq!(clean_deferred, 0);
+        assert_eq!(clean_early2, 16);
+        assert_eq!(clean_in_flight, budget);
     }
 
     /// A batch keeps the directions of the strong turns per band and tile, and a single frame reads

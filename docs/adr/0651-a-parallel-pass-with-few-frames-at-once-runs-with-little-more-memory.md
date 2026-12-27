@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A parallel pass with few frames at once runs with little more memory
 
+Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
+parallel replay reads 8 frames ahead per reader. After the small pass there are 2 readers (up to 16
+decoded frames instead of up to 64), after the full pass up to 3 (up to 24).
+
 ## Context and Problem Statement
 
 [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
@@ -90,10 +94,10 @@ after the other. On more than 7 threads, where stretches are read side by side, 
   and a little longer on 24.
 * Bad, because a ProRes file with enough memory for the small pass, but not for the pictures of several
   decoder threads on top, decodes on one thread where it decoded on several before. At 1920 by 1080 under
-  all six rule sets that is from 4.08 to 4.15 GB on 4 threads and to 4.41 GB from 24 threads on.
+  all six rule sets that is from 4.08 to 4.15 GB on 4 threads and to about 4.34 GB from 18 threads on.
 * Bad, because there are three ways through a file, and a change of the analysis has to keep them equal.
-* Neutral, because on 8 and more threads up to 64 decoded frames wait for the detailed replay, as in the
-  full pass. The peaks below count them.
+* Neutral, because on 8 and more threads up to 16 decoded frames wait for the detailed replay. The peaks
+  below were measured with up to 64.
 * Neutral, because the estimates, the refusal and the warning stay as they were.
 
 ### Confirmation

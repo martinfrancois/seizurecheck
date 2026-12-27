@@ -486,8 +486,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md): whole-frame red-share cohorts certify lazily with bounded in-memory Level-2 verification while windowed WCAG stays eager, narrowed by ADR 0609 and ADR 0650.
 - [ADR 0609](adr/0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md): the red check leaves out the quick proof where the exact measurement reads at most four times as many frames
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
-- [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials.
-- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605 and ADR 0608
+- [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials, narrowed by ADR 0685.
+- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608 and ADR 0685
+- [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md): Pass-1 pattern workers, replay concurrency, chunked scratch fan-out and idle-buffer release tighten the ADR 0404, ADR 0603, ADR 0642 and ADR 0651 limits for the second feature-film memory reduction
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
@@ -762,7 +763,7 @@ The program:
   ADR 0575 and ADR 0591, narrowed by ADR 0651 and ADR 0652
 - [ADR 0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md):
   with more memory than the second estimate, a parallel pass that holds few frames at once goes
-  several times faster than one pass; narrows ADR 0394, ADR 0572 and ADR 0576
+  several times faster than one pass; narrows ADR 0394, ADR 0572 and ADR 0576, narrowed by ADR 0685
 - [ADR 0652](adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the command warns
   while the analysis runs when two frames come so close together that ISO 9241-391 needs a count of its
   own, and four rule sets alone get a higher second estimate; narrows ADR 0572, ADR 0576 and ADR 0603
@@ -984,7 +985,7 @@ Platform, language and decoding:
 - [ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): ProRes
   decodes on several threads when the memory holds their pictures beside the estimate for flashing
   video, and on one thread otherwise; narrows ADR 0200, ADR 0395, ADR 0572
-  and ADR 0605, narrowed by ADR 0652
+  and ADR 0605, narrowed by ADR 0652 and ADR 0685
 - [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of

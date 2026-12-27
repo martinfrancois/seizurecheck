@@ -434,7 +434,9 @@ fn run_replay(
 ) -> (Vec<ReplayRequest>, usize) {
     analyzer.allow_retry();
     let replay_requests = Mutex::new(Vec::new());
-    let replay_workers = (threads.get() / 6).clamp(2, 4);
+    // As many as the command takes from 8 threads on. With fewer it replays without workers, and
+    // this example still uses 2.
+    let replay_workers = (threads.get() / 6).clamp(2, 3);
     let _ = analyzer.release_pass1_buffers_if_ready();
     let handled = analyzer.replay_parallel(
         None,
@@ -528,6 +530,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
         ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
             .expect("valid parallel analyzer");
 
+    analyzer.release_flash_on_feed_end();
     analyzer
         .feed(|offer| {
             for (frame, next) in feed_frames.into_iter().zip(timestamps.iter().copied()) {

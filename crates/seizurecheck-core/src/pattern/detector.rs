@@ -184,14 +184,29 @@ impl ReplayBatchWorkerScratch {
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
 /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
 /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct MapBufferPool {
     full: std::sync::Mutex<Vec<(Vec<MapPixel>, [u64; 2])>>,
     compact: std::sync::Mutex<Vec<Vec<MapPixel>>>,
+    max_pooled: usize,
+}
+
+impl Default for MapBufferPool {
+    fn default() -> Self {
+        Self::with_cap(Self::MAX_POOLED)
+    }
 }
 
 impl MapBufferPool {
     const MAX_POOLED: usize = 8;
+
+    pub(crate) fn with_cap(max_pooled: usize) -> Self {
+        Self {
+            full: std::sync::Mutex::new(Vec::new()),
+            compact: std::sync::Mutex::new(Vec::new()),
+            max_pooled: max_pooled.min(Self::MAX_POOLED),
+        }
+    }
 
     pub(crate) fn take_full(&self, len: usize) -> (Vec<MapPixel>, [u64; 2]) {
         let maybe = self
@@ -215,7 +230,7 @@ impl MapBufferPool {
             .full
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_POOLED {
+        if guard.len() < self.max_pooled {
             guard.push((buf, dirty));
         }
     }
@@ -236,7 +251,7 @@ impl MapBufferPool {
             .compact
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_POOLED {
+        if guard.len() < self.max_pooled {
             guard.push(buf);
         }
     }
@@ -1215,6 +1230,7 @@ pub(crate) struct PatternDetector {
     /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
     pub(crate) pairs: Vec<u8>,
     width: usize,
+    pixels: usize,
     band: Band,
     tiles: Tiles,
     map: Arc<Vec<MapPixel>>,
@@ -1293,6 +1309,7 @@ impl PatternDetector {
             key,
             pairs: vec![key.least_pairs],
             width,
+            pixels,
             band,
             tiles,
             map: Arc::new(vec![MapPixel::default(); pixels]),
@@ -1360,6 +1377,20 @@ impl PatternDetector {
     /// Returns reusable frame-parallel replay batch worker scratches to this detector.
     pub(crate) fn put_batch_workers(&mut self, workers: Vec<ReplayBatchWorkerScratch>) {
         self.replay_scratch.batch_workers = workers;
+    }
+
+    /// Releases Pass-1 full-frame `MapPixel` buffers (`map`, `roles`, `spare_map`, and
+    /// `recent.1.scratch_map`) while keeping `recent` frame history, `probe`, and `last_bound`
+    /// intact. Used at Pass-1 bounds startup and once a detector leaves `LastBound::OverMapped`.
+    pub(crate) fn release_bound_maps(&mut self) {
+        if !self.map.is_empty() {
+            self.map = Arc::new(Vec::new());
+        }
+        if !self.roles.is_empty() {
+            self.roles = Vec::new();
+        }
+        self.spare_map = None;
+        self.recent.clear_scratch_map();
     }
 
     /// Releases heavy Pass-1 buffers when no pending measurement awaits `finish()`.
@@ -3654,7 +3685,7 @@ impl PatternDetector {
     /// buffer of `expected_len` elements for in-place writing, returning the dirty-band mask of
     /// the recycled buffer (or `[0; 2]` if freshly zero-allocated).
     fn rotate_map_for_write(&mut self, has_before: bool) -> [u64; 2] {
-        let expected_len = self.map.len();
+        let expected_len = self.pixels;
         if has_before {
             let old_before = core::mem::replace(&mut self.before, Arc::clone(&self.map));
             let old_before_dirty = core::mem::replace(&mut self.band_has_before, self.band_has_map);

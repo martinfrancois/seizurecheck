@@ -1109,7 +1109,7 @@ pub(crate) fn clears_plateau(
         return true;
     }
     let height = plane.len() / width;
-    let oracle = plane.as_view().oracle;
+    let oracle = plane.exact_oracle();
     let mut row_buf = Vec::new();
     let mut rgb_buf = Vec::new();
     let mut scan = LineScan::default();

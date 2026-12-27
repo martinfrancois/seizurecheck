@@ -248,6 +248,14 @@ pub(crate) enum BoundPlane {
         width: usize,
         height: usize,
     },
+    /// Quantized plane whose `i16` buffer was returned early on a proven-clean frame while
+    /// keeping the exact `(Frame, Photometer)` oracle for deferred plateau certification.
+    OracleOnly {
+        frame: Arc<Frame>,
+        photometer: Arc<Photometer>,
+        width: usize,
+        height: usize,
+    },
 }
 
 impl BoundPlane {
@@ -256,6 +264,7 @@ impl BoundPlane {
         match self {
             Self::Exact(p) => p.len(),
             Self::Quantized { q, .. } => q.len(),
+            Self::OracleOnly { width, height, .. } => width.saturating_mul(*height),
         }
     }
 
@@ -264,6 +273,37 @@ impl BoundPlane {
         match self {
             Self::Exact(p) => (Arc::as_ptr(p) as usize, false),
             Self::Quantized { q, .. } => (Arc::as_ptr(q) as usize, true),
+            Self::OracleOnly {
+                frame, photometer, ..
+            } => (
+                (Arc::as_ptr(frame) as usize) ^ (Arc::as_ptr(photometer) as usize),
+                false,
+            ),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn exact_oracle(&self) -> ExactLuminance<'_> {
+        match self {
+            Self::Exact(p) => ExactLuminance::Plane(p.as_slice()),
+            Self::Quantized {
+                frame,
+                photometer,
+                width,
+                height,
+                ..
+            }
+            | Self::OracleOnly {
+                frame,
+                photometer,
+                width,
+                height,
+            } => ExactLuminance::Frame {
+                frame: frame.as_ref(),
+                photometer: photometer.as_ref(),
+                width: *width,
+                height: *height,
+            },
         }
     }
 
@@ -286,6 +326,9 @@ impl BoundPlane {
                 },
                 plane_q: Some(q.as_slice()),
             },
+            Self::OracleOnly { .. } => {
+                unreachable!("quantized buffer was returned early for a proven-clean frame")
+            }
         }
     }
 
@@ -294,6 +337,9 @@ impl BoundPlane {
         match self {
             Self::Exact(p) => Arc::clone(p),
             Self::Quantized {
+                frame, photometer, ..
+            }
+            | Self::OracleOnly {
                 frame, photometer, ..
             } => Arc::new(super::detector::witness_frame(frame, photometer, bands)),
         }
@@ -308,6 +354,9 @@ impl BoundPlane {
         match self {
             Self::Exact(p) => p.as_slice(),
             Self::Quantized {
+                frame, photometer, ..
+            }
+            | Self::OracleOnly {
                 frame, photometer, ..
             } => {
                 *scratch = super::detector::witness_frame(frame, photometer, bands);

@@ -199,6 +199,7 @@ mod tests {
                 },
                 EXIT_UNFINISHED,
             ),
+            (AnalysisError::Pass1BuffersReleased, EXIT_UNFINISHED),
         ] {
             assert_eq!(
                 NoVerdict::analysis(path, &error).exit_code(),

@@ -46,7 +46,7 @@ pub(crate) struct Scratch {
 
 static P1B_SYNC_SCRATCH_POOL: std::sync::Mutex<Vec<Scratch>> = std::sync::Mutex::new(Vec::new());
 
-const P1B_SYNC_SCRATCH_POOL_CAP: usize = 8;
+const P1B_SYNC_SCRATCH_POOL_CAP: usize = 6;
 
 /// Drains cached `SynchronyGate` worker [`Scratch`] buffers so Replay does not inherit
 /// dead Pass-1 RSS.

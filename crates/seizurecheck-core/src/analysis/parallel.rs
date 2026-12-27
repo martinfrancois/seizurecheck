@@ -260,9 +260,10 @@ pub struct ParallelOptions {
     /// `None` for a number that follows from `threads`. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub pattern_workers: Option<usize>,
-    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a number that
-    /// follows from the pattern workers. Each holds buffers. It has no effect where
-    /// [`Self::pattern_bounds`] has none.
+    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a default
+    /// sized from the pattern workers and picture dimensions (at least two All-6 batches plus a
+    /// reserve up to 1080p, scaled down by luminance bytes for larger pictures). Each holds
+    /// buffers. It has no effect where [`Self::pattern_bounds`] has none.
     pub pattern_queue: Option<usize>,
     /// How many frames are analysed together at most, at least 1, or `None` for as many as go
     /// fastest. Fewer hold less memory. It has no effect where [`Self::pattern_bounds`] has none.
@@ -305,6 +306,9 @@ pub struct ParallelAnalyzer {
     replay_key: [u64; 2],
     fingerprints: Vec<u64>,
     queue_capacity: usize,
+    /// When set by a single-stream caller, releases dead Pass-1 flash and batch buffers right
+    /// before draining `flush_async_pattern_bounds` at the end of [`Self::feed_using`].
+    release_flash_on_feed_end: bool,
 }
 
 type PictureSink<'a> = dyn FnMut(u64, Arc<Frame>) + Send + 'a;
@@ -452,8 +456,20 @@ impl ParallelAnalyzer {
         }
     }
 
+    /// Marks that the first pass has ended on every analyzer so any subsequent frame offer
+    /// returns [`AnalysisError::Pass1BuffersReleased`] while empty feeds, replay and finishing
+    /// continue to work.
+    fn mark_first_pass_ended(&mut self) {
+        for analyzer in &mut self.analyzers {
+            analyzer.pass1_released = true;
+        }
+    }
+
     /// Finish all pattern stretches still in memory before opening the file again.
+    /// Ends the first pass: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn replay_recent(&mut self, end: Option<Timestamp>, mut picture: impl FnMut(u64, &Frame)) {
+        self.mark_first_pass_ended();
         if self.window.budget > 0 {
             let analysis = &mut self.analyzers[0];
             analysis.flush_async_pattern_bounds();
@@ -469,11 +485,14 @@ impl ParallelAnalyzer {
 
     /// Like [`Self::replay_recent`], passing owned [`Arc<Frame>`] handles from the retained
     /// window so the caller can thumbnail and encode off-thread without copying frame pixels.
+    /// Ends the first pass: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn replay_recent_arc(
         &mut self,
         end: Option<Timestamp>,
         mut picture: impl FnMut(u64, Arc<Frame>),
     ) {
+        self.mark_first_pass_ended();
         if self.window.budget > 0 {
             let analysis = &mut self.analyzers[0];
             analysis.flush_async_pattern_bounds();
@@ -588,6 +607,7 @@ impl ParallelAnalyzer {
             replay_key: new_replay_key(),
             fingerprints: Vec::new(),
             queue_capacity: QUEUE,
+            release_flash_on_feed_end: false,
         };
         analysis.set_queue_capacity(queue_capacity);
         if let Some(workers) = pattern_workers {
@@ -777,7 +797,9 @@ impl ParallelAnalyzer {
     ///
     /// # Errors
     ///
-    /// A worker that fails to start, or the errors of [`Analyzer::offer`].
+    /// Returns [`AnalysisError::Pass1BuffersReleased`] when a frame is offered after Pass-1
+    /// buffers were released, a worker failure when threads do not start, or the errors of
+    /// [`Analyzer::offer`].
     ///
     /// # Panics
     ///
@@ -837,6 +859,19 @@ impl ParallelAnalyzer {
         ) -> T,
         mut sink: Option<&mut PictureSink<'_>>,
     ) -> Result<T, AnalysisError> {
+        let release_flash_on_feed_end = core::mem::take(&mut self.release_flash_on_feed_end);
+        if self.analyzers.iter().any(|a| a.pass1_released) {
+            let mut offered_after_release = false;
+            let value = source(&mut |_, _| {
+                offered_after_release = true;
+                Err(AnalysisError::Pass1BuffersReleased)
+            });
+            return if offered_after_release {
+                Err(AnalysisError::Pass1BuffersReleased)
+            } else {
+                Ok(value)
+            };
+        }
         let image_workers = self.analyzers.len();
         let limit = self
             .captures_per_worker
@@ -847,7 +882,16 @@ impl ParallelAnalyzer {
             .ok_or(AnalysisError::NoFrames)?;
         let window = &mut self.window;
         if others.is_empty() && !first.pass.uses_bounds() {
-            return Ok(source(&mut |frame, next| first.offer(&frame, next)));
+            let mut offered_any = false;
+            let value = source(&mut |frame, next| {
+                let offered = first.offer(&frame, next)?;
+                offered_any = true;
+                Ok(offered)
+            });
+            if release_flash_on_feed_end && offered_any {
+                first.pass1_released = true;
+            }
+            return Ok(value);
         }
         let incomplete = AtomicBool::new(false);
         let mut has_stripe_lines = false;
@@ -860,6 +904,7 @@ impl ParallelAnalyzer {
                         let bands = Arc::clone(&first.bands);
                         bands.install(move || {
                             let mut captures = Captures::default();
+                            let frames_before = first.frames;
                             let mut eof = false;
                             first.offer_stream(
                                 Some(window),
@@ -951,8 +996,13 @@ impl ParallelAnalyzer {
                                     }
                                 },
                             )?;
-                            first.flush_async_pattern_bounds();
                             captures.end(first, limit, &mut sink);
+                            if release_flash_on_feed_end && first.frames > frames_before {
+                                // An empty feed offers no frames, so keep Pass-1 flash state alive
+                                // if the caller feeds frames afterwards.
+                                first.release_pass1_flash_only();
+                            }
+                            first.flush_async_pattern_bounds();
                             if !first.pattern_bounds_resolved() {
                                 incomplete.store(true, Ordering::Relaxed);
                             }
@@ -1008,11 +1058,10 @@ impl ParallelAnalyzer {
                 drop(sender);
                 drop(fp_even_send);
                 drop(fp_odd_send);
-                self.captures.extend(
-                    worker
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
-                );
+                let saved = worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+                self.captures.extend(saved);
                 let even_fps = fp_even_worker
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -1020,7 +1069,9 @@ impl ParallelAnalyzer {
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 merge_even_odd_fingerprints(&mut self.fingerprints, &even_fps, &odd_fps);
-                return Ok(result);
+                // The bounds worker sets `first.pass1_released` directly inside
+                // `release_pass1_flash_only` when an armed feed offers frames.
+                return Ok((result, false));
             }
             let mut senders = Vec::new();
             let mut workers = Vec::new();
@@ -1047,6 +1098,7 @@ impl ParallelAnalyzer {
                 );
             }
             let mut captures = Captures::default();
+            let mut offered_any = false;
             let result = source(&mut |frame, next| {
                 if incomplete.load(Ordering::Relaxed) {
                     return Ok(Offered::Ended);
@@ -1058,6 +1110,7 @@ impl ParallelAnalyzer {
                     }
                 }
                 let offered = first.offer(&frame, next)?;
+                offered_any = true;
                 if first.pattern_bounds_resolved() {
                     captures.observe(frame, first, limit, &mut None);
                 } else {
@@ -1077,18 +1130,26 @@ impl ParallelAnalyzer {
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
                 );
             }
-            Ok(result)
+            Ok((result, offered_any))
         });
         if has_stripe_lines {
             self.need_the_detailed_detector();
         }
-        fed
+        fed.map(|(result, offered_any)| {
+            if release_flash_on_feed_end && offered_any {
+                self.mark_first_pass_ended();
+            }
+            result
+        })
     }
 
     /// The stretches of frames, by position from 0 and inclusive, in order, whose patterns
     /// the analysis measures again in detail through [`Self::replay`] once every frame was
     /// offered. `end` is the end of the last frame, as for [`Self::finish`].
+    /// Ends the first pass: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
+        self.mark_first_pass_ended();
         self.window = ReplayWindow::default();
         self.analyzers
             .iter_mut()
@@ -1097,10 +1158,21 @@ impl ParallelAnalyzer {
             .collect()
     }
 
+    /// Signals that the next `feed*` call supplies the complete input stream so dead Pass-1
+    /// flash and batch buffers can be freed before draining in-flight pattern bounds at EOF.
+    /// Offering any frame after that non-empty feed returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
+    pub fn release_flash_on_feed_end(&mut self) {
+        self.release_flash_on_feed_end = true;
+    }
+
     /// Releases dead Pass-1 flash and batch buffers once all frames have been offered, before
     /// [`Self::replay_recent`] / [`Self::replay_recent_arc`] allocates a detailed replay analyzer
     /// for frames still in the retained window. Returns `true` when buffers were released.
+    /// Ends the first pass: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn release_pass1_flash_buffers(&mut self) -> bool {
+        self.mark_first_pass_ended();
         if self.analyzers.len() != 1 || self.window.budget == 0 {
             return false;
         }
@@ -1113,8 +1185,11 @@ impl ParallelAnalyzer {
     ///
     /// Returns `true` when Pass-1 buffers were released (signaling callers that an OS heap
     /// trim can reclaim arenas before parallel replay or lazy Level-2 allocates worker buffers).
-    /// Idempotent with the release performed inside [`Self::replay_parallel`].
+    /// Idempotent with the release performed inside [`Self::replay_parallel`]. Ends the first
+    /// pass even when returning `false`: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn release_pass1_buffers_if_ready(&mut self) -> bool {
+        self.mark_first_pass_ended();
         if self.analyzers.len() != 1 {
             return false;
         }
@@ -1136,7 +1211,9 @@ impl ParallelAnalyzer {
     /// Replays all independent pattern stretches concurrently across `workers` threads when
     /// multiple stretches remain after Pass 1. Returns `true` if parallel replay handled all
     /// stretches (including per-stretch trial retries), or `false` if the caller should run
-    /// the sequential [`Self::replay_stretches`] / [`Self::replay`] path instead.
+    /// the sequential [`Self::replay_stretches`] / [`Self::replay`] path instead. Ends the first
+    /// pass even when returning `false`: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn replay_parallel<R, MakeReader, ReadStretch>(
         &mut self,
         end: Option<Timestamp>,
@@ -1160,7 +1237,9 @@ impl ParallelAnalyzer {
 
     /// Like [`Self::replay_parallel`], also invoking `capture(position, frame)` for the first and
     /// the last frame of each pattern failure in a replayed stretch, at zero-based `position`. A
-    /// failure that spans two stretches gives a frame more.
+    /// failure that spans two stretches gives a frame more. Ends the first pass even when
+    /// returning `false`: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
     pub fn replay_parallel_with_pictures<R, MakeReader, ReadStretch, Capture>(
         &mut self,
         end: Option<Timestamp>,
@@ -1203,6 +1282,7 @@ impl ParallelAnalyzer {
                 &mut dyn FnMut(u64, Option<Frame>) -> bool,
             ) + Sync,
     {
+        self.mark_first_pass_ended();
         if self.analyzers.len() != 1 || workers <= 1 {
             return false;
         }
@@ -2619,6 +2699,14 @@ mod tests {
             handled,
             "replay_parallel_with_pictures should handle stretches"
         );
+        // Parallel replay released Pass-1 buffers internally; an empty feed and finish must still
+        // work, while offering another frame must fail with Pass1BuffersReleased.
+        assert_eq!(par.feed(|_| ()), Ok(()));
+        let after_replay = par.feed(|offer| offer(frames[0].clone(), None));
+        assert!(
+            matches!(after_replay, Err(AnalysisError::Pass1BuffersReleased)),
+            "offering a frame after replay_parallel_with_pictures must return Pass1BuffersReleased, got {after_replay:?}"
+        );
         let actual = par.finish(None).unwrap().expect("par settled");
         assert_eq!(actual, expected);
         let par_captured = par_captured.into_inner().unwrap();
@@ -2912,5 +3000,569 @@ mod tests {
             fp_base,
             fingerprint_frame(par.replay_key, &altered_fmt_frame)
         );
+    }
+
+    #[test]
+    fn release_flash_on_feed_end_clears_after_one_feed_call() {
+        use crate::analysis::Verdict;
+
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let make_frame = |pts: i64, bright: bool| {
+            Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(vec![if bright { 255 } else { 0 }; 128 * 64 * 3]),
+            )
+            .unwrap()
+        };
+        // An empty feed consumes the one-shot flag without tearing down flash state. Feeds 2 and 3
+        // supply 5 flashing frames each (5 alone pass; 10 together fail), so the verdict itself
+        // flips if the flag survived the empty feed and tore down flash state after Feed 2.
+        let feed2: Vec<Frame> = (0..5).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let feed3: Vec<Frame> = (5..10).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let all: Vec<Frame> = feed2.iter().chain(&feed3).cloned().collect();
+
+        let mut plain_half =
+            Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &feed2 {
+            plain_half.push(frame).unwrap();
+        }
+        assert_eq!(
+            plain_half.finish().unwrap().results[0].verdict,
+            Verdict::Pass
+        );
+
+        let mut plain = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &all {
+            plain.push(frame).unwrap();
+        }
+        let expected = plain.finish().unwrap();
+        assert_eq!(expected.results[0].verdict, Verdict::Fail);
+
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        parallel.release_flash_on_feed_end();
+        parallel.feed(|_| {}).unwrap();
+        assert!(
+            !parallel.release_flash_on_feed_end,
+            "release_flash_on_feed_end must reset after the feed call that consumed it"
+        );
+        source(&mut parallel, &feed2);
+        source(&mut parallel, &feed3);
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &all[usize::try_from(pos).unwrap()]);
+            }
+        }
+        let got = parallel.finish(None).unwrap().expect("resolved");
+        assert_eq!(got.results[0].verdict, Verdict::Fail);
+        assert_eq!(got, expected);
+
+        // An armed empty feed between two non-empty feeds must not release buffers or block the
+        // following feed either.
+        let mut between = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        source(&mut between, &feed2);
+        between.release_flash_on_feed_end();
+        between.feed(|_| {}).unwrap();
+        assert!(!between.release_flash_on_feed_end);
+        source(&mut between, &feed3);
+        for (first, last) in between.replay_stretches(None) {
+            for pos in first..=last {
+                between.replay(pos, &all[usize::try_from(pos).unwrap()]);
+            }
+        }
+        assert_eq!(between.finish(None).unwrap().expect("resolved"), expected);
+    }
+
+    #[test]
+    fn release_flash_on_feed_end_direct_path_enforces_mark() {
+        use crate::analysis::Verdict;
+
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let make_frame = |pts: i64, bright: bool| {
+            Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(vec![if bright { 255 } else { 0 }; 128 * 64 * 3]),
+            )
+            .unwrap()
+        };
+        let feed2: Vec<Frame> = (0..5).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let feed3: Vec<Frame> = (5..10).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let all: Vec<Frame> = feed2.iter().chain(&feed3).cloned().collect();
+
+        let mut plain = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &all {
+            plain.push(frame).unwrap();
+        }
+        let expected = plain.finish().unwrap();
+
+        // Direct path (ParallelOptions::default(), single thread without pattern bounds): an armed
+        // empty feed between two non-empty feeds must succeed, while offering frames after an
+        // armed non-empty feed must return Pass1BuffersReleased.
+        let mut direct_between = ParallelAnalyzer::with_options(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            ParallelOptions::default(),
+        )
+        .unwrap();
+        source(&mut direct_between, &feed2);
+        direct_between.release_flash_on_feed_end();
+        direct_between.feed(|_| {}).unwrap();
+        source(&mut direct_between, &feed3);
+        assert_eq!(
+            direct_between.finish(None).unwrap().expect("resolved"),
+            expected
+        );
+
+        let mut direct_reject = ParallelAnalyzer::with_options(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            ParallelOptions::default(),
+        )
+        .unwrap();
+        direct_reject.release_flash_on_feed_end();
+        source(&mut direct_reject, &feed2);
+        direct_reject.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = direct_reject.feed(|offer| {
+            for (i, frame) in feed3.iter().enumerate() {
+                let next = feed3.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(
+            direct_reject
+                .finish(None)
+                .unwrap()
+                .expect("resolved")
+                .results[0]
+                .verdict,
+            Verdict::Pass
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers all three public Pass-1 buffer release methods with 5+5 flashing frames, empty feeds, and post-release replay"
+    )]
+    fn feeding_after_pass1_buffer_release_returns_error_for_every_release_way() {
+        use crate::analysis::Verdict;
+
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let make_flash = |pts: i64| {
+            Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(vec![if pts % 2 == 0 { 255 } else { 0 }; 128 * 64 * 3]),
+            )
+            .unwrap()
+        };
+        let first_five: Vec<Frame> = (0..5).map(make_flash).collect();
+        let second_five: Vec<Frame> = (5..10).map(make_flash).collect();
+        let all_ten: Vec<Frame> = first_five.iter().chain(&second_five).cloned().collect();
+
+        let mut plain_five =
+            Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &first_five {
+            plain_five.push(frame).unwrap();
+        }
+        let expected_five = plain_five.finish().unwrap();
+        assert_eq!(expected_five.results[0].verdict, Verdict::Pass);
+
+        let mut plain_ten =
+            Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &all_ten {
+            plain_ten.push(frame).unwrap();
+        }
+        assert_eq!(
+            plain_ten.finish().unwrap().results[0].verdict,
+            Verdict::Fail
+        );
+
+        // Ways 0 and 1: `release_flash_on_feed_end` and `release_pass1_flash_buffers` on 5 + 5
+        // flashing frames (where 5 alone pass and 10 together fail).
+        for way in 0..2_u8 {
+            let mut parallel = ParallelAnalyzer::new(
+                &[OFCOM_ANNEX_1],
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).unwrap(),
+                true,
+                1 << 20,
+            )
+            .unwrap();
+            if way == 0 {
+                parallel.release_flash_on_feed_end();
+            } else {
+                parallel.keep_recent(1 << 20);
+            }
+            source(&mut parallel, &first_five);
+            if way == 1 {
+                assert!(parallel.release_pass1_flash_buffers());
+            }
+            parallel.feed(|_| {}).unwrap();
+            let mut offer_err = None;
+            let feed_res = parallel.feed(|offer| {
+                for (i, frame) in second_five.iter().enumerate() {
+                    let next = second_five.get(i + 1).map(Frame::timestamp);
+                    if let Err(err) = offer(frame.clone(), next) {
+                        offer_err = Some(err);
+                        break;
+                    }
+                }
+            });
+            assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+            assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+            parallel.replay_recent(None, |_, _| {});
+            for (first, last) in parallel.replay_stretches(None) {
+                for pos in first..=last {
+                    parallel.replay(pos, &first_five[usize::try_from(pos).unwrap()]);
+                }
+            }
+            assert_eq!(
+                parallel.finish(None).unwrap().expect("resolved"),
+                expected_five
+            );
+        }
+
+        // Way 2: `release_pass1_buffers_if_ready` with a pending pattern replay stretch.
+        let striped = pictures(true);
+        let prefix = &striped[..25];
+        let suffix = &striped[25..];
+        let mut plain_prefix = Analyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *striped[0].format(),
+        )
+        .unwrap();
+        for frame in prefix {
+            plain_prefix.push(frame).unwrap();
+        }
+        let expected_prefix = plain_prefix.finish().unwrap();
+
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *striped[0].format(),
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        source(&mut parallel, prefix);
+        assert!(parallel.release_pass1_buffers_if_ready());
+        parallel.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = parallel.feed(|offer| {
+            for (i, frame) in suffix.iter().enumerate() {
+                let next = suffix.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &prefix[usize::try_from(pos).unwrap()]);
+            }
+        }
+        assert_eq!(
+            parallel.finish(None).unwrap().expect("resolved"),
+            expected_prefix
+        );
+
+        // Way 3: `replay_parallel(None, 2, ...)` returning `true` releases Pass-1 buffers
+        // internally; offering more frames afterwards must return Pass1BuffersReleased.
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *striped[0].format(),
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        source(&mut parallel, prefix);
+        let handled = parallel.replay_parallel(
+            None,
+            2,
+            || (),
+            |(), first, last, _, need_frame, emit| {
+                for pos in first..=last {
+                    let item =
+                        need_frame(pos).then(|| prefix[usize::try_from(pos).unwrap()].clone());
+                    if !emit(pos, item) {
+                        break;
+                    }
+                }
+            },
+        );
+        assert!(handled, "replay_parallel must handle the striped stretch");
+        parallel.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = parallel.feed(|offer| {
+            for (i, frame) in suffix.iter().enumerate() {
+                let next = suffix.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(
+            parallel.finish(None).unwrap().expect("resolved"),
+            expected_prefix
+        );
+
+        // Way 4: deferred red-share planning ends Pass 1 too (`replay_stretches`,
+        // `replay_parallel` returning `false`, and `release_pass1_buffers_if_ready` returning
+        // `false`). Ofcom on 8-bit video with a grey first half and saturated red flashes in the
+        // second half fails when analysed together; calling `replay_stretches(None)` in between
+        // must make offering the second half fail with Pass1BuffersReleased instead of silently
+        // skipping red detection and returning Pass.
+        let sdr_format = FrameFormat {
+            colour: ColourDescription {
+                transfer: Transfer::SdrVideo,
+                ..format.colour
+            },
+            ..format
+        };
+        let grey_half: Vec<Frame> = (0..12_i64)
+            .map(|pts| {
+                let rgb = vec![128_u16; 128 * 64 * 3];
+                Frame::new(
+                    sdr_format,
+                    Timestamp { pts, time_base },
+                    Pixels::PackedRgb(rgb),
+                )
+                .unwrap()
+            })
+            .collect();
+        let red_flash_half: Vec<Frame> = (12..24_i64)
+            .map(|pts| {
+                let pixel = if pts % 2 == 0 {
+                    [255_u16, 0, 0]
+                } else {
+                    [0_u16, 0, 0]
+                };
+                let rgb: Vec<u16> = (0..128 * 64).flat_map(|_| pixel).collect();
+                Frame::new(
+                    sdr_format,
+                    Timestamp { pts, time_base },
+                    Pixels::PackedRgb(rgb),
+                )
+                .unwrap()
+            })
+            .collect();
+        let mut plain_grey_then_red =
+            Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, sdr_format).unwrap();
+        for frame in grey_half.iter().chain(red_flash_half.iter()) {
+            plain_grey_then_red.push(frame).unwrap();
+        }
+        assert_eq!(
+            plain_grey_then_red.finish().unwrap().results[0].verdict,
+            Verdict::Fail
+        );
+        let mut plain_grey_only =
+            Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, sdr_format).unwrap();
+        for frame in &grey_half {
+            plain_grey_only.push(frame).unwrap();
+        }
+        let expected_grey = plain_grey_only.finish().unwrap();
+
+        for post_feed in 0..6_u8 {
+            let mut parallel = ParallelAnalyzer::new(
+                &[OFCOM_ANNEX_1],
+                ViewingCondition::Default,
+                sdr_format,
+                NonZeroUsize::new(4).unwrap(),
+                true,
+                0,
+            )
+            .unwrap();
+            assert!(
+                parallel.primary_mut().lazy_red_share.is_some(),
+                "8-bit Ofcom bounds pass must enable deferred red-share"
+            );
+            source(&mut parallel, &grey_half);
+            match post_feed {
+                0 => assert_eq!(parallel.replay_stretches(None), [] as [(u64, u64); 0]),
+                1 => assert!(!parallel.replay_parallel(None, 2, || (), |(), _, _, _, _, _| {})),
+                2 => assert!(!parallel.release_pass1_buffers_if_ready()),
+                3 => parallel.replay_recent(None, |_, _| {}),
+                4 => parallel.replay_recent_arc(None, |_, _| {}),
+                _ => assert!(!parallel.release_pass1_flash_buffers()),
+            }
+            parallel.feed(|_| {}).unwrap();
+            let mut offer_err = None;
+            let feed_res = parallel.feed(|offer| {
+                for (i, frame) in red_flash_half.iter().enumerate() {
+                    let next = red_flash_half.get(i + 1).map(Frame::timestamp);
+                    if let Err(err) = offer(frame.clone(), next) {
+                        offer_err = Some(err);
+                        break;
+                    }
+                }
+            });
+            assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+            assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+            assert_eq!(
+                parallel.finish(None).unwrap().expect("resolved"),
+                expected_grey
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies end-of-feed flash release parity, pending counting state, extrema release, and captures across four thread counts"
+    )]
+    fn release_flash_on_feed_end_matches_single_pass_across_thread_counts() {
+        let format = *pictures(true)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        // Combine full-frame luminance flashes and moving vertical stripes right up to the last
+        // frame so both flash state and in-flight pattern bounds are active at EOF.
+        let frames: Vec<Frame> = (0..36_i64)
+            .map(|pts| {
+                let shift = usize::try_from((pts % 4) * 2).unwrap();
+                let flash_hi = pts % 2 == 0;
+                let rgb: Vec<u16> = (0..128 * 64)
+                    .flat_map(|i| {
+                        let x = i % 128;
+                        let y = i / 128;
+                        let v = if y < 32 {
+                            if ((x + shift) / 4).is_multiple_of(2) {
+                                255
+                            } else {
+                                0
+                            }
+                        } else if flash_hi {
+                            255
+                        } else {
+                            0
+                        };
+                        [v; 3]
+                    })
+                    .collect();
+                Frame::new(format, Timestamp { pts, time_base }, Pixels::PackedRgb(rgb)).unwrap()
+            })
+            .collect();
+
+        let rules = &crate::rule_set::RULE_SETS;
+        let mut plain = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+        for frame in &frames {
+            plain.push(frame).unwrap();
+        }
+        let single_pass = plain.finish().unwrap();
+
+        for threads in [4_usize, 8, 12, 24] {
+            let mut positions_without_release = None;
+            for release in [false, true] {
+                let mut parallel = ParallelAnalyzer::new(
+                    rules,
+                    ViewingCondition::Default,
+                    format,
+                    NonZeroUsize::new(threads).unwrap(),
+                    true,
+                    1 << 20,
+                )
+                .unwrap();
+                parallel.see_scans(crate::analysis::pattern_async::ScansSeen::None);
+                parallel.keep_recent(1 << 20);
+                if release {
+                    parallel.release_flash_on_feed_end();
+                }
+                let mut positions = std::collections::BTreeSet::new();
+                parallel
+                    .feed_with_pictures(
+                        |offer| {
+                            for (i, frame) in frames.iter().enumerate() {
+                                let next = frames.get(i + 1).map(Frame::timestamp);
+                                assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                            }
+                        },
+                        |pos, _| {
+                            positions.insert(pos);
+                        },
+                    )
+                    .unwrap();
+                if !release {
+                    assert!(
+                        parallel
+                            .primary_mut()
+                            .countings
+                            .iter()
+                            .any(crate::analysis::CountingStage::is_pending_for_end),
+                        "threads={threads}: expected at least one pending counting stage at feed end"
+                    );
+                }
+                let extrema_empty = parallel.analyzers[0]
+                    .detections
+                    .iter()
+                    .all(|d| d.extrema.is_empty());
+                assert_eq!(
+                    extrema_empty, release,
+                    "threads={threads} release={release}: detection extrema release mismatch"
+                );
+                parallel.replay_recent(None, |pos, _| {
+                    positions.insert(pos);
+                });
+                assert!(
+                    !positions.is_empty(),
+                    "threads={threads} release={release}: expected captured failure positions"
+                );
+                for (first, last) in parallel.replay_stretches(None) {
+                    for pos in first..=last {
+                        parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                    }
+                }
+                let analysis = parallel.finish(None).unwrap().expect("resolved");
+                assert_eq!(
+                    analysis, single_pass,
+                    "threads={threads} release={release} must match single-pass analysis"
+                );
+                if let Some(ref expected_pos) = positions_without_release {
+                    assert_eq!(
+                        &positions, expected_pos,
+                        "threads={threads}: release_flash_on_feed_end changed captured positions"
+                    );
+                } else {
+                    positions_without_release = Some(positions);
+                }
+            }
+        }
     }
 }

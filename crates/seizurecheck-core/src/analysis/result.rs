@@ -927,6 +927,8 @@ pub enum AnalysisError {
         /// Why, in the words of the operating system when it gave the reason.
         reason: String,
     },
+    /// A frame was offered after the first pass's buffers were released.
+    Pass1BuffersReleased,
 }
 
 impl AnalysisError {
@@ -966,7 +968,8 @@ impl AnalysisError {
             | Self::NoFrames => true,
             Self::TierOrSceneChangesNotOnTheWholeFrame(_)
             | Self::NoFrameInTheTimeRange
-            | Self::ThreadsNotStarted { .. } => false,
+            | Self::ThreadsNotStarted { .. }
+            | Self::Pass1BuffersReleased => false,
         }
     }
 }
@@ -1016,6 +1019,9 @@ impl fmt::Display for AnalysisError {
             Self::ThreadsNotStarted { reason } => write!(
                 formatter,
                 "the system did not start the threads for the analysis: {reason}"
+            ),
+            Self::Pass1BuffersReleased => formatter.write_str(
+                "frames cannot be offered after the first pass's buffers were released",
             ),
         }
     }

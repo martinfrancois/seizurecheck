@@ -1903,12 +1903,12 @@ impl Counter {
             }
         }
         self.forget_decoded();
-        self.spill.clear();
-        self.spill_active.clear();
+        self.spill = Vec::new();
+        self.spill_active = Vec::new();
         self.spill_valid = false;
         self.hist_valid = false;
         self.direct = 0;
-        self.bs.clear();
+        self.bs = Vec::new();
         self.bs_mode = false;
         self.bs_track_tile_hist = false;
     }
@@ -2396,6 +2396,154 @@ impl Counter {
         self.direct != 0
     }
 
+    /// Evaluates [`Self::paced_pixels`] directly from bit-sliced [`BitSlicedBand`] storage
+    /// without unpacking `self.bs` into dense per-pixel `heads`/`places`/`edges` planes.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        reason = "direct bit-sliced paced-pixel count mirrors unpack_to_dense and count_paced in one band pass"
+    )]
+    fn paced_pixels_from_bs(
+        &self,
+        window_from: FrameNumber,
+        closest: &[FrameNumber],
+        bands: &Bands,
+    ) -> PacedPixels {
+        let last = PACED_RUNS - 2;
+        if self.asked.get(last).is_none_or(|a| a.newest < window_from) {
+            return PacedPixels::default();
+        }
+        let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
+        let can_see_eighth = self.ring >= PACED_RUNS || self.edges.is_some();
+        let jobs: Vec<usize> = (0..self.bs.len())
+            .filter(|&b| {
+                self.band_newest[b][last] >= window_from && self.bs[b].last_now >= window_from
+            })
+            .collect();
+        if jobs.is_empty() {
+            return PacedPixels::default();
+        }
+        let this = self;
+        bands
+            .run(jobs, |b| {
+                let bs = &this.bs[b];
+                let b_now = bs.last_now;
+                let use_cnt_filter = window_from >= bs.cur_wf;
+                let mut kept = PacedPixels::default();
+                for blk in 0..bs.num_blocks {
+                    let core = &bs.core[blk];
+                    let blk_len = RING_BLOCK.min(bs.pixels - blk * RING_BLOCK);
+                    let mask_valid = if blk_len == 64 {
+                        !0_u64
+                    } else {
+                        (1_u64 << blk_len) - 1
+                    };
+                    let mut cand = if use_cnt_filter {
+                        super::counting_bs::cnt_ge_mask(&core.cnt, PACED_RUNS - 1)
+                    } else {
+                        core.has_dir
+                    };
+                    cand &= mask_valid;
+                    if cand == 0 {
+                        continue;
+                    }
+                    let paused_mask = bs.paused_in_win_mask(blk, b_now, window_from) & cand;
+                    let mut pause_frame_of = [0_u32; 64];
+                    if paused_mask != 0 && !bs.pause_blocks.is_empty() && bs.band_epoch != 0 {
+                        let pb = &bs.pause_blocks[blk];
+                        let mut pm = paused_mask;
+                        while pm != 0 {
+                            let bit = pm.trailing_zeros() as usize;
+                            pm &= pm - 1;
+                            let off = super::counting_bs::extract_u6(pb, bit);
+                            if off != 0 {
+                                pause_frame_of[bit] = bs.band_epoch + off - 1;
+                            }
+                        }
+                    }
+                    let mut runs_buf = [[0_u32; 8]; 64];
+                    let mut runs_len = [0_u8; 64];
+                    let mut runs_total = [0_u8; 64];
+                    let mut prev_dir_f = [[0_u32; 2]; 64];
+                    let mut newest_close_f = [[0_u32; 2]; 64];
+                    for t in (window_from..=b_now).rev() {
+                        let mut s = bs.starts_at(t, blk) & cand;
+                        while s != 0 {
+                            let bit = s.trailing_zeros() as usize;
+                            s &= s - 1;
+                            let n = usize::from(runs_len[bit]);
+                            if n < 8 {
+                                runs_buf[bit][n] = t;
+                                runs_len[bit] = (n + 1) as u8;
+                            }
+                            if let Some(ef) = edge_frames {
+                                let total = usize::from(runs_total[bit]);
+                                let parity = total & 1;
+                                let newer_f = prev_dir_f[bit][parity];
+                                if newer_f != 0
+                                    && newest_close_f[bit][parity] == 0
+                                    && newer_f - t < ef
+                                {
+                                    newest_close_f[bit][parity] = t;
+                                }
+                                prev_dir_f[bit][parity] = t;
+                                runs_total[bit] = runs_total[bit].wrapping_add(1);
+                            }
+                        }
+                    }
+                    let mut iter = cand;
+                    while iter != 0 {
+                        let bit = iter.trailing_zeros() as usize;
+                        iter &= iter - 1;
+                        let n = usize::from(runs_len[bit]);
+                        if n < PACED_RUNS - 1 {
+                            continue;
+                        }
+                        let seventh_f = runs_buf[bit][6];
+                        let p_frame = pause_frame_of[bit];
+                        let without_pause = p_frame == 0 || seventh_f != p_frame;
+                        let close = |older_f: u32, newer_f: u32| {
+                            older_f >= closest[(newer_f - window_from) as usize]
+                        };
+                        let second_f = runs_buf[bit][1];
+                        let fourth_f = runs_buf[bit][3];
+                        let sixth_f = runs_buf[bit][5];
+                        let has_eighth = can_see_eighth && n >= 8;
+                        let eighth_f = if has_eighth { runs_buf[bit][7] } else { 0 };
+                        let newer_close = close(fourth_f, second_f) || close(sixth_f, fourth_f);
+                        let time = newer_close || has_eighth;
+                        let time_without_pause = without_pause
+                            && (newer_close
+                                || (has_eighth && (p_frame == 0 || eighth_f != p_frame)));
+                        let by_time = [true, without_pause, time, time_without_pause];
+                        for (under, over) in kept.by_time.iter_mut().zip(by_time) {
+                            *under += u64::from(over);
+                        }
+                        if edge_frames.is_some() {
+                            let [f0, f1] = newest_close_f[bit];
+                            let [r0, r1] = [f0 >= window_from, f1 >= window_from];
+                            let [c0, c1] = [
+                                r0 && (p_frame == 0 || f0 != p_frame),
+                                r1 && (p_frame == 0 || f1 != p_frame),
+                            ];
+                            let by_frames = [
+                                r0 || r1,
+                                without_pause && (c0 || c1),
+                                time && r0 && r1,
+                                time_without_pause && c0 && c1,
+                            ];
+                            for (under, over) in kept.by_frames.iter_mut().zip(by_frames) {
+                                *under += u64::from(over);
+                            }
+                        }
+                    }
+                }
+                kept
+            })
+            .into_iter()
+            .fold(PacedPixels::default(), PacedPixels::join)
+    }
+
     /// How many of the pixels with 7 runs or more from `window_from` on stay
     /// over the limit under the lenient readings of [`EdgeAllowance`].
     /// `closest` holds, for each frame from `window_from` on, the oldest
@@ -2406,7 +2554,20 @@ impl Counter {
         closest: &[FrameNumber],
         bands: &Bands,
     ) -> PacedPixels {
-        self.materialize_from_bs_in(Some(bands));
+        if !self.bs.is_empty() {
+            let can_bs = self.bs.iter().all(|bs| {
+                bs.last_now < window_from
+                    || (usize::try_from(bs.last_now - window_from).unwrap_or(usize::MAX)
+                        < super::counting_bs::BS_RING_W
+                        && (bs.band_newest_pause < window_from
+                            || (bs.band_epoch != 0
+                                && bs.last_now.saturating_sub(bs.band_epoch) < 62)))
+            });
+            if can_bs {
+                return self.paced_pixels_from_bs(window_from, closest, bands);
+            }
+            self.materialize_from_bs_in(Some(bands));
+        }
         self.settle_the_last_place(bands);
         let last = PACED_RUNS - 2;
         if self.heads.is_empty() || self.asked[last].newest < window_from {
@@ -15730,6 +15891,10 @@ mod tests {
                             bit_sliced_rings += 1;
                             let got = slices.paced_pixels(from, &closest, &bands);
                             assert_eq!(got, expected, "bit slices at {now}");
+                            assert!(
+                                slices.is_bitsliced(),
+                                "paced_pixels must preserve bit-sliced storage at {now}"
+                            );
                         }
                     }
                 }

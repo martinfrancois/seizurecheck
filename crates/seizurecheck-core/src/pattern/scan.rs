@@ -3026,6 +3026,19 @@ pub(crate) struct CompactPlanes {
     planes: [Vec<u16>; 4],
     dirty_bands: [Vec<u64>; 4],
     valid_dims: (usize, usize),
+    uses: u64,
+}
+
+impl CompactPlanes {
+    /// Whether any compact plane currently holds a heap allocation.
+    pub(crate) fn is_allocated(&self) -> bool {
+        self.planes.iter().any(|p| p.capacity() > 0)
+    }
+
+    /// Monotonic counter incremented each time a compact plane scan runs.
+    pub(crate) const fn uses(&self) -> u64 {
+        self.uses
+    }
 }
 
 impl PartialEq for CompactPlanes {
@@ -3329,7 +3342,9 @@ fn compact_planes_impl(
         planes: output,
         dirty_bands,
         valid_dims,
+        uses,
     } = compact_out;
+    *uses = uses.wrapping_add(1);
     let mut updated = Vec::new();
     let (earlier, dirty) = match peer {
         Some((cache, tiles)) => (Some(cache), tiles),
@@ -12652,6 +12667,19 @@ pub(crate) struct Staging {
     pub(super) witness_scratch: Option<Box<super::detector::PreScanScratch>>,
 }
 
+impl Staging {
+    /// Releases large cold fallback buffers (`chains`, `samples`, large `dot_rows`,
+    /// `witness_scratch`) while keeping hot `bound_lines` and `tracks` warm for replay.
+    pub(crate) fn trim_cold(&mut self) {
+        self.chains = None;
+        self.samples = Vec::new();
+        if self.dot_rows.capacity() > 65_536 {
+            self.dot_rows = Vec::new();
+        }
+        self.witness_scratch = None;
+    }
+}
+
 /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
 /// they lie end to end.
 #[derive(Debug)]
@@ -18429,5 +18457,20 @@ pub(crate) mod tests {
                 assert_eq!(clean.as_words_mut()[0], (1 << below) - 1, "{di}, {least}");
             }
         }
+    }
+
+    #[test]
+    fn staging_trim_cold_releases_fallback_buffers() {
+        let mut staging = super::Staging {
+            samples: vec![super::ChainSample::default(); 256],
+            dot_rows: vec![0_u32; 100_000],
+            ..Default::default()
+        };
+
+        staging.trim_cold();
+        assert_eq!(staging.samples.capacity(), 0);
+        assert_eq!(staging.dot_rows.capacity(), 0);
+        assert!(staging.chains.is_none());
+        assert!(staging.witness_scratch.is_none());
     }
 }

@@ -395,7 +395,8 @@ constant frame rate or the file states no timecode, and `pass`, as
 loop. The length of a margin has none of them.
 
 To check that a file is the one a report judged, calculate its fingerprint and compare it with
-`input.sha3_256`. OpenSSL 1.1.1 or newer does that on every system:
+`input.sha3_256`. OpenSSL 1.1.1 or newer does that on every system (note that `openssl` on macOS
+is LibreSSL, so older macOS versions may not support `-sha3-256`):
 
 ```sh
 openssl dgst -sha3-256 video.mp4
@@ -1229,7 +1230,7 @@ They take memory only when there are few of them, no folder takes the file, or t
 Neither estimate counts them, so the run can then need more than both.
 
 A ProRes file decodes on several threads only when their pictures fit beside the second estimate: up to
-0.4 GB at 1920 by 1080 and 1.4 GB at 3840 by 2160. For interlaced video that estimate counts the
+0.3 GB at 1920 by 1080 and 1.1 GB at 3840 by 2160. For interlaced video that estimate counts the
 fields, at twice the frame rate. With less memory it decodes on one thread, which is
 slower. It also does so where these pictures would leave too little memory for one of the faster ways above
 ([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).

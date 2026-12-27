@@ -4275,6 +4275,22 @@ impl LazyRedShare {
         matches!(self.phase, LazyPhase::Settled)
     }
 
+    /// Releases every Pass-1 heap buffer held by a settled `LazyRedShare` while keeping its
+    /// lightweight status and diagnostic counters intact.
+    pub(super) fn release_pass1_buffers(&mut self) {
+        self.release_ring_buffers();
+        self.in_memory_l2 = None;
+        self.cohorts = Vec::new();
+        self.affected_rules = Vec::new();
+        self.red_popcount = Vec::new();
+        self.window_red_union_ub = Vec::new();
+        self.window_red_union_exact = Vec::new();
+        self.window_from = Vec::new();
+        self.timestamps = Vec::new();
+        self.cum_red = Vec::new();
+        self.local_exact_results = Vec::new();
+    }
+
     /// Whether lazy resolution failed (missing/corrupted replay frame).
     pub(super) fn has_failed(&self) -> bool {
         matches!(self.phase, LazyPhase::Failed)

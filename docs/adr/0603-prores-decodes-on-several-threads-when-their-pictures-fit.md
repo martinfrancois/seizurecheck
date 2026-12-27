@@ -12,6 +12,11 @@ Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-it
 about two close frames, which comes while the analysis runs, counts the pictures of the decoder threads.
 The second estimate rose for four rule sets, and so did the memory from which ProRes decodes on several threads.
 
+Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
+on 24 threads parallel replay runs 3 readers (`8` and twice `4` decoder threads, 16 pictures, about
+0.27 GB at 1920 by 1080 and 1.06 GB at 3840 by 2160) instead of 4 readers (`8` and 3 times `4`, 20
+pictures).
+
 ## Context and Problem Statement
 
 [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md) lets the command decode H.264,

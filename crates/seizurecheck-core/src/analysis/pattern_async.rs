@@ -916,6 +916,10 @@ pub(super) struct PreScanJob {
     /// Whether this frame may use Sampled-Line Coherence (strictly `< time_on_screen` after a clean checkpoint).
     pub(super) allow_sampled: bool,
     pub(super) prefer_direct_compact: bool,
+    /// When `Some(mask)`, bit `i` marks stages with an active pattern detector, allowing the
+    /// worker to downgrade `BoundPlane::Quantized` to `BoundPlane::OracleOnly` and return its
+    /// quantized luminance buffer early once every active stage is proven clean.
+    pub(super) clean_release_mask: Option<u64>,
 }
 
 /// Completed frame pre-scan returned to the analyzer thread for ordered application.
@@ -935,11 +939,28 @@ pub(super) struct PreScanOut {
     pub(super) was_sampled: bool,
 }
 
+/// Consecutive frames a pattern worker may run without touching `CompactPlanes` (16.6 MiB at
+/// 1080p) before releasing it, preventing calm video from pinning ~150 MiB across 9 workers
+/// while avoiding reallocation churn during active stripe bursts.
+const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
+
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
 struct WorkerScratch {
     bands: Bands,
     prescan: PreScanScratch,
     skip_scratch: GroupSkipMasks,
+    compact_idle: u32,
+}
+
+impl WorkerScratch {
+    fn new(width: usize) -> Self {
+        Self {
+            bands: Bands::new(width),
+            prescan: PreScanScratch::default(),
+            skip_scratch: empty_skip_masks(),
+            compact_idle: 0,
+        }
+    }
 }
 
 /// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
@@ -969,6 +990,9 @@ struct Work {
     burst_created: usize,
 }
 
+/// Shared quantized-luminance spare pool for one photometry stage, paired with its pixel count.
+pub(super) type LumQPool = (Arc<Mutex<Vec<Vec<i16>>>>, usize);
+
 struct SharedState {
     width: usize,
     max_concurrent: usize,
@@ -983,6 +1007,8 @@ struct SharedState {
     unchanged_lines_known: AtomicU64,
     unchanged_lines_left_out: AtomicU64,
     lines_compared: AtomicU64,
+    /// Per-photometry quantized-luminance spare pools shared with [`super::stages::PhotometryStage`].
+    lum_q_pools: Vec<LumQPool>,
     tx: mpsc::Sender<PreScanOut>,
 }
 
@@ -1005,11 +1031,7 @@ impl SharedState {
                 Some(sc)
             } else if work.burst_created < self.max_burst {
                 work.burst_created += 1;
-                Some(WorkerScratch {
-                    bands: Bands::new(self.width),
-                    prescan: PreScanScratch::default(),
-                    skip_scratch: empty_skip_masks(),
-                })
+                Some(WorkerScratch::new(self.width))
             } else {
                 None
             };
@@ -1051,11 +1073,7 @@ impl SharedState {
                     Some(sc)
                 } else if work.burst_created < self.max_burst {
                     work.burst_created += 1;
-                    Some(WorkerScratch {
-                        bands: Bands::new(self.width),
-                        prescan: PreScanScratch::default(),
-                        skip_scratch: empty_skip_masks(),
-                    })
+                    Some(WorkerScratch::new(self.width))
                 } else {
                     None
                 };
@@ -1091,14 +1109,39 @@ pub(super) enum ScansSeen {
 pub(super) struct AsyncPatternBounds {
     #[cfg(test)]
     seen: ScansSeen,
+    #[cfg(test)]
+    pub(super) disable_clean_release: bool,
     bands: Arc<Bands>,
     shared: Arc<SharedState>,
     rx: mpsc::Receiver<PreScanOut>,
     caller_scratch: WorkerScratch,
     max_in_flight: usize,
+    max_in_flight_bytes: Option<usize>,
     in_flight: usize,
+    in_flight_bytes: usize,
+    in_flight_frame_bytes: BTreeMap<u32, usize>,
     next_apply: u32,
     pending: BTreeMap<u32, PreScanOut>,
+}
+
+/// Retained luminance bytes held across distinct photometries in `snapshots` (`OracleOnly` is 0).
+pub(super) fn snapshots_luminance_bytes(snapshots: &[BoundStageSnapshot]) -> usize {
+    let mut total = 0_usize;
+    for (idx, snap) in snapshots.iter().enumerate() {
+        if snapshots[..idx]
+            .iter()
+            .any(|prev| prev.photometry == snap.photometry)
+        {
+            continue;
+        }
+        let bytes = match &snap.luminance {
+            BoundPlane::Exact(plane) => plane.len().saturating_mul(core::mem::size_of::<u32>()),
+            BoundPlane::Quantized { q, .. } => q.len().saturating_mul(core::mem::size_of::<i16>()),
+            BoundPlane::OracleOnly { .. } => 0,
+        };
+        total = total.saturating_add(bytes);
+    }
+    total
 }
 
 impl core::fmt::Debug for AsyncPatternBounds {
@@ -1109,6 +1152,30 @@ impl core::fmt::Debug for AsyncPatternBounds {
             .field("next_apply", &self.next_apply)
             .finish_non_exhaustive()
     }
+}
+
+/// Minimum default in-flight pattern-bound frames up to 1080p: two full All-6 batches plus an
+/// 8-frame reserve (`48`) so batch `N + 1` can be planned and submitted while batch `N` is still
+/// in flight across all thread counts (`4..=24`), as before the memory change of ADR 0685 on 4 to
+/// 6 workers.
+pub(super) const MIN_DEFAULT_IN_FLIGHT: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES * 2 + 8;
+
+/// Maximum default in-flight pattern-bound frames (`4 * ALL6_MAX_BATCH_FRAMES = 80`), as before
+/// the memory change of ADR 0685 for large worker pools.
+pub(super) const MAX_DEFAULT_IN_FLIGHT: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES * 4;
+
+/// Byte ceiling for queued luminance planes held across in-flight frames: `512 MiB` keeps 1080p
+/// All-6 SDR (`4` bytes/pixel for two quantized `i16` planes) at the queue length used before the
+/// memory change of ADR 0685 (`64` frames on 8 workers, `48` on 4 to 6 workers) while scaling
+/// larger pictures, exact-`u32` fallback paths, and mixed queues strictly within the byte budget.
+const MAX_IN_FLIGHT_LUM_BYTES: usize = 512 * 1024 * 1024;
+
+/// Default frame-count cap for `max_concurrent` workers (`48` on 4 to 6 workers, `64` on 8
+/// workers, `80` at most), further bounded at runtime by [`MAX_IN_FLIGHT_LUM_BYTES`].
+fn default_frame_cap(max_concurrent: usize) -> usize {
+    max_concurrent
+        .saturating_mul(8)
+        .clamp(MIN_DEFAULT_IN_FLIGHT, MAX_DEFAULT_IN_FLIGHT)
 }
 
 impl AsyncPatternBounds {
@@ -1127,7 +1194,12 @@ impl AsyncPatternBounds {
     }
 
     /// Schedules up to `max_concurrent` single-threaded frame pre-scan tasks on `bands`.
-    pub(super) fn new(max_concurrent: usize, width: usize, bands: Arc<Bands>) -> Self {
+    pub(super) fn new(
+        max_concurrent: usize,
+        width: usize,
+        bands: Arc<Bands>,
+        lum_q_pools: Vec<LumQPool>,
+    ) -> Self {
         let threads = bands.thread_count();
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
@@ -1138,18 +1210,19 @@ impl AsyncPatternBounds {
                 .min((threads / 3).max(2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
-        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
-        // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without
-        // exceeding L3-friendly burst limits on large machines.
+        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so pattern bounds
+        // never stall the first pass.
         let flush_max_burst = threads
             .saturating_sub(max_concurrent + 1)
             .min(4)
             .max(max_burst);
-        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
+        let max_in_flight = default_frame_cap(max_concurrent);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
             seen: ScansSeen::default(),
+            #[cfg(test)]
+            disable_clean_release: false,
             bands,
             shared: Arc::new(SharedState {
                 width,
@@ -1160,11 +1233,7 @@ impl AsyncPatternBounds {
                 work: Mutex::new(Work {
                     jobs: VecDeque::with_capacity(max_in_flight),
                     idle: (0..max_concurrent)
-                        .map(|_| WorkerScratch {
-                            bands: Bands::new(width),
-                            prescan: PreScanScratch::default(),
-                            skip_scratch: empty_skip_masks(),
-                        })
+                        .map(|_| WorkerScratch::new(width))
                         .collect(),
                     burst_idle: Vec::with_capacity(flush_max_burst),
                     burst_created: 0,
@@ -1175,16 +1244,16 @@ impl AsyncPatternBounds {
                 unchanged_lines_known: AtomicU64::new(0),
                 unchanged_lines_left_out: AtomicU64::new(0),
                 lines_compared: AtomicU64::new(0),
+                lum_q_pools,
                 tx: done_tx,
             }),
             rx: done_rx,
-            caller_scratch: WorkerScratch {
-                bands: Bands::new(width),
-                prescan: PreScanScratch::default(),
-                skip_scratch: empty_skip_masks(),
-            },
+            caller_scratch: WorkerScratch::new(width),
             max_in_flight,
+            max_in_flight_bytes: Some(MAX_IN_FLIGHT_LUM_BYTES),
             in_flight: 0,
+            in_flight_bytes: 0,
+            in_flight_frame_bytes: BTreeMap::new(),
             next_apply: 1,
             pending: BTreeMap::new(),
         }
@@ -1209,24 +1278,83 @@ impl AsyncPatternBounds {
         self.seen != ScansSeen::None
     }
 
-    /// Lowers the backpressure cap, so that pattern results trail the committed frames by at
-    /// most `frames` however slowly the workers run.
+    /// Sets an explicit frame-count backpressure cap, disabling the default luminance byte cap.
     pub(super) fn limit_in_flight(&mut self, frames: usize) {
         self.max_in_flight = frames;
+        self.max_in_flight_bytes = None;
     }
 
-    pub(super) fn max_in_flight(&self) -> usize {
-        self.max_in_flight
+    #[cfg(test)]
+    pub(super) fn set_max_in_flight_bytes(&mut self, bytes: usize) {
+        self.max_in_flight_bytes = Some(bytes);
     }
 
-    /// Whether the number of in-flight frames has reached the backpressure cap.
-    pub(super) fn is_full(&self) -> bool {
-        self.in_flight >= self.max_in_flight
+    #[cfg(test)]
+    pub(super) fn in_flight_bytes(&self) -> usize {
+        self.in_flight_bytes
     }
 
-    /// How many additional frames can be submitted before reaching `max_in_flight`.
-    pub(super) fn remaining_capacity(&self) -> usize {
-        self.max_in_flight.saturating_sub(self.in_flight)
+    /// Maximum frames of `bytes_per_frame` retained luminance that fit in an empty queue.
+    pub(super) fn max_frames_for(&self, bytes_per_frame: usize) -> usize {
+        self.max_frames_with_reserved(bytes_per_frame, 0)
+    }
+
+    /// Maximum frames of `bytes_per_frame` retained luminance that can fit alongside
+    /// `reserved_bytes` already held outside the pool (for example, deferred `ready_pattern`
+    /// results awaiting application).
+    pub(super) fn max_frames_with_reserved(
+        &self,
+        bytes_per_frame: usize,
+        reserved_bytes: usize,
+    ) -> usize {
+        match self.max_in_flight_bytes {
+            Some(budget) if bytes_per_frame > 0 => {
+                let by_bytes = budget.saturating_sub(reserved_bytes) / bytes_per_frame;
+                if reserved_bytes == 0 {
+                    by_bytes.clamp(1, self.max_in_flight)
+                } else {
+                    by_bytes.min(self.max_in_flight)
+                }
+            }
+            _ => self.max_in_flight,
+        }
+    }
+
+    /// Whether another frame retaining `bytes_per_frame` of luminance would exceed the frame or
+    /// luminance-byte cap.
+    pub(super) fn is_full_for(&self, bytes_per_frame: usize) -> bool {
+        self.remaining_capacity_for(bytes_per_frame) == 0
+    }
+
+    /// How many additional frames retaining `bytes_per_frame` of luminance fit within both the
+    /// frame cap and the retained luminance-byte budget (always at least `1` when empty).
+    pub(super) fn remaining_capacity_for(&self, bytes_per_frame: usize) -> usize {
+        self.remaining_capacity_with_reserved(bytes_per_frame, 0)
+    }
+
+    /// Like [`Self::remaining_capacity_for`], while also charging `reserved_bytes` of retained
+    /// luminance held outside the pool (such as deferred `ready_pattern` results).
+    pub(super) fn remaining_capacity_with_reserved(
+        &self,
+        bytes_per_frame: usize,
+        reserved_bytes: usize,
+    ) -> usize {
+        let by_frames = self.max_in_flight.saturating_sub(self.in_flight);
+        if by_frames == 0 {
+            return 0;
+        }
+        match self.max_in_flight_bytes {
+            Some(budget) if bytes_per_frame > 0 => {
+                let used = self.in_flight_bytes.saturating_add(reserved_bytes);
+                let by_bytes = budget.saturating_sub(used) / bytes_per_frame;
+                if self.in_flight == 0 && reserved_bytes == 0 {
+                    by_bytes.clamp(1, by_frames)
+                } else {
+                    by_frames.min(by_bytes)
+                }
+            }
+            _ => by_frames,
+        }
     }
 
     pub(super) fn detailed(&self, active: bool) {
@@ -1240,7 +1368,15 @@ impl AsyncPatternBounds {
 
     /// Submits one frame's spatial pre-scan job. Frames with no spatial plans bypass workers.
     pub(super) fn submit(&mut self, job: PreScanJob) {
+        let bytes = snapshots_luminance_bytes(&job.snapshots);
         self.in_flight += 1;
+        self.in_flight_bytes = self.in_flight_bytes.saturating_add(bytes);
+        let prev = self.in_flight_frame_bytes.insert(job.number, bytes);
+        debug_assert!(
+            prev.is_none(),
+            "duplicate in-flight frame number {}",
+            job.number
+        );
         if job.plans.is_empty() || self.shared.cancel.load(Ordering::Relaxed) {
             let cancelled = self.shared.cancel.load(Ordering::Relaxed);
             let prescanned = (0..job.snapshots.len()).map(|_| None).collect();
@@ -1283,7 +1419,15 @@ impl AsyncPatternBounds {
         let cancelled = self.shared.cancel.load(Ordering::Relaxed);
         let mut queued = Vec::with_capacity(jobs.len());
         for job in jobs {
+            let bytes = snapshots_luminance_bytes(&job.snapshots);
             self.in_flight += 1;
+            self.in_flight_bytes = self.in_flight_bytes.saturating_add(bytes);
+            let prev = self.in_flight_frame_bytes.insert(job.number, bytes);
+            debug_assert!(
+                prev.is_none(),
+                "duplicate in-flight frame number {}",
+                job.number
+            );
             if job.plans.is_empty() || cancelled {
                 let prescanned = (0..job.snapshots.len()).map(|_| None).collect();
                 let clean_groups = (0..job.snapshots.len()).map(|_| None).collect();
@@ -1373,6 +1517,9 @@ impl AsyncPatternBounds {
         if let Some(ready) = self.pending.remove(&self.next_apply) {
             self.next_apply += 1;
             self.in_flight -= 1;
+            if let Some(bytes) = self.in_flight_frame_bytes.remove(&ready.number) {
+                self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
+            }
             return Some(ready);
         }
         None
@@ -1391,6 +1538,12 @@ impl AsyncPatternBounds {
             if let Some(ready) = self.pending.remove(&self.next_apply) {
                 self.next_apply += 1;
                 self.in_flight -= 1;
+                if let Some(bytes) = self.in_flight_frame_bytes.remove(&ready.number) {
+                    self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
+                }
+                if self.in_flight == 0 {
+                    self.caller_scratch.prescan.trim_cold();
+                }
                 return Some(ready);
             }
             let (queued, burst_scratches) = {
@@ -1413,11 +1566,7 @@ impl AsyncPatternBounds {
                         scratches.push(sc);
                     } else if work.burst_created < burst_cap {
                         work.burst_created += 1;
-                        scratches.push(WorkerScratch {
-                            bands: Bands::new(self.shared.width),
-                            prescan: PreScanScratch::default(),
-                            skip_scratch: empty_skip_masks(),
-                        });
+                        scratches.push(WorkerScratch::new(self.shared.width));
                     } else {
                         break;
                     }
@@ -1436,11 +1585,13 @@ impl AsyncPatternBounds {
                     .spawn(move || drain_burst_worker(&shared, &bands, scratch));
             }
             if let Some(job) = queued {
-                pre_scan_job(&self.shared, job, &mut self.caller_scratch);
+                run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
                 continue;
             }
             let Ok(done) = self.rx.recv() else {
                 self.in_flight = 0;
+                self.in_flight_bytes = 0;
+                self.in_flight_frame_bytes.clear();
                 return None;
             };
             self.pending.insert(done.number, done);
@@ -1467,7 +1618,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
         };
         job
     };
-    pre_scan_job(shared, job, &mut scratch);
+    run_pre_scan_job(shared, job, &mut scratch);
     let more = {
         let mut work = shared
             .work
@@ -1499,7 +1650,8 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            scratch.prescan.trim_cold();
+            scratch.prescan.trim_for_idle_ledger();
+            scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
                 work.burst_idle.push(scratch);
             } else {
@@ -1510,14 +1662,15 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
         };
         job
     };
-    pre_scan_job(shared, job, &mut scratch);
+    run_pre_scan_job(shared, job, &mut scratch);
     let more = {
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            scratch.prescan.trim_cold();
+            scratch.prescan.trim_for_idle_ledger();
+            scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
                 work.burst_idle.push(scratch);
             } else {
@@ -1535,16 +1688,48 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
     }
 }
 
+fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
+    let uses_before = scratch.prescan.compact_uses();
+    pre_scan_job(shared, job, scratch);
+    if scratch.prescan.compact_uses() != uses_before {
+        scratch.compact_idle = 0;
+    } else if scratch.prescan.has_compact() {
+        scratch.compact_idle = scratch.compact_idle.saturating_add(1);
+        if scratch.compact_idle >= COMPACT_IDLE_TRIM_FRAMES {
+            scratch.prescan.trim_compact();
+            scratch.compact_idle = 0;
+        }
+    }
+}
+
+/// Whether `ps` guarantees `apply_prescanned_bound_inner` (and any agreeing peer via
+/// `check_bound_from_peer`) pushes only `Empty` or `Presence` and needs no retroactive exact
+/// dropped-pixel verification (`!allow_sampled || unsampled_exact`), so the quantized `i16`
+/// buffer is no longer needed while the exact `(Frame, Photometer)` oracle remains available.
+fn is_clean_prescan(ps: &PreScanned, allow_sampled: bool) -> bool {
+    matches!(
+        ps,
+        PreScanned::Empty | PreScanned::MappedZero(_) | PreScanned::UnderMapped { .. }
+    ) || matches!(
+        ps,
+        PreScanned::UnderCovered {
+            present: Some(false),
+            unsampled_exact,
+        } if !allow_sampled || *unsampled_exact
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the single and paired scans share one scratch area and send one result"
 )]
-fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
+fn pre_scan_job(shared: &SharedState, mut job: PreScanJob, scratch: &mut WorkerScratch) {
     let width = shared.width;
     let WorkerScratch {
         bands: local_bands,
         prescan: scratch,
         skip_scratch,
+        compact_idle: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -1719,6 +1904,49 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
             }
         }
     }
+    if let Some(active_mask) = job.clean_release_mask {
+        let frame_clean = job.snapshots.iter().enumerate().all(|(idx, snap)| {
+            if (active_mask & (1_u64 << idx)) == 0 {
+                true
+            } else if let Some(ps) = prescanned[idx].as_ref() {
+                is_clean_prescan(ps, allow_sampled)
+            } else if !snap.repeated
+                && let Some(peer_idx) = snap.peer_index
+            {
+                prescanned
+                    .get(peer_idx)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|ps| is_clean_prescan(ps, allow_sampled))
+            } else {
+                false
+            }
+        });
+        if frame_clean {
+            for snap in &mut job.snapshots {
+                if let BoundPlane::Quantized {
+                    frame,
+                    photometer,
+                    width,
+                    height,
+                    ..
+                } = &snap.luminance
+                {
+                    let oracle_only = BoundPlane::OracleOnly {
+                        frame: Arc::clone(frame),
+                        photometer: Arc::clone(photometer),
+                        width: *width,
+                        height: *height,
+                    };
+                    if let BoundPlane::Quantized { q, .. } =
+                        core::mem::replace(&mut snap.luminance, oracle_only)
+                        && let Some((pool, pixels)) = shared.lum_q_pools.get(snap.photometry)
+                    {
+                        super::stages::recycle_lum_q_into(pool, *pixels, q);
+                    }
+                }
+            }
+        }
+    }
     let _ = shared.tx.send(PreScanOut {
         number: job.number,
         timestamp: job.timestamp,
@@ -1740,7 +1968,7 @@ mod tests {
 
     #[test]
     fn a_replacement_worker_reuses_the_returned_scratch() {
-        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
+        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)), Vec::new());
         let shared = &pool.shared;
         let job = |number| PreScanJob {
             number,
@@ -1757,6 +1985,7 @@ mod tests {
             needs_empty_proof: false,
             allow_sampled: false,
             prefer_direct_compact: false,
+            clean_release_mask: None,
         };
         // Hold both workers before either runs. The third job must wait.
         let mut first = shared.enqueue(job(1)).0.unwrap();
@@ -1933,8 +2162,8 @@ mod tests {
         let height: usize = 32;
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
-        let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((48..=80).contains(&pool.max_in_flight));
+        let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands), Vec::new());
+        assert_eq!(pool.max_in_flight, super::MIN_DEFAULT_IN_FLIGHT);
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);
@@ -1979,12 +2208,13 @@ mod tests {
             needs_empty_proof: false,
             allow_sampled: true,
             prefer_direct_compact: false,
+            clean_release_mask: None,
         };
 
         // Direct enqueue test: burst stays idle below `burst_threshold = (max_concurrent * 3).max(24)`,
         // wakes once queued jobs reach `burst_threshold` (with `max_burst > 0`).
         {
-            let test_pool = AsyncPatternBounds::new(3, width, Arc::clone(&bands));
+            let test_pool = AsyncPatternBounds::new(3, width, Arc::clone(&bands), Vec::new());
             let s1 = test_pool.shared.enqueue(make_job(1)).0.unwrap();
             let s2 = test_pool.shared.enqueue(make_job(2)).0.unwrap();
             let s3 = test_pool.shared.enqueue(make_job(3)).0.unwrap();
@@ -2015,7 +2245,7 @@ mod tests {
         let total = 64_u32;
         let mut received = Vec::with_capacity(total as usize);
         for n in 1..=total {
-            while pool.is_full() {
+            while pool.is_full_for(width * height * 4) {
                 if let Some(out) = pool.take_next_blocking() {
                     received.push(out.number);
                 }
@@ -2029,7 +2259,7 @@ mod tests {
         assert_eq!(received, expected);
 
         // Cancel + drop with active queued jobs must terminate immediately with zero hangs.
-        let mut cancel_pool = AsyncPatternBounds::new(2, width, bands);
+        let mut cancel_pool = AsyncPatternBounds::new(2, width, bands, Vec::new());
         for n in 1..=24 {
             cancel_pool.submit(make_job(n));
         }
@@ -2039,6 +2269,207 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 24);
+
+        // Large-pool (`max_concurrent == 8`, 24 threads) matches the burst/flush limits before the
+        // memory change of ADR 0685 (`max_burst == 8`, `flush_max_burst == 8`,
+        // `max_in_flight == 64`), drains queued jobs on the calling thread, and returns striped
+        // jobs in strict order.
+        let (lw, lh) = (160_usize, 96_usize);
+        let lband = Band::new(ViewingCondition::Default, 160, 96);
+        let lo = 10 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let hi = 200 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let striped: Vec<u32> = (0..lw * lh)
+            .map(|i| {
+                if ((i % lw) / 4).is_multiple_of(2) {
+                    hi
+                } else {
+                    lo
+                }
+            })
+            .collect();
+        let striped_plane = Arc::new(striped);
+        let lblocks = lw.div_ceil(crate::bands::BAND_ROWS) * lh.div_ceil(crate::bands::BAND_ROWS);
+        let striped_blocks = Arc::new(vec![(lo, hi); lblocks]);
+        let striped_limits: Arc<[AreaLimit]> = Arc::from([AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::MoreThan,
+        }]);
+        let make_striped_job = |number: u32| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 30).unwrap(),
+            },
+            offered_end: None,
+            snapshots: vec![BoundStageSnapshot {
+                photometry: 0,
+                luminance: BoundPlane::Exact(Arc::clone(&striped_plane)),
+                block_ranges: Arc::clone(&striped_blocks),
+                range: (lo, hi),
+                repeated: false,
+                peer_index: None,
+            }],
+            plans: vec![StagePreScanPlan::Single {
+                stage_idx: 0,
+                critical: crit,
+                band: lband,
+                least_pairs: 5,
+                checkerboards_exempt: true,
+                skip: None,
+            }],
+            limits: Arc::clone(&striped_limits),
+            pixels: (lw * lh) as u64,
+            restart: None,
+            needs_empty_proof: false,
+            allow_sampled: true,
+            prefer_direct_compact: true,
+            clean_release_mask: None,
+        };
+        let large_bands =
+            Arc::new(Bands::with_threads(lw, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
+        let mut large_pool = AsyncPatternBounds::new(8, lw, large_bands, Vec::new());
+        assert_eq!(large_pool.shared.max_burst, 8);
+        assert_eq!(large_pool.shared.flush_max_burst, 8);
+        assert_eq!(large_pool.max_in_flight, 64);
+        let mut drained_nums = Vec::new();
+        for n in 1..=20 {
+            while large_pool.is_full_for(lw * lh * 4) {
+                if let Some(out) = large_pool.take_next_blocking() {
+                    drained_nums.push(out.number);
+                }
+            }
+            large_pool.submit(make_striped_job(n));
+        }
+        while let Some(out) = large_pool.take_next_blocking() {
+            drained_nums.push(out.number);
+        }
+        large_pool.wait_workers_idle();
+        assert_eq!(drained_nums, (1..=20_u32).collect::<Vec<_>>());
+
+        // Calling thread drains a queued job directly in a large pool (`max_concurrent == 8`,
+        // 24 threads) when no worker has been spawned for it.
+        let caller_bands =
+            Arc::new(Bands::with_threads(lw, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
+        let mut caller_pool = AsyncPatternBounds::new(8, lw, caller_bands, Vec::new());
+        caller_pool
+            .shared
+            .work
+            .lock()
+            .unwrap()
+            .jobs
+            .push_back(make_striped_job(1));
+        caller_pool.in_flight = 1;
+        caller_pool.next_apply = 1;
+        let caller_out = caller_pool
+            .take_next_blocking()
+            .expect("calling thread must drain queued job in a large pool");
+        assert_eq!(caller_out.number, 1);
+        assert_eq!(caller_pool.shared.work.lock().unwrap().burst_created, 0);
+        assert!(
+            caller_pool.caller_scratch.prescan.compact_uses() > 0,
+            "large-pool caller scratch must execute the drained job"
+        );
+    }
+
+    #[test]
+    fn run_pre_scan_job_keeps_compact_after_63_calm_frames_and_releases_on_64th() {
+        use super::{BoundStageSnapshot, StagePreScanPlan, WorkerScratch, run_pre_scan_job};
+        use crate::frame::TimeBase;
+        use crate::pattern::{Band, BoundPlane};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::{AreaLimit, CriticalDifference};
+        use crate::viewing_condition::ViewingCondition;
+
+        let (width, height) = (160_usize, 96_usize);
+        let bands = Arc::new(Bands::new(width));
+        let band = Band::new(ViewingCondition::Default, 160, 96);
+        let crit = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let (lo, hi) = (
+            10 * LUMINANCE_UNITS_PER_CD_M2,
+            200 * LUMINANCE_UNITS_PER_CD_M2,
+        );
+        let striped: Vec<u32> = (0..width * height)
+            .map(|i| {
+                if ((i % width) / 4).is_multiple_of(2) {
+                    hi
+                } else {
+                    lo
+                }
+            })
+            .collect();
+        let blocks =
+            width.div_ceil(crate::bands::BAND_ROWS) * height.div_ceil(crate::bands::BAND_ROWS);
+        let striped_plane = Arc::new(striped);
+        let striped_blocks = Arc::new(vec![(lo, hi); blocks]);
+        let calm_plane = Arc::new(vec![0_u32; width * height]);
+        let calm_blocks = Arc::new(vec![(0_u32, 0_u32); blocks]);
+        let limits: Arc<[AreaLimit]> = Arc::from([AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::MoreThan,
+        }]);
+        let make_job = |number: u32, active: bool| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 30).unwrap(),
+            },
+            offered_end: None,
+            snapshots: vec![BoundStageSnapshot {
+                photometry: 0,
+                luminance: BoundPlane::Exact(Arc::clone(if active {
+                    &striped_plane
+                } else {
+                    &calm_plane
+                })),
+                block_ranges: Arc::clone(if active {
+                    &striped_blocks
+                } else {
+                    &calm_blocks
+                }),
+                range: if active { (lo, hi) } else { (0, 0) },
+                repeated: false,
+                peer_index: None,
+            }],
+            plans: vec![StagePreScanPlan::Single {
+                stage_idx: 0,
+                critical: crit,
+                band,
+                least_pairs: 5,
+                checkerboards_exempt: true,
+                skip: None,
+            }],
+            limits: Arc::clone(&limits),
+            pixels: (width * height) as u64,
+            restart: None,
+            needs_empty_proof: false,
+            allow_sampled: true,
+            prefer_direct_compact: true,
+            clean_release_mask: None,
+        };
+
+        let pool = AsyncPatternBounds::new(1, width, bands, Vec::new());
+        let mut scratch = WorkerScratch::new(width);
+        run_pre_scan_job(&pool.shared, make_job(1, true), &mut scratch);
+        assert!(scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 0);
+
+        for n in 2..=64_u32 {
+            run_pre_scan_job(&pool.shared, make_job(n, false), &mut scratch);
+        }
+        assert!(scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 63);
+
+        run_pre_scan_job(&pool.shared, make_job(65, false), &mut scratch);
+        assert!(!scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 0);
     }
 
     #[test]
@@ -2178,7 +2609,7 @@ mod tests {
         // delivers every frame in order and never re-visits already-taken clean groups.
         let width = 64_usize;
         let bands = Arc::new(Bands::with_threads(width, NonZeroUsize::new(2).unwrap()).unwrap());
-        let mut pool = AsyncPatternBounds::new(2, width, bands);
+        let mut pool = AsyncPatternBounds::new(2, width, bands, Vec::new());
         let tb = TimeBase::new(1, 24).unwrap();
         let limits: Arc<[crate::rule_set::AreaLimit]> = Arc::from([]);
         let jobs: Vec<PreScanJob> = (1..=16_u32)
@@ -2197,6 +2628,7 @@ mod tests {
                 needs_empty_proof: false,
                 allow_sampled: false,
                 prefer_direct_compact: false,
+                clean_release_mask: None,
             })
             .collect();
         pool.submit_batch(jobs);
@@ -2230,5 +2662,726 @@ mod tests {
             got.push(out.number);
         }
         assert_eq!(got, (1..=16_u32).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn default_queue_fits_full_batch_while_previous_in_flight_across_thread_counts() {
+        use super::super::Analyzer;
+        use super::super::batch_all6::ALL6_MAX_BATCH_FRAMES;
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, FieldOrder, FrameFormat};
+        use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+        use crate::viewing_condition::ViewingCondition;
+        use core::num::NonZeroUsize;
+
+        let hd_quant_bytes = 1920 * 1080 * 4;
+        for (threads, workers, expected_cap) in [
+            (4, 2, 48),
+            (8, 4, 48),
+            (12, 6, 48),
+            (16, 5, 48),
+            (16, 8, 64),
+            (24, 8, 64),
+        ] {
+            let bands =
+                Arc::new(Bands::with_threads(1920, NonZeroUsize::new(threads).unwrap()).unwrap());
+            let mut pool = AsyncPatternBounds::new(workers, 1920, bands, Vec::new());
+            assert_eq!(
+                pool.max_frames_for(hd_quant_bytes),
+                expected_cap,
+                "1080p queue must match pre-ADR-0685 cap for threads={threads}, workers={workers}"
+            );
+            assert!(
+                pool.max_frames_for(hd_quant_bytes) >= ALL6_MAX_BATCH_FRAMES * 2 + 4,
+                "1080p queue must hold two full batches plus reserve for threads={threads}, workers={workers}"
+            );
+            pool.in_flight = ALL6_MAX_BATCH_FRAMES;
+            pool.in_flight_bytes = ALL6_MAX_BATCH_FRAMES * hd_quant_bytes;
+            assert!(
+                pool.remaining_capacity_for(hd_quant_bytes) >= ALL6_MAX_BATCH_FRAMES,
+                "a full All-6 batch must fit while the previous batch is still in flight (threads={threads}, workers={workers})"
+            );
+        }
+
+        // Larger pictures scale down strictly within the 512 MiB luminance ceiling (minimum 1).
+        let bands_8 = Arc::new(Bands::with_threads(1920, NonZeroUsize::new(24).unwrap()).unwrap());
+        let pool_8 = AsyncPatternBounds::new(8, 1920, bands_8, Vec::new());
+        let uhd_4k = pool_8.max_frames_for(3840 * 2160 * 4);
+        assert_eq!(uhd_4k, 16);
+        assert!(uhd_4k * 3840 * 2160 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let uhd_8k = pool_8.max_frames_for(7680 * 4320 * 4);
+        assert_eq!(uhd_8k, 4);
+        assert!(uhd_8k * 7680 * 4320 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        assert_eq!(pool_8.max_frames_for(15360 * 8640 * 4), 1);
+
+        // Production analyzers report caps matching actual plane representation and photometries:
+        // All-6 SDR (4 B/px), Ofcom SDR with width % 64 == 0 (2 B/px), Ofcom SDR with non-compact
+        // width (4 B/px exact), and ITU-R + Ofcom SDR (8 B/px exact).
+        let analyzer_queue = |rules: &[crate::rule_set::RuleSet], width, height| {
+            let format = FrameFormat {
+                width,
+                height,
+                bit_depth: BitDepth::new(8).unwrap(),
+                colour: ColourDescription {
+                    primaries: Primaries::Bt709,
+                    transfer: Transfer::SdrVideo,
+                    matrix: Matrix::Bt709,
+                    range: Range::Narrow,
+                },
+                field_order: FieldOrder::Progressive,
+            };
+            let mut a = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+            a.enable_async_pattern_bounds(8);
+            a.enable_pattern_replay(rules, ViewingCondition::Default);
+            a.pattern_queue()
+        };
+        assert_eq!(analyzer_queue(&RULE_SETS, 1920, 1080), 64);
+        assert_eq!(analyzer_queue(&RULE_SETS, 3840, 2160), 16);
+        let itur_ofcom_cap = analyzer_queue(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], 3840, 2160);
+        assert_eq!(itur_ofcom_cap, 8);
+        assert!(itur_ofcom_cap * 3840 * 2160 * 8 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let ofcom_compact_cap = analyzer_queue(&[OFCOM_ANNEX_1], 3840, 2160);
+        assert_eq!(ofcom_compact_cap, 32);
+        assert!(ofcom_compact_cap * 3840 * 2160 * 2 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let ofcom_exact_cap = analyzer_queue(&[OFCOM_ANNEX_1], 3800, 2160);
+        assert_eq!(ofcom_exact_cap, 16);
+        assert!(ofcom_exact_cap * 3800 * 2160 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises 4K mixed exact and quantized queue submissions and ordered draining under the 512 MiB cap"
+    )]
+    fn mixed_exact_and_quantized_queue_enforces_luminance_byte_cap() {
+        use super::BoundStageSnapshot;
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels};
+        use crate::pattern::BoundPlane;
+        use crate::photometry::{Photometer, PhotometricModel};
+        use core::num::NonZeroUsize;
+
+        let (width, height) = (3840_usize, 2160_usize);
+        let pixels = width * height;
+        let exact_bytes = pixels * 2 * core::mem::size_of::<u32>();
+        let quant_bytes = pixels * 2 * core::mem::size_of::<i16>();
+        let bands = Arc::new(Bands::with_threads(64, NonZeroUsize::new(4).unwrap()).unwrap());
+        let mut pool = AsyncPatternBounds::new(8, 64, bands, Vec::new());
+
+        // Share two small backing allocations sized to 4K plane lengths to verify exact 4K byte
+        // accounting across mixed exact (`u32`) and quantized (`i16`) submissions.
+        let exact_plane = Arc::new(vec![0_u32; pixels]);
+        let quant_plane = Arc::new(vec![0_i16; pixels]);
+        let tiny_format = FrameFormat {
+            width: 1,
+            height: 1,
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let tiny_frame = Arc::new(
+            Frame::new(
+                tiny_format,
+                Timestamp {
+                    pts: 0,
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                Pixels::PackedRgb(vec![0_u16; 3]),
+            )
+            .unwrap(),
+        );
+        let photometer = Arc::new(Photometer::new(
+            PhotometricModel::OfcomTable,
+            tiny_format.bit_depth,
+            tiny_format.colour.range,
+            tiny_format.colour.primaries,
+        ));
+        let empty_blocks = Arc::new(Vec::new());
+        let make_job = |number: u32, exact: bool| {
+            let snap = |photometry, peer_index| BoundStageSnapshot {
+                photometry,
+                luminance: if exact {
+                    BoundPlane::Exact(Arc::clone(&exact_plane))
+                } else {
+                    BoundPlane::Quantized {
+                        q: Arc::clone(&quant_plane),
+                        frame: Arc::clone(&tiny_frame),
+                        photometer: Arc::clone(&photometer),
+                        width,
+                        height,
+                    }
+                },
+                block_ranges: Arc::clone(&empty_blocks),
+                range: (0, 0),
+                repeated: false,
+                peer_index,
+            };
+            PreScanJob {
+                number,
+                timestamp: Timestamp {
+                    pts: i64::from(number),
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                offered_end: None,
+                // Duplicate photometry 0 must not be double-charged.
+                snapshots: vec![snap(0, None), snap(1, None), snap(0, Some(0))],
+                plans: Vec::new(),
+                limits: Arc::from([]),
+                pixels: pixels as u64,
+                restart: None,
+                needs_empty_proof: false,
+                allow_sampled: false,
+                prefer_direct_compact: false,
+                clean_release_mask: None,
+            }
+        };
+
+        // 8 exact 4K All-6 frames consume 506.25 MiB, leaving room for 0 exact AND 0 quantized.
+        for n in 1..=8_u32 {
+            assert!(!pool.is_full_for(exact_bytes));
+            pool.submit(make_job(n, true));
+        }
+        assert_eq!(pool.in_flight_bytes, 8 * exact_bytes);
+        assert!(pool.is_full_for(exact_bytes));
+        assert_eq!(pool.remaining_capacity_for(quant_bytes), 0);
+
+        // Drain 4 exact frames -> 253.125 MiB remains -> room for 8 quantized frames (506.25 MiB).
+        for _ in 0..4 {
+            assert!(pool.try_take_ready().is_some());
+        }
+        assert_eq!(pool.in_flight_bytes, 4 * exact_bytes);
+        assert_eq!(pool.remaining_capacity_for(exact_bytes), 4);
+        assert_eq!(pool.remaining_capacity_for(quant_bytes), 8);
+
+        let quant_batch: Vec<_> = (9..=16_u32).map(|n| make_job(n, false)).collect();
+        pool.submit_batch(quant_batch);
+        assert_eq!(pool.in_flight_bytes, 4 * exact_bytes + 8 * quant_bytes);
+        assert!(pool.in_flight_bytes <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        assert!(pool.is_full_for(quant_bytes));
+        assert!(pool.is_full_for(exact_bytes));
+
+        while pool.take_next_blocking().is_some() {}
+        assert_eq!(pool.in_flight, 0);
+        assert_eq!(pool.in_flight_bytes, 0);
+        assert!(pool.in_flight_frame_bytes.is_empty());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies production clean_release_mask on 1080p All-6 with replay, early lum_q recycling, OracleOnly plateau/probe materialization, and retention for None, sampled-unverified, Exact, and striped frames"
+    )]
+    fn clean_frame_returns_lum_q_early_while_non_clean_keeps_it() {
+        use super::super::Analyzer;
+        use super::{
+            BoundStageSnapshot, StagePreScanPlan, WorkerScratch, is_clean_prescan, run_pre_scan_job,
+        };
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels};
+        use crate::pattern::{Band, BoundPlane, PreScanned, clears_plateau};
+        use crate::photometry::{Photometer, PhotometricModel};
+        use crate::rule_set::{AreaLimit, Comparison, CriticalDifference, RULE_SETS, Region};
+        use crate::viewing_condition::ViewingCondition;
+        use std::sync::Mutex;
+
+        // Production 1080p All-6 analyzer with replay enabled (`ledger.is_some()` and
+        // `1920x1080 <= 2,100,000` probe cutoff) must enable early `lum_q` return.
+        let hd_format = FrameFormat {
+            width: 1920,
+            height: 1080,
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let mut prod_all6 =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, hd_format).unwrap();
+        prod_all6.enable_async_pattern_bounds(8);
+        prod_all6.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
+        assert!(prod_all6.ledger.is_some());
+        assert!(prod_all6.pattern_can_probe_rules());
+        let prod_mask = prod_all6.clean_release_mask();
+        assert!(
+            prod_mask.is_some_and(|m| m != 0),
+            "production 1080p All-6 analyzer with replay enabled must return a non-zero clean_release_mask"
+        );
+
+        let (width, height) = (160_usize, 96_usize);
+        let pixels = width * height;
+        let format = FrameFormat {
+            width: u32::try_from(width).unwrap(),
+            height: u32::try_from(height).unwrap(),
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let mut prod_small = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).unwrap();
+        prod_small.enable_async_pattern_bounds(2);
+        prod_small.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
+        let small_mask = prod_small
+            .clean_release_mask()
+            .expect("small All-6 analyzer with replay must provide clean_release_mask");
+        assert_ne!(small_mask, 0);
+
+        let clean_frame = Arc::new(
+            Frame::new(
+                format,
+                Timestamp {
+                    pts: 0,
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                Pixels::PackedRgb(vec![0_u16; pixels * 3]),
+            )
+            .unwrap(),
+        );
+        let mut striped_rgb = vec![0_u16; pixels * 3];
+        for y in 0..height {
+            for x in 0..width {
+                if (x / 2).is_multiple_of(2) {
+                    let base = (y * width + x) * 3;
+                    striped_rgb[base] = 255;
+                    striped_rgb[base + 1] = 255;
+                    striped_rgb[base + 2] = 255;
+                }
+            }
+        }
+        let striped_frame = Arc::new(
+            Frame::new(
+                format,
+                Timestamp {
+                    pts: 1,
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                Pixels::PackedRgb(striped_rgb),
+            )
+            .unwrap(),
+        );
+        let photometer = Arc::new(Photometer::new(
+            PhotometricModel::OfcomTable,
+            format.bit_depth,
+            format.colour.range,
+            format.colour.primaries,
+        ));
+        let band = Band::new(
+            ViewingCondition::Default,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
+        );
+        let crit = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: None,
+            bright_state_contrast: None,
+        };
+        let limits: Arc<[AreaLimit]> = Arc::from([AreaLimit {
+            region: Region::WholeFrame,
+            numerator: 1,
+            denominator: 10,
+            comparison: Comparison::OrMore,
+        }]);
+        let bands = Arc::new(Bands::new(width));
+        let spares: Arc<Mutex<Vec<Vec<i16>>>> = Arc::new(Mutex::new(Vec::new()));
+        let pool = AsyncPatternBounds::new(
+            1,
+            width,
+            Arc::clone(&bands),
+            vec![(Arc::clone(&spares), pixels)],
+        );
+        let mut scratch = WorkerScratch::new(width);
+
+        let make_quant_job = |number: u32, striped: bool, clean_release_mask: Option<u64>| {
+            let mut q_vec = vec![-32767_i16; pixels];
+            let mut max_lum = 0_u32;
+            let frame_arc = if striped {
+                for y in 0..height {
+                    for x in 0..width {
+                        if (x / 2).is_multiple_of(2) {
+                            q_vec[y * width + x] = -7167;
+                        }
+                    }
+                }
+                max_lum = 100 << 16;
+                Arc::clone(&striped_frame)
+            } else {
+                Arc::clone(&clean_frame)
+            };
+            let q = Arc::new(q_vec);
+            let bp = BoundPlane::Quantized {
+                q,
+                frame: frame_arc,
+                photometer: Arc::clone(&photometer),
+                width,
+                height,
+            };
+            let blocks = Arc::new(vec![
+                (0_u32, max_lum);
+                height.div_ceil(16) * width.div_ceil(16)
+            ]);
+            PreScanJob {
+                number,
+                timestamp: Timestamp {
+                    pts: i64::from(number),
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                offered_end: None,
+                snapshots: vec![
+                    BoundStageSnapshot {
+                        photometry: 0,
+                        luminance: bp.clone(),
+                        block_ranges: Arc::clone(&blocks),
+                        range: (0, max_lum),
+                        repeated: false,
+                        peer_index: None,
+                    },
+                    // Agreeing peer sharing the same `q` Arc on stage 1.
+                    BoundStageSnapshot {
+                        photometry: 0,
+                        luminance: bp,
+                        block_ranges: blocks,
+                        range: (0, max_lum),
+                        repeated: false,
+                        peer_index: Some(0),
+                    },
+                ],
+                plans: vec![StagePreScanPlan::Single {
+                    stage_idx: 0,
+                    critical: crit,
+                    band,
+                    least_pairs: 5,
+                    checkerboards_exempt: true,
+                    skip: None,
+                }],
+                limits: Arc::clone(&limits),
+                pixels: pixels as u64,
+                restart: None,
+                needs_empty_proof: false,
+                allow_sampled: true,
+                prefer_direct_compact: true,
+                clean_release_mask,
+            }
+        };
+
+        // 1. Clean frame with production mask (`small_mask & 0b11`): both snapshots downgrade to
+        //    `BoundPlane::OracleOnly` and recycle the single underlying `Vec<i16>` straight into
+        //    `spares` on the worker, while `clears_plateau` and `materialize_u32` (used by probe
+        //    history) still work via the exact oracle.
+        run_pre_scan_job(
+            &pool.shared,
+            make_quant_job(1, false, Some(small_mask & 0b11)),
+            &mut scratch,
+        );
+        let out_clean = pool.rx.try_recv().expect("clean out");
+        assert!(
+            out_clean
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::OracleOnly { .. })),
+            "clean frame must downgrade Quantized to OracleOnly on every snapshot"
+        );
+        assert_eq!(out_clean.snapshots[0].luminance.len(), pixels);
+        assert_eq!(
+            out_clean.snapshots[0]
+                .luminance
+                .materialize_u32(&bands)
+                .len(),
+            pixels
+        );
+        assert!(clears_plateau(
+            &out_clean.snapshots[0].luminance,
+            crit,
+            &bands
+        ));
+        let striped_oracle = BoundPlane::OracleOnly {
+            frame: Arc::clone(&striped_frame),
+            photometer: Arc::clone(&photometer),
+            width,
+            height,
+        };
+        assert!(!clears_plateau(&striped_oracle, crit, &bands));
+        assert_eq!(
+            spares.lock().unwrap().len(),
+            1,
+            "clean frame must return its quantized luminance buffer immediately to spares"
+        );
+        spares.lock().unwrap().clear();
+
+        // 2. `is_clean_prescan` rejects every non-clean `PreScanned` variant, including sampled
+        //    `UnderCovered { present: Some(false), unsampled_exact: false }` when `allow_sampled`
+        //    is true, `UnderCovered` with `None` or `Some(true)` for both `unsampled_exact`
+        //    values, `LargePresence`, `OverMapped`, and `Unresolved`.
+        let unverified = PreScanned::UnderCovered {
+            present: Some(false),
+            unsampled_exact: false,
+        };
+        assert!(!is_clean_prescan(&unverified, true));
+        assert!(is_clean_prescan(&unverified, false));
+        let verified = PreScanned::UnderCovered {
+            present: Some(false),
+            unsampled_exact: true,
+        };
+        assert!(is_clean_prescan(&verified, true));
+        for allow_sampled in [false, true] {
+            for unsampled_exact in [false, true] {
+                assert!(!is_clean_prescan(
+                    &PreScanned::UnderCovered {
+                        present: None,
+                        unsampled_exact,
+                    },
+                    allow_sampled,
+                ));
+                assert!(!is_clean_prescan(
+                    &PreScanned::UnderCovered {
+                        present: Some(true),
+                        unsampled_exact,
+                    },
+                    allow_sampled,
+                ));
+            }
+            assert!(!is_clean_prescan(
+                &PreScanned::LargePresence {
+                    dropped: crate::pattern::Dropped::default(),
+                    mapped: 1,
+                    presence: Arc::new(Vec::new()),
+                },
+                allow_sampled,
+            ));
+            assert!(!is_clean_prescan(
+                &PreScanned::OverMapped {
+                    dropped: crate::pattern::Dropped::default(),
+                    mapped: 1,
+                    map: Vec::new(),
+                    roles: Vec::new(),
+                    active_rows: Vec::new(),
+                    active_cols: Vec::new(),
+                    needs_cross_check: false,
+                },
+                allow_sampled,
+            ));
+            for known in [None, Some(false), Some(true)] {
+                assert!(!is_clean_prescan(
+                    &PreScanned::Unresolved(known),
+                    allow_sampled
+                ));
+            }
+        }
+
+        // 3. Clean frame with `clean_release_mask = None` (disabled): must retain Quantized.
+        run_pre_scan_job(&pool.shared, make_quant_job(2, false, None), &mut scratch);
+        let out_disabled = pool.rx.try_recv().expect("disabled out");
+        assert!(
+            out_disabled
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Quantized { .. })),
+            "clean_release_mask = None must retain BoundPlane::Quantized"
+        );
+        assert_eq!(spares.lock().unwrap().len(), 0);
+
+        // 4. Striped frame exceeding area limit with active mask: must retain Quantized because
+        //    stage 0 is not clean (and peer stage 1 shares that non-clean stage 0).
+        run_pre_scan_job(
+            &pool.shared,
+            make_quant_job(3, true, Some(small_mask & 0b11)),
+            &mut scratch,
+        );
+        let out_striped = pool.rx.try_recv().expect("striped out");
+        assert!(
+            out_striped
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Quantized { .. })),
+            "non-clean striped frame (and its peer) must retain BoundPlane::Quantized"
+        );
+        assert_eq!(spares.lock().unwrap().len(), 0);
+
+        // 4b. Repeated stage on an active bit must retain Quantized even when stage 0 is clean.
+        let mut repeated_job = make_quant_job(30, false, Some(small_mask & 0b11));
+        repeated_job.snapshots[1].repeated = true;
+        run_pre_scan_job(&pool.shared, repeated_job, &mut scratch);
+        let out_repeated = pool.rx.try_recv().expect("repeated out");
+        assert!(
+            out_repeated
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Quantized { .. })),
+            "a repeated active stage must retain BoundPlane::Quantized"
+        );
+        assert_eq!(spares.lock().unwrap().len(), 0);
+
+        // 4c. An active stage with neither a pre-scan result nor a peer must retain Quantized.
+        let mut orphan_job = make_quant_job(31, false, Some(small_mask & 0b11));
+        orphan_job.snapshots[1].peer_index = None;
+        run_pre_scan_job(&pool.shared, orphan_job, &mut scratch);
+        let out_orphan = pool.rx.try_recv().expect("orphan out");
+        assert!(
+            out_orphan
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Quantized { .. })),
+            "an active stage with neither result nor peer must retain BoundPlane::Quantized"
+        );
+        assert_eq!(spares.lock().unwrap().len(), 0);
+
+        // 4d. A clean stage 0 whose active stage 2 points to a non-clean peer stage 1 must keep
+        //     Quantized on the whole frame.
+        let mut mixed_peer_job = make_quant_job(32, false, Some(0b111));
+        let striped_snap = make_quant_job(32, true, Some(0b111)).snapshots.remove(0);
+        mixed_peer_job.snapshots[1] = striped_snap;
+        mixed_peer_job.snapshots.push(BoundStageSnapshot {
+            photometry: 0,
+            luminance: mixed_peer_job.snapshots[0].luminance.clone(),
+            block_ranges: Arc::clone(&mixed_peer_job.snapshots[0].block_ranges),
+            range: mixed_peer_job.snapshots[0].range,
+            repeated: false,
+            peer_index: Some(1),
+        });
+        mixed_peer_job.plans.push(StagePreScanPlan::Single {
+            stage_idx: 1,
+            critical: crit,
+            band,
+            least_pairs: 5,
+            checkerboards_exempt: true,
+            skip: None,
+        });
+        run_pre_scan_job(&pool.shared, mixed_peer_job, &mut scratch);
+        let out_mixed_peer = pool.rx.try_recv().expect("mixed peer out");
+        assert!(
+            out_mixed_peer
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Quantized { .. })),
+            "a stage pointing to a non-clean peer must retain BoundPlane::Quantized"
+        );
+        assert_eq!(spares.lock().unwrap().len(), 0);
+
+        // 5. `BoundPlane::Exact` is never replaced even on a clean frame.
+        let mut exact_job = make_quant_job(4, false, Some(small_mask & 0b11));
+        let exact = BoundPlane::Exact(Arc::new(vec![0_u32; pixels]));
+        for snap in &mut exact_job.snapshots {
+            snap.luminance = exact.clone();
+        }
+        run_pre_scan_job(&pool.shared, exact_job, &mut scratch);
+        let out_exact = pool.rx.try_recv().expect("exact out");
+        assert!(
+            out_exact
+                .snapshots
+                .iter()
+                .all(|s| matches!(s.luminance, BoundPlane::Exact(_))),
+            "BoundPlane::Exact must remain untouched on clean frames"
+        );
+    }
+
+    #[test]
+    fn early_clean_lum_q_release_matches_disabled_mask_on_clean_then_striped_report() {
+        use crate::analysis::{ParallelAnalyzer, ParallelOptions, Verdict};
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels};
+        use crate::rule_set::RULE_SETS;
+        use crate::viewing_condition::ViewingCondition;
+        use core::num::NonZeroUsize;
+
+        let (width, height) = (192_usize, 112_usize);
+        let format = FrameFormat {
+            width: 192,
+            height: 112,
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let uv_len = (width / 2) * (height / 2);
+        let tb = TimeBase::new(1, 25).unwrap();
+        let frames: Vec<Frame> = (0_i64..50)
+            .map(|pts| {
+                let mut y = vec![16_u8; width * height];
+                if pts >= 15 {
+                    for row in 0..height {
+                        for col in (0..width).filter(|c| (c / 3).is_multiple_of(2)) {
+                            y[row * width + col] = 235;
+                        }
+                    }
+                }
+                let pixels = Pixels::PlanarYCbCr8 {
+                    y,
+                    cb: vec![120; uv_len],
+                    cr: vec![136; uv_len],
+                    subsampling: ChromaSubsampling::Cs420,
+                };
+                Frame::new(format, Timestamp { pts, time_base: tb }, pixels).unwrap()
+            })
+            .collect();
+        let end = Some(Timestamp {
+            pts: 50,
+            time_base: tb,
+        });
+        let run = |disable_clean_release: bool| {
+            let mut parallel = ParallelAnalyzer::with_options(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                ParallelOptions {
+                    threads: NonZeroUsize::new(4).unwrap(),
+                    pattern_bounds: true,
+                    ..ParallelOptions::default()
+                },
+            )
+            .unwrap();
+            assert!(parallel.uses_bounds_pass());
+            let pool = parallel.primary_mut().async_pattern.as_mut().unwrap();
+            pool.disable_clean_release = disable_clean_release;
+            assert_eq!(
+                parallel.primary_mut().clean_release_mask().is_some(),
+                !disable_clean_release
+            );
+            parallel
+                .feed(|offer| -> Result<(), ()> {
+                    for frame in &frames {
+                        offer(frame.clone(), None).unwrap();
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .unwrap();
+            assert!(parallel.primary_mut().frames_in_batches > 0);
+            parallel.replay_recent(end, |_, _| {});
+            parallel.allow_retry();
+            let mut stretches = parallel.replay_stretches(end);
+            while !stretches.is_empty() {
+                for pos in stretches.into_iter().flat_map(|(a, b)| a..=b) {
+                    parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                    if parallel.replay_needs_retry() {
+                        break;
+                    }
+                }
+                stretches = parallel.retry_stretches();
+            }
+            parallel.finish(end).unwrap().expect("resolved analysis")
+        };
+
+        let with_release = run(false);
+        assert_eq!(with_release, run(true));
+        assert!(
+            with_release
+                .results
+                .iter()
+                .any(|r| r.verdict == Verdict::Fail)
+        );
     }
 }
