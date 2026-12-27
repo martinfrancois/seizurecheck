@@ -2660,6 +2660,61 @@ alone. There the map of the flashes was the largest part of the difference when 
 ([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)). Since then the map reads which runs start
 from the count ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)).
 
+### The tests of the tiles of a frame in vectors
+
+The pattern check keeps a tile of 16 by 16 pixels only where its stripes agree. Three steps on the way
+there looked at one tile or one pixel at a time, and now do the same sums on 8 or 16 values at once,
+in safe code that the compiler turns into vectors:
+
+* The bound on the stripes of the tiles that can still be kept, taken again and again while the
+  search reads its lines, adds up a row of tiles at a time.
+* The tests on the strong chains, which find the tiles with fine stripes and those that may be
+  a checkerboard, read 16 pixels of each direction together.
+* The parts of a line that lie in marked tiles come from shifts of one word of bits per row, column
+  or diagonal of tiles, where the check before walked along the line tile by tile.
+
+Each step gives the same numbers as before, so no limit and no order of the search changes. Random
+tests compare each with the plain way.
+
+In programs of their own on 2026-12-27, on a machine with other work, so that only the size of the
+difference counts: the bound took 8 µs instead of 124 for a 1080p frame, the tests of a tile a third
+to a fifth of the time, and the parts of all lines of a 1080p frame 0.12 to 0.19 ms instead of 1.3 to
+1.6.
+
+The whole program was measured the same day on hosted runners, with the release builds of 7ba44d08 and
+of this change, all six rule sets, JSON and HTML. The two excerpts of *Tears of Steel* have 192
+frames each, from 2:00 and from 7:00, scaled to 1920 by 1080. Film grain gives the search more edges
+to read, so they were measured again with grain from the `noise` filter of FFmpeg (`c0f=t+u`). The
+programs ran in the order before, after, after, before, each six times without grain and ten times
+with it. With `--memory 17GB` and 4 threads the full parallel pass runs, as on a computer with enough
+memory. Cachegrind counted the instructions of the first 36 frames in the same pass:
+
+| Full parallel pass | Grain | Processor seconds before | After | Difference | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| from 2:00 | none | 15.30 | 15.43 | +0.8% | 0.0% |
+| from 7:00 | none | 18.57 | 17.96 | -3.3% | -1.6% |
+| from 2:00 | 10 | 22.19 | 21.98 | -0.9% | 0.0% |
+| from 7:00 | 10 | 25.74 | 25.15 | -2.3% | -3.7% |
+
+Only in the last row do the times of the two programs not overlap. The excerpt from 2:00 gains
+nothing. With `--memory 6GB` the small parallel pass runs instead:
+
+| Small parallel pass | Grain | Processor seconds before | After | Difference |
+| --- | ---: | ---: | ---: | ---: |
+| from 2:00 | none | 16.83 | 16.58 | -1.5% |
+| from 7:00 | none | 21.00 | 20.73 | -1.3% |
+| from 2:00 | 10 | 31.37 | 30.98 | -1.2% |
+| from 7:00 | 10 | 37.75 | 36.69 | -2.8% |
+| from 2:00 | 25 | 32.76 | 32.71 | -0.1% |
+| from 7:00 | 25 | 53.73 | 53.29 | -0.8% |
+
+Here only the fourth row doesn't overlap. Rows with different grain ran on different processors, so
+compare times only within a row. On one thread, which measures one frame after the other, the first 36
+frames take 3.4% and 3.0% fewer instructions without grain, and 3.3% and 3.2% fewer with grain 10.
+
+The reports with 1, 4 and 24 threads are the same byte for byte in both passes. The peak memory is at
+most 2% higher.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -3415,6 +3470,41 @@ future work does not repeat dead ends unless the listed assumptions change.
     `17.94 -> 18.44 s`; `BoundsOnly` yielded `~0.0%` net gain (`+0.84 s` wall on the 20-slice suite).
   * *Revisit criteria:* `TILE_W = 240` (`4.0 KiB`) already fits comfortably in L1D; revisit finer
     sub-blocks only if computed for zero extra memory reads during an existing pass.
+
+* **Vector loads for the lines that `scan_step8_q` reads with gaps.**
+  * *Timed, not built:* `scan_step8_q` is compiled once per way to choose its lines. The copies for
+    every second and every third line load each of their eight samples on its own. In a program of its
+    own they took 38.6 ns for eight lines, the copy for neighbouring lines 33.2 ns, and the best
+    variant with vector loads saved 4%.
+  * *Outcome:* On ten passages of a feature film these two copies take 26.6 core-seconds. Even at the
+    speed of neighbouring lines they would save at most 3.7.
+  * *Root cause:* The samples come from eight rows either way. The loads are a small part of the step.
+  * *Revisit criteria:* If the lines of a strip ever lie next to each other in memory.
+
+* **A step of the window search past two edges when a period is out of the band.**
+  * *Tried:* A step of a run compares the period that ends at an edge with the one before it. When
+    that period is out of the band, the next step fails too, because it needs the same period, so the
+    window was started behind both.
+  * *Measured outcome:* Two excerpts of *Tears of Steel* took 0.02% and 0.03% fewer instructions, and
+    the same time.
+  * *Root cause:* On ten passages of a feature film the brackets put the period out of the band in
+    0.2% of the steps compared.
+  * *Revisit criteria:* If many more edges reach the search with a period out of the band.
+
+* **A comparison of the brackets of a whole line before the window search.**
+  * *Tried:* The search walks back from the end of a window and refines edges until a step breaks.
+    The brackets of up to 64 edges were compared in vectors first, so that the search went only to
+    windows that no bracket rules out.
+  * *Measured outcome:* On two excerpts of *Tears of Steel* the processor time with 4 threads changed
+    by +0.5% and +0.8%. With film grain added in two strengths it changed by +0.6%, +0.6%, -0.8% and
+    -0.8%, within the spread of the runs. The instructions stayed the same within 0.001%. All of
+    this was in the small parallel pass, and on one thread for the instructions. The full parallel
+    pass was not measured.
+  * *Root cause:* In the search for six pairs of stripes, a third to two thirds of the refined edges
+    lie in windows that the brackets rule out. In these excerpts that search is a small part of the
+    whole, and every line pays for the comparison.
+  * *Revisit criteria:* If this search takes a much larger share of the time, or if the brackets of a
+    line come at no cost.
 
 * **50% even-row sampling (`y % 2 == 0`, `mult = 2`) with lazy/deferred odd-row plateau checks.**
   * *Tried:* Four attempts to scan only even rows in the sampled pass of `scan_all4_q` and defer odd-row

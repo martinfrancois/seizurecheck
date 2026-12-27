@@ -2502,150 +2502,156 @@ fn tile_mask_bit(mask: &[u64], tile: usize) -> bool {
     (mask[tile >> 6] >> (tile & 63)) & 1 != 0
 }
 
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "specialize side==16 shift hot path vs cold general division path"
-)]
-fn line_seg_mask_impl<const SIDE16: bool>(
+/// The tiles of a mask, read by the lines of one direction.
+struct MaskedTiles<'a> {
     dir: Direction,
-    line: Line,
     width: usize,
     height: usize,
     side: usize,
     tile_cols: usize,
-    fine_tile_mask: &[u64],
-) -> ([u64; 2], bool) {
-    let div_side = |v: usize| if SIDE16 { v >> 4 } else { v / side };
-    let mut seg = [0_u64; 2];
-    let chunks = line.length.div_ceil(16);
-    match dir {
-        Direction::Rows => {
-            let ty = div_side(line.row);
-            let row_base = ty * tile_cols;
-            if SIDE16 {
-                for b in 0..chunks {
-                    if tile_mask_bit(fine_tile_mask, row_base + b) {
-                        seg[b >> 6] |= 1_u64 << (b & 63);
-                    }
-                }
-            } else {
-                for b in 0..chunks {
-                    let p0 = b * 16;
-                    let p1 = ((b + 1) * 16).min(line.length) - 1;
-                    let tx0 = p0 / side;
-                    let tx1 = p1 / side;
-                    for tx in tx0..=tx1 {
-                        if tile_mask_bit(fine_tile_mask, row_base + tx) {
-                            seg[b >> 6] |= 1_u64 << (b & 63);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Direction::Columns => {
-            let tx = div_side(line.column);
-            if SIDE16 {
-                for b in 0..chunks {
-                    if tile_mask_bit(fine_tile_mask, b * tile_cols + tx) {
-                        seg[b >> 6] |= 1_u64 << (b & 63);
-                    }
-                }
-            } else {
-                for b in 0..chunks {
-                    let p0 = b * 16;
-                    let p1 = ((b + 1) * 16).min(line.length) - 1;
-                    let ty0 = p0 / side;
-                    let ty1 = p1 / side;
-                    for ty in ty0..=ty1 {
-                        if tile_mask_bit(fine_tile_mask, ty * tile_cols + tx) {
-                            seg[b >> 6] |= 1_u64 << (b & 63);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Direction::DownRight => {
-            let max_c = width - 1;
-            let max_r = height - 1;
-            for b in 0..chunks {
-                let p0 = b * 16;
-                let p1 = ((b + 1) * 16).min(line.length) - 1;
-                let ty0 = div_side(line.row + p0);
-                let ty1 = div_side((line.row + p1).min(max_r));
-                // Expand ±1 px horizontally because `frame_map::near` inspects `col ± 1`.
-                let tx0 = div_side((line.column + p0).saturating_sub(1));
-                let tx1 = div_side((line.column + p1 + 1).min(max_c));
-                'hit_dr: for ty in ty0..=ty1 {
-                    let rb = ty * tile_cols;
-                    for tx in tx0..=tx1 {
-                        if tile_mask_bit(fine_tile_mask, rb + tx) {
-                            seg[b >> 6] |= 1_u64 << (b & 63);
-                            break 'hit_dr;
-                        }
-                    }
-                }
-            }
-        }
-        Direction::DownLeft => {
-            let max_c = width - 1;
-            let max_r = height - 1;
-            for b in 0..chunks {
-                let p0 = b * 16;
-                let p1 = ((b + 1) * 16).min(line.length) - 1;
-                let ty0 = div_side(line.row + p0);
-                let ty1 = div_side((line.row + p1).min(max_r));
-                let tx0 = div_side((line.column - p1).saturating_sub(1));
-                let tx1 = div_side((line.column - p0 + 1).min(max_c));
-                'hit_dl: for ty in ty0..=ty1 {
-                    let rb = ty * tile_cols;
-                    for tx in tx0..=tx1 {
-                        if tile_mask_bit(fine_tile_mask, rb + tx) {
-                            seg[b >> 6] |= 1_u64 << (b & 63);
-                            break 'hit_dl;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    (seg, false)
+    mask: &'a [u64],
+    /// Whether the tiles have 16 pixels a side, like the parts of a line, and few enough lines
+    /// for `along`.
+    aligned: bool,
+    /// The set tiles of each line of tiles in the direction, if `aligned`. The bit is the tile's
+    /// column on a row of tiles, otherwise its row. The diagonals start at index 1 or later, so
+    /// that the one before the first can be asked for.
+    along: Vec<u128>,
 }
 
-#[cold]
-#[inline(never)]
-fn line_seg_mask_general(
-    dir: Direction,
-    line: Line,
-    width: usize,
-    height: usize,
-    side: usize,
-    tile_cols: usize,
-    fine_tile_mask: &[u64],
-) -> ([u64; 2], bool) {
-    line_seg_mask_impl::<false>(dir, line, width, height, side, tile_cols, fine_tile_mask)
+impl<'a> MaskedTiles<'a> {
+    fn new(
+        dir: Direction,
+        width: usize,
+        height: usize,
+        side: usize,
+        tile_cols: usize,
+        mask: &'a [u64],
+    ) -> Self {
+        let tile_rows = height.div_ceil(side);
+        let aligned = side == 16 && tile_cols < 128 && tile_rows < 128;
+        let mut tiles = Self {
+            dir,
+            width,
+            height,
+            side,
+            tile_cols,
+            mask,
+            aligned,
+            along: Vec::new(),
+        };
+        if aligned {
+            tiles.along = vec![0; tile_cols + tile_rows + 1];
+            for (index, &word) in mask.iter().enumerate() {
+                let mut left = word;
+                while left != 0 {
+                    let tile = index * 64 + left.trailing_zeros() as usize;
+                    left &= left - 1;
+                    let (row, column) = (tile / tile_cols, tile % tile_cols);
+                    if row >= tile_rows {
+                        // A mask of every tile also has the bits of its last word set that stand
+                        // for no tile.
+                        break;
+                    }
+                    let (line, bit) = match dir {
+                        Direction::Rows => (row, column),
+                        Direction::Columns => (column, row),
+                        Direction::DownRight => (tile_rows + 1 + column - row, row),
+                        Direction::DownLeft => (column + row + 1, row),
+                    };
+                    tiles.along[line] |= 1 << bit;
+                }
+            }
+        }
+        tiles
+    }
+
+    /// The parts of 16 pixels of a line whose rectangle of tiles has one of the mask, and whether
+    /// the line is too long for that, so that every part counts. The rectangle of a diagonal's part
+    /// is a pixel wider on both sides, because `frame_map::near` looks there.
+    ///
+    /// Along a diagonal each part lies one tile further than the one before it, in both
+    /// directions. So every tile that the part `b` can touch is the bit `b`, or `b + 1`, of the
+    /// same few diagonals of tiles, counted from the line's first row of tiles. Only the last
+    /// part, which the end of the line cuts off, is looked up by itself.
+    #[inline]
+    fn parts(&self, line: Line) -> ([u64; 2], bool) {
+        if line.length > 2048 {
+            return ([u64::MAX, u64::MAX], true);
+        }
+        let parts = line.length.div_ceil(16);
+        if !self.aligned {
+            return (split_bits(self.each_part(line, 0..parts)), false);
+        }
+        let (row, column) = (line.row / 16, line.column / 16);
+        let whole = parts - 1;
+        let below = usize::from(!line.row.is_multiple_of(16));
+        let tile_rows = self.height.div_ceil(16);
+        let along = |index: usize| self.along.get(index).copied().unwrap_or(0);
+        let bits = match self.dir {
+            Direction::Rows => return (split_bits(self.along[row]), false),
+            Direction::Columns => return (split_bits(self.along[column]), false),
+            Direction::DownRight => {
+                // The tiles of the columns `c - 1`, only from a tile's first column, to `c + 1`.
+                let first = usize::from(!line.column.is_multiple_of(16));
+                (0..=below).fold(0, |bits, down| {
+                    let from = tile_rows + column - row - down;
+                    bits | (first..3).fold(0, |bits, right| bits | along(from + right))
+                        >> (row + down)
+                })
+            }
+            Direction::DownLeft => {
+                // The same to the left, and `c + 1` only from a tile's last column.
+                let last = usize::from(line.column % 16 == 15);
+                (0..=below).fold(0, |bits, down| {
+                    let from = column + row + down;
+                    bits | (0..2 + last).fold(0, |bits, right| bits | along(from + right))
+                        >> (row + down)
+                })
+            }
+        };
+        let end = self.each_part(line, whole..parts);
+        (split_bits((bits & ((1 << whole) - 1)) | end), false)
+    }
+
+    /// [`Self::parts`] with a look at each tile that a part of the line touches, for some parts.
+    fn each_part(&self, line: Line, parts: Range<usize>) -> u128 {
+        let (last_column, last_row) = (self.width - 1, self.height - 1);
+        let mut bits = 0;
+        for part in parts {
+            let (from, to) = (part * 16, ((part + 1) * 16).min(line.length) - 1);
+            let (rows, columns) = match self.dir {
+                Direction::Rows => ((line.row, line.row), (from, to)),
+                Direction::Columns => ((from, to), (line.column, line.column)),
+                Direction::DownRight => (
+                    (line.row + from, line.row + to),
+                    ((line.column + from).saturating_sub(1), line.column + to + 1),
+                ),
+                Direction::DownLeft => (
+                    (line.row + from, line.row + to),
+                    ((line.column - to).saturating_sub(1), line.column - from + 1),
+                ),
+            };
+            let hit = (rows.0 / self.side..=rows.1.min(last_row) / self.side).any(|row| {
+                (columns.0 / self.side..=columns.1.min(last_column) / self.side)
+                    .any(|column| tile_mask_bit(self.mask, row * self.tile_cols + column))
+            });
+            bits |= u128::from(hit) << part;
+        }
+        bits
+    }
+
+    /// Whether a line of the group has such a part.
+    #[inline]
+    fn touch(&self, group: &[Line]) -> bool {
+        group.iter().any(|&line| self.parts(line).0 != [0, 0])
+    }
 }
 
 #[inline]
-fn line_seg_mask(
-    dir: Direction,
-    line: Line,
-    width: usize,
-    height: usize,
-    side: usize,
-    tile_cols: usize,
-    fine_tile_mask: &[u64],
-) -> ([u64; 2], bool) {
-    if line.length > 2048 {
-        return ([u64::MAX, u64::MAX], true);
-    }
-    if side == 16 {
-        line_seg_mask_impl::<true>(dir, line, width, height, 16, tile_cols, fine_tile_mask)
-    } else {
-        line_seg_mask_general(dir, line, width, height, side, tile_cols, fine_tile_mask)
-    }
+#[expect(clippy::cast_possible_truncation, reason = "the two halves")]
+fn split_bits(bits: u128) -> [u64; 2] {
+    [bits as u64, (bits >> 64) as u64]
 }
 
 #[inline]
@@ -2664,22 +2670,6 @@ fn seg_mask_pixel_range(seg: [u64; 2], seg_all: bool, line_len: usize) -> (usize
         64 - seg[0].leading_zeros() as usize
     };
     (lo_chunk * 16, (hi_chunk * 16).min(line_len))
-}
-
-#[inline]
-fn group_hits_fine_mask(
-    dir: Direction,
-    group: &[Line],
-    width: usize,
-    height: usize,
-    side: usize,
-    tile_cols: usize,
-    fine_tile_mask: &[u64],
-) -> bool {
-    group.iter().any(|&line| {
-        let (seg, all) = line_seg_mask(dir, line, width, height, side, tile_cols, fine_tile_mask);
-        all || (seg[0] | seg[1]) != 0
-    })
 }
 
 #[inline]
@@ -2884,10 +2874,42 @@ pub(super) fn pre_scan_rm_q_pair(
     true
 }
 
-#[inline]
-fn close_checkerboard_period(a: u16, b: u16) -> bool {
-    let (a, b) = (u32::from(a), u32::from(b));
-    a.abs_diff(b) <= CHAIN_PERIOD_UNITS.max(a.max(b) >> 2)
+/// Hands the markers of a tile to `visit`, up to 16 pixels of a row at a time and in the order of
+/// [`DIRECTIONS`]. Behind the end of a narrower part stand zeros, which are no markers.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "the loops over the 16 pixels only become vectors inside their caller"
+)]
+fn each_sixteen_markers(
+    output: &[Vec<u16>; 4],
+    width: usize,
+    height: usize,
+    side: usize,
+    tile_cols: usize,
+    tile_idx: usize,
+    mut visit: impl FnMut([&[u16; 16]; 4]),
+) {
+    let (r0, c0) = (tile_idx / tile_cols * side, tile_idx % tile_cols * side);
+    let (r1, c1) = ((r0 + side).min(height), (c0 + side).min(width));
+    let mut narrow = [[0_u16; 16]; 4];
+    for r in r0..r1 {
+        for c in (c0..c1).step_by(16) {
+            let part = r * width + c..r * width + c1.min(c + 16);
+            if part.len() == 16 {
+                visit(
+                    output
+                        .each_ref()
+                        .map(|plane| plane[part.clone()].try_into().expect("16 pixels")),
+                );
+            } else {
+                for (lanes, plane) in narrow.iter_mut().zip(output) {
+                    lanes[..part.len()].copy_from_slice(&plane[part.clone()]);
+                }
+                visit(narrow.each_ref());
+            }
+        }
+    }
 }
 
 /// Returns `true` iff `tile_idx` has `fine > 0` (when `require_fine`) and
@@ -2895,7 +2917,9 @@ fn close_checkerboard_period(a: u16, b: u16) -> bool {
 /// `two_directional(tile)` in `frame_map`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "tile geometry, compact planes and fine period threshold"
+    clippy::needless_bitwise_bool,
+    reason = "tile geometry, compact planes and fine period threshold; a lazy `&&` would keep the \
+              loop from running in vectors"
 )]
 fn tile_needs_diag_weak(
     output: &[Vec<u16>; 4],
@@ -2907,52 +2931,58 @@ fn tile_needs_diag_weak(
     min_fine_period: u16,
     require_fine: bool,
 ) -> bool {
-    let tr = tile_idx / tile_cols;
-    let tc = tile_idx % tile_cols;
-    let r0 = tr * side;
-    let r1 = (r0 + side).min(height);
-    let c0 = tc * side;
-    let c1 = (c0 + side).min(width);
-    let rows = &output[0];
-    let cols = &output[1];
-    let dr = &output[2];
-    let dl = &output[3];
-    let mut strong = 0_u32;
-    let mut rc = 0_u32;
-    let mut any_fine = !require_fine;
-    for r in r0..r1 {
-        let base = r * width;
-        for c in c0..c1 {
-            let p = base + c;
-            let rv = rows[p];
-            let cv = cols[p];
-            let drv = dr[p];
-            let dlv = dl[p];
-            if (rv | cv | drv | dlv) >= 32768 {
-                strong += 1;
-                if !any_fine {
-                    let mut best = u16::MAX;
-                    for v in [rv, cv, drv, dlv] {
-                        if v >= 32768 {
-                            best = best.min(v & 0x3fff);
-                        }
-                    }
-                    if best >= min_fine_period {
-                        any_fine = true;
-                    }
-                }
-                if rv != 0 && cv != 0 && close_checkerboard_period(rv & 0x3fff, cv & 0x3fff) {
-                    rc += 1;
-                }
+    let (mut strong, mut rc) = (0_u32, 0_u32);
+    each_sixteen_markers(
+        output,
+        width,
+        height,
+        side,
+        tile_cols,
+        tile_idx,
+        |[rows, cols, dr, dl]| {
+            let (mut strong_here, mut rc_here) = (0_u8, 0_u8);
+            for i in 0..16 {
+                let is_strong = (rows[i] | cols[i] | dr[i] | dl[i]) >= 32768;
+                // Periods have 14 bits, so they fit the signed lanes that have a minimum in SSE2.
+                let (a, b) = (
+                    (rows[i] & 0x3fff).cast_signed(),
+                    (cols[i] & 0x3fff).cast_signed(),
+                );
+                let (short, long) = (a.min(b), a.max(b));
+                let close = long - short <= (long >> 2).max(CHECKERBOARD_LEAST_TOLERANCE);
+                strong_here += u8::from(is_strong);
+                rc_here += u8::from(is_strong & (rows[i] != 0) & (cols[i] != 0) & close);
             }
-        }
-    }
-    any_fine && strong > 0 && 2 * rc >= strong
+            strong += u32::from(strong_here);
+            rc += u32::from(rc_here);
+        },
+    );
+    strong > 0
+        && 2 * rc >= strong
+        && (!require_fine
+            || count_tile_fine_pixels(
+                output,
+                width,
+                height,
+                side,
+                tile_cols,
+                tile_idx,
+                min_fine_period,
+            ) > 0)
 }
+
+/// How far two periods of a checkerboard may differ however short they are, in 1/16 pixel.
+const CHECKERBOARD_LEAST_TOLERANCE: i16 = {
+    assert!(CHAIN_PERIOD_UNITS == 16);
+    16
+};
 
 /// Counts exact strong fine pixels (`v >= 32768` with minimum strong period `>= min_fine_period`)
 /// in `tile_idx` using only strong runs written by Phase 1 (`StrongOnly`).
-#[inline]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "a lazy `&&` would keep the loop from running in vectors"
+)]
 fn count_tile_fine_pixels(
     output: &[Vec<u16>; 4],
     width: usize,
@@ -2962,46 +2992,34 @@ fn count_tile_fine_pixels(
     tile_idx: usize,
     min_fine_period: u16,
 ) -> u64 {
-    let tr = tile_idx / tile_cols;
-    let tc = tile_idx % tile_cols;
-    let r0 = tr * side;
-    let r1 = (r0 + side).min(height);
-    let c0 = tc * side;
-    let c1 = (c0 + side).min(width);
-    let rows = &output[0];
-    let cols = &output[1];
-    let dr = &output[2];
-    let dl = &output[3];
-    let mut fine = 0_u64;
-    for r in r0..r1 {
-        let base = r * width;
-        let mut any = 0_u16;
-        for c in c0..c1 {
-            let p = base + c;
-            any |= rows[p] | cols[p] | dr[p] | dl[p];
-        }
-        if any < 32768 {
-            continue;
-        }
-        for c in c0..c1 {
-            let p = base + c;
-            let rv = rows[p];
-            let cv = cols[p];
-            let drv = dr[p];
-            let dlv = dl[p];
-            if (rv | cv | drv | dlv) >= 32768 {
-                let mut best = u16::MAX;
-                for v in [rv, cv, drv, dlv] {
-                    if v >= 32768 {
-                        best = best.min(v & 0x3fff);
-                    }
-                }
-                if best >= min_fine_period {
-                    fine += 1;
-                }
-            }
-        }
+    /// A period has 14 bits, so this stands for a pixel without a strong chain.
+    const NONE: i16 = 1 << 14;
+    /// The period of a strong marker, at least `NONE` for a weak one or none.
+    #[inline]
+    fn strong_period(marker: u16) -> i16 {
+        ((marker & 0x3fff) | ((!marker & 0x8000) >> 1)).cast_signed()
     }
+    let least = min_fine_period.min(NONE.cast_unsigned()).cast_signed();
+    let mut fine = 0_u64;
+    each_sixteen_markers(
+        output,
+        width,
+        height,
+        side,
+        tile_cols,
+        tile_idx,
+        |[rows, cols, dr, dl]| {
+            let mut fine_here = 0_u8;
+            for i in 0..16 {
+                let shortest = strong_period(rows[i])
+                    .min(strong_period(cols[i]))
+                    .min(strong_period(dr[i]))
+                    .min(strong_period(dl[i]));
+                fine_here += u8::from((shortest >= least) & (shortest < NONE));
+            }
+            fine += u64::from(fine_here);
+        },
+    );
     fine
 }
 
@@ -4012,10 +4030,15 @@ fn compact_planes_impl(
                 } else {
                     fine_tile_mask
                 };
+                let weak_tiles = DIRECTIONS.map(|dir| {
+                    dirs.contains(&dir.index()).then(|| {
+                        MaskedTiles::new(dir, width, height, side, tile_cols, tiles_to_write)
+                    })
+                });
                 let mut miss: [Vec<bool>; 4] = Default::default();
                 let mut any_miss = [false; 4];
                 for di in dirs.clone() {
-                    let dir = DIRECTIONS[di];
+                    let tiles = weak_tiles[di].as_ref().expect("a direction of this turn");
                     let mut m = Vec::with_capacity(group_ub[di].len());
                     for (gi, &ub) in group_ub[di].iter().enumerate() {
                         let gs = gi * BAND_ROWS;
@@ -4023,15 +4046,7 @@ fn compact_planes_impl(
                         let need = !lines.rm_q.valid_groups[di][gi]
                             && ub >= min_weak_interior
                             && cache.spans[di][gs..ge].iter().any(Option::is_none)
-                            && group_hits_fine_mask(
-                                dir,
-                                &lines.all[di][gs..ge],
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                tiles_to_write,
-                            );
+                            && tiles.touch(&lines.all[di][gs..ge]);
                         if need {
                             any_miss[di] = true;
                         }
@@ -4071,6 +4086,7 @@ fn compact_planes_impl(
                 }
                 for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
+                    let tiles = weak_tiles[di].as_ref().expect("a direction of this turn");
                     let out = &mut output[di];
                     let stride = dir.stride(width);
                     let limits = ChainLimits::new(dir, band);
@@ -4085,15 +4101,7 @@ fn compact_planes_impl(
                                 continue;
                             }
                             let line = lines.all[di][line_index];
-                            let (seg_mask, seg_all) = line_seg_mask(
-                                dir,
-                                line,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                tiles_to_write,
-                            );
+                            let (seg_mask, seg_all) = tiles.parts(line);
                             if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
                                 continue;
                             }
@@ -4176,43 +4184,24 @@ fn compact_planes_impl(
         } else {
             None
         };
-        let min_needed_ub_dir = |di: usize, dir: Direction, gs: usize, ge: usize| -> usize {
-            if !checkerboards_exempt {
-                min_strong_interior
-            } else if lines.stage0_all4 {
-                min_weak_interior
-            } else if di < 2 {
-                match rc_mask_s1 {
-                    None => min_weak_interior,
-                    Some(rc_mask) => {
-                        if !rc_mask.is_empty()
-                            && group_hits_fine_mask(
-                                dir,
-                                &lines.all[di][gs..ge],
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                rc_mask,
-                            )
-                        {
-                            min_weak_interior
-                        } else {
-                            min_strong_interior
-                        }
-                    }
-                }
-            } else if !lines.diag_fine_mask.is_empty()
-                && group_hits_fine_mask(
-                    dir,
-                    &lines.all[di][gs..ge],
-                    width,
-                    height,
-                    side,
-                    tile_cols,
-                    &lines.diag_fine_mask,
-                )
-            {
+        // The tiles whose weak chains are drawn, where not all or none of them are.
+        let every_weak = checkerboards_exempt && lines.stage0_all4;
+        let weak_tiles = DIRECTIONS.map(|dir| {
+            let mask = match dir {
+                Direction::Rows | Direction::Columns => rc_mask_s1.unwrap_or(&[]),
+                Direction::DownRight | Direction::DownLeft => &lines.diag_fine_mask,
+            };
+            (checkerboards_exempt && !every_weak && !mask.is_empty())
+                .then(|| MaskedTiles::new(dir, width, height, side, tile_cols, mask))
+        });
+        let every_weak = [0, 1, 2, 3]
+            .map(|di| every_weak || (checkerboards_exempt && di < 2 && rc_mask_s1.is_none()));
+        let min_needed_ub_dir = |di: usize, gs: usize, ge: usize| -> usize {
+            let weak = every_weak[di]
+                || weak_tiles[di]
+                    .as_ref()
+                    .is_some_and(|tiles| tiles.touch(&lines.all[di][gs..ge]));
+            if weak {
                 min_weak_interior
             } else {
                 min_strong_interior
@@ -4227,7 +4216,7 @@ fn compact_planes_impl(
             for gi in 0..gcount {
                 let gs = gi * BAND_ROWS;
                 let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                let min_ub = min_needed_ub_dir(di, dir, gs, ge);
+                let min_ub = min_needed_ub_dir(di, gs, ge);
                 let need = !group_skipped(dir, gi, &lines.spans[di])
                     && !lines.rm_q.valid_groups[di][gi]
                     && group_edge_ub(
@@ -4324,7 +4313,7 @@ fn compact_planes_impl(
                     block_cols,
                     block_rows,
                     critical,
-                ) < min_needed_ub_dir(di, dir, gs, ge)
+                ) < min_needed_ub_dir(di, gs, ge)
                 {
                     for line_index in gs..ge {
                         if record_s1_runs {
@@ -4433,58 +4422,24 @@ fn compact_planes_impl(
                         if in_pair_rm && !ambig && peer_idx == u32::MAX {
                             continue;
                         }
-                        let s1_weak = if !checkerboards_exempt {
-                            S1WeakMode::None
-                        } else if lines.stage0_all4 {
+                        let s1_weak = if every_weak[di] {
                             S1WeakMode::All
-                        } else if di < 2 {
-                            match rc_mask_s1 {
-                                None => S1WeakMode::All,
-                                Some([]) => S1WeakMode::None,
-                                Some(rc_mask) => {
-                                    let (sm, sa) = line_seg_mask(
-                                        dir, line, width, height, side, tile_cols, rc_mask,
-                                    );
-                                    if sa {
-                                        S1WeakMode::All
-                                    } else if (sm[0] | sm[1]) == 0 {
-                                        S1WeakMode::None
-                                    } else {
-                                        let (active_lo, active_hi) =
-                                            seg_mask_pixel_range(sm, false, line.length);
-                                        S1WeakMode::Masked {
-                                            active_lo,
-                                            active_hi,
-                                            seg_mask: sm,
-                                        }
+                        } else if let Some(tiles) = &weak_tiles[di] {
+                            match tiles.parts(line) {
+                                (_, true) => S1WeakMode::All,
+                                ([0, 0], _) => S1WeakMode::None,
+                                (seg_mask, _) => {
+                                    let (active_lo, active_hi) =
+                                        seg_mask_pixel_range(seg_mask, false, line.length);
+                                    S1WeakMode::Masked {
+                                        active_lo,
+                                        active_hi,
+                                        seg_mask,
                                     }
                                 }
                             }
-                        } else if lines.diag_fine_mask.is_empty() {
-                            S1WeakMode::None
                         } else {
-                            let (sm, sa) = line_seg_mask(
-                                dir,
-                                line,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                &lines.diag_fine_mask,
-                            );
-                            if sa {
-                                S1WeakMode::All
-                            } else if (sm[0] | sm[1]) == 0 {
-                                S1WeakMode::None
-                            } else {
-                                let (active_lo, active_hi) =
-                                    seg_mask_pixel_range(sm, false, line.length);
-                                S1WeakMode::Masked {
-                                    active_lo,
-                                    active_hi,
-                                    seg_mask: sm,
-                                }
-                            }
+                            S1WeakMode::None
                         };
                         let min_req = if matches!(s1_weak, S1WeakMode::None) {
                             min_strong_edges
@@ -4871,10 +4826,16 @@ fn compact_planes_impl(
                     }
                     or_bits(written, &tiles_to_write);
                 }
+                let weak_tiles = DIRECTIONS.map(|dir| {
+                    dirs.contains(&dir.index()).then(|| {
+                        MaskedTiles::new(dir, width, height, side, tile_cols, &tiles_to_write)
+                    })
+                });
                 let mut miss: [Vec<bool>; 4] = Default::default();
                 let mut any_miss = [false; 4];
                 for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
+                    let tiles = weak_tiles[di].as_ref().expect("a direction of this turn");
                     let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
                     let mut m = Vec::with_capacity(gcount);
                     for (gi, &s1_missed) in miss_s1[di].iter().enumerate().take(gcount) {
@@ -4893,15 +4854,7 @@ fn compact_planes_impl(
                                 block_rows,
                                 critical,
                             ) >= min_weak_interior
-                            && group_hits_fine_mask(
-                                dir,
-                                &lines.all[di][gs..ge],
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                &tiles_to_write,
-                            );
+                            && tiles.touch(&lines.all[di][gs..ge]);
                         if need {
                             any_miss[di] = true;
                         }
@@ -4933,6 +4886,7 @@ fn compact_planes_impl(
                 }
                 for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
+                    let tiles = weak_tiles[di].as_ref().expect("a direction of this turn");
                     let out = &mut output[di];
                     let stride = dir.stride(width);
                     let limits = ChainLimits::new(dir, band);
@@ -4962,15 +4916,7 @@ fn compact_planes_impl(
                                 continue;
                             }
                             let line = lines.all[di][line_index];
-                            let (seg_mask, seg_all) = line_seg_mask(
-                                dir,
-                                line,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                &tiles_to_write,
-                            );
+                            let (seg_mask, seg_all) = tiles.parts(line);
                             if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
                                 continue;
                             }
@@ -6711,6 +6657,11 @@ fn clear_tile_masks_16(masks: &mut [[u64; 4]], ub: &mut [u16], touched: &mut Vec
 
 /// Evaluates the exact tile-capped coherence upper bound:
 /// `sum_T min(area(T), floor((10 * A_cap[T] + 3 * max_{Q in N_8(T)} A_cap[Q]) / 7))`.
+///
+/// The tiles between the first and the last one of a row have the same area and the same places
+/// around them. They are read as slices without a test for each tile, which the compiler turns into
+/// vectors. In the first row the row below stands in for the missing one above, and in the last row
+/// the other way round: a maximum stays the same when a value is read twice.
 fn eval_tile_coherence_bound(
     ub: &mut [u16],
     tile_cols: usize,
@@ -6722,52 +6673,65 @@ fn eval_tile_coherence_bound(
     if side > 255 {
         return u64::MAX;
     }
-    for tr in 0..tile_rows {
+    for (tr, row) in ub.chunks_exact_mut(tile_cols).take(tile_rows).enumerate() {
         let th = side.min(height - tr * side);
-        let row_base = tr * tile_cols;
-        for tc in 0..tile_cols {
-            let tw = side.min(width - tc * side);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "side <= 255 => area <= 65025"
-            )]
-            let area = (tw * th) as u16;
-            let slot = &mut ub[row_base + tc];
-            if *slot > area {
-                *slot = area;
-            }
+        let (last, whole) = row.split_last_mut().expect("a tile per row");
+        let area = |tw: usize| u16::try_from(tw * th).expect("side <= 255");
+        let whole_area = area(side);
+        for slot in whole {
+            *slot = (*slot).min(whole_area);
         }
+        *last = (*last).min(area(width - (tile_cols - 1) * side));
     }
-    let mut total = 0_u64;
-    for tr in 0..tile_rows {
-        let th = side.min(height - tr * side);
-        let r0 = tr.saturating_sub(1);
-        let r1 = (tr + 1).min(tile_rows - 1);
-        let row_base = tr * tile_cols;
-        for tc in 0..tile_cols {
-            let own = ub[row_base + tc];
-            let c0 = tc.saturating_sub(1);
-            let c1 = (tc + 1).min(tile_cols - 1);
-            let mut nbr_max = 0_u16;
-            for nr in r0..=r1 {
-                let nbase = nr * tile_cols;
-                for nc in c0..=c1 {
-                    if nr == tr && nc == tc {
-                        continue;
-                    }
-                    nbr_max = nbr_max.max(ub[nbase + nc]);
+    let ub = &*ub;
+    let row = |tr: usize| &ub[tr * tile_cols..][..tile_cols];
+    let tile = |tr: usize, tc: usize| {
+        let mut largest = 0_u16;
+        for nr in tr.saturating_sub(1)..=(tr + 1).min(tile_rows - 1) {
+            for nc in tc.saturating_sub(1)..=(tc + 1).min(tile_cols - 1) {
+                if (nr, nc) != (tr, tc) {
+                    largest = largest.max(row(nr)[nc]);
                 }
             }
-            if own == 0 && nbr_max == 0 {
-                continue;
-            }
-            let tw = side.min(width - tc * side);
-            let area = (tw * th) as u64;
-            let bound = (10 * u64::from(own) + 3 * u64::from(nbr_max)) / 7;
-            total = total.saturating_add(bound.min(area));
         }
-    }
-    total
+        let area = side.min(width - tc * side) * side.min(height - tr * side);
+        ((10 * u64::from(row(tr)[tc]) + 3 * u64::from(largest)) / 7).min(area as u64)
+    };
+    let in_slices = tile_cols > 2 && tile_rows > 1 && side <= BOUND_SIDE_IN_U16;
+    (0..tile_rows)
+        .map(|tr| {
+            if !in_slices {
+                return (0..tile_cols).map(|tc| tile(tr, tc)).sum();
+            }
+            let above = row(if tr == 0 { 1 } else { tr - 1 });
+            let below = row(if tr + 1 == tile_rows { tr - 1 } else { tr + 1 });
+            let area = u16::try_from(side * side.min(height - tr * side)).expect("side <= 64");
+            tile(tr, 0)
+                + u64::from(inner_tiles_coherence_bound(above, row(tr), below, area))
+                + tile(tr, tile_cols - 1)
+        })
+        .sum()
+}
+
+/// The largest side of a tile whose bound is computed in 16 bits: `13 * 64 * 64 = 53,248`.
+const BOUND_SIDE_IN_U16: usize = 64;
+
+/// The part of the tiles of one row, without its first and last one, in
+/// [`eval_tile_coherence_bound`]. It is at most the number of pixels in the row of tiles, so it
+/// fits 32 bits. `area` is that of one tile. No value in the three rows is above
+/// the square of the largest side, [`BOUND_SIDE_IN_U16`].
+fn inner_tiles_coherence_bound(above: &[u16], own: &[u16], below: &[u16], area: u16) -> u32 {
+    let inner = own.len() - 2;
+    let [a0, a1, a2] = [0, 1, 2].map(|from| &above[from..][..inner]);
+    let [o0, o1, o2] = [0, 1, 2].map(|from| &own[from..][..inner]);
+    let [b0, b1, b2] = [0, 1, 2].map(|from| &below[from..][..inner]);
+    (0..inner)
+        .map(|i| {
+            let outer = a0[i].max(a1[i]).max(a2[i]).max(b0[i]).max(b1[i]).max(b2[i]);
+            let largest = outer.max(o0[i]).max(o2[i]);
+            u32::from(((10 * o1[i] + 3 * largest) / 7).min(area))
+        })
+        .sum()
 }
 
 /// Computes an exact `[lo_at, hi_at)` pixel span covering every pixel of any valid chain
@@ -16853,6 +16817,84 @@ pub(crate) mod tests {
         }
     }
 
+    /// The bound as its definition says, one tile and one neighbour at a time.
+    fn tile_coherence_bound_by_definition(
+        ub: &[u16],
+        tile_cols: usize,
+        tile_rows: usize,
+        side: usize,
+        width: usize,
+        height: usize,
+    ) -> u64 {
+        let capped = |r: usize, c: usize| {
+            let area = side.min(width - c * side) * side.min(height - r * side);
+            (u64::from(ub[r * tile_cols + c]).min(area as u64), area)
+        };
+        let mut total = 0;
+        for r in 0..tile_rows {
+            for c in 0..tile_cols {
+                let mut largest = 0;
+                for nr in 0..tile_rows {
+                    for nc in 0..tile_cols {
+                        if (nr, nc) != (r, c) && nr.abs_diff(r) <= 1 && nc.abs_diff(c) <= 1 {
+                            largest = largest.max(capped(nr, nc).0);
+                        }
+                    }
+                }
+                let (own, area) = capped(r, c);
+                total += ((10 * own + 3 * largest) / 7).min(area as u64);
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn the_tile_coherence_bound_is_the_sum_over_every_tile_and_its_neighbours() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut draw = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below as u64).expect("below a usize")
+        };
+        for side in [1, 2, 7, 15, 16, 17, 32, 63, 64, 65, 128, 254, 255] {
+            for _ in 0..120 {
+                let (tile_cols, tile_rows) = (1 + draw(21), 1 + draw(5));
+                // The last column and the last row of tiles are cut off anywhere.
+                let width = tile_cols * side - draw(side);
+                let height = tile_rows * side - draw(side);
+                let kind = draw(4);
+                let ub: Vec<u16> = (0..tile_cols * tile_rows)
+                    .map(|_| {
+                        let value = match kind {
+                            // Few tiles with stripes, counts up to twice the area, only full tiles.
+                            0 if draw(8) != 0 => 0,
+                            0 | 1 => draw(side * side + 1),
+                            2 => draw(2 * side * side + 1),
+                            _ => usize::from(u16::MAX),
+                        };
+                        u16::try_from(value).unwrap_or(u16::MAX)
+                    })
+                    .collect();
+                let mut read = ub.clone();
+                assert_eq!(
+                    super::eval_tile_coherence_bound(
+                        &mut read, tile_cols, tile_rows, side, width, height
+                    ),
+                    tile_coherence_bound_by_definition(
+                        &ub, tile_cols, tile_rows, side, width, height
+                    ),
+                    "side {side}, {width}x{height}, {ub:?}"
+                );
+                for (i, (&capped, &before)) in read.iter().zip(&ub).enumerate() {
+                    let (c, r) = (i % tile_cols, i / tile_cols);
+                    let area = side.min(width - c * side) * side.min(height - r * side);
+                    assert_eq!(usize::from(capped), usize::from(before).min(area));
+                }
+            }
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -18361,48 +18403,162 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn line_seg_mask_side16_matches_general() {
-        for (width, height) in [(64_usize, 64_usize), (97, 73), (131, 83)] {
-            let tile_cols = width.div_ceil(16);
-            let tile_rows = height.div_ceil(16);
-            let n_tiles = tile_cols * tile_rows;
-            let words = n_tiles.div_ceil(64);
-            let mut masks = Vec::new();
-            // Sparse single-tile masks, checkerboard, and pseudo-random mask.
-            for &t in &[0_usize, 1, tile_cols, tile_cols + 1, n_tiles - 1] {
-                let mut m = vec![0_u64; words];
-                m[t >> 6] |= 1_u64 << (t & 63);
-                masks.push(m);
-            }
-            let mut prng = vec![0_u64; words];
-            let mut s = 0xD1B5_4A32_D192_ED03_u64;
-            for w in &mut prng {
-                s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                *w = s;
-            }
-            masks.push(prng);
-
-            let bl = super::BoundLines::new(width, height);
-            for (mi, fine_mask) in masks.iter().enumerate() {
-                for (di, dir) in DIRECTIONS.iter().copied().enumerate() {
-                    for (slot, &ln) in bl.all[di].iter().enumerate() {
-                        let fast =
-                            super::line_seg_mask(dir, ln, width, height, 16, tile_cols, fine_mask);
-                        let general = if ln.length > 2048 {
-                            ([u64::MAX, u64::MAX], true)
-                        } else {
-                            super::line_seg_mask_general(
-                                dir, ln, width, height, 16, tile_cols, fine_mask,
-                            )
-                        };
+    fn the_parts_of_a_line_in_masked_tiles_are_those_whose_rectangle_has_one() {
+        let mut state = 0xD1B5_4A32_D192_ED03_u64;
+        let mut draw = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for (width, height, side) in [
+            (64, 64, 16),
+            (97, 73, 16),
+            (131, 83, 16),
+            (16, 200, 16),
+            (333, 17, 16),
+            (1, 40, 16),
+            (40, 1, 16),
+            (2032, 33, 16),
+            (33, 2032, 16),
+            (2064, 40, 16),
+            (97, 73, 7),
+            (200, 131, 32),
+        ] {
+            let tile_cols = usize::div_ceil(width, side);
+            let tiles = tile_cols * usize::div_ceil(height, side);
+            let all = super::BoundLines::new(width, height).all;
+            for kind in 0..8 {
+                // The mask of every tile also has the bits set that stand for no tile.
+                let start = if kind == 3 { u64::MAX } else { 0 };
+                let mut mask = vec![start; tiles.div_ceil(64)];
+                for tile in 0..tiles {
+                    let set = match kind {
+                        0 => tile == 0,
+                        1 => tile + 1 == tiles,
+                        2 => tile + 1 == tile_cols,
+                        3 => true,
+                        // From about half of the tiles down to few.
+                        _ => draw() % (1 << (2 * kind - 7)) == 0,
+                    };
+                    mask[tile / 64] |= u64::from(set) << (tile % 64);
+                }
+                for dir in DIRECTIONS {
+                    let masked =
+                        super::MaskedTiles::new(dir, width, height, side, tile_cols, &mask);
+                    let diagonal = dir.index() >= 2;
+                    for &line in &all[dir.index()] {
+                        if line.length > 2048 {
+                            assert_eq!(masked.parts(line), ([u64::MAX; 2], true));
+                            continue;
+                        }
+                        let mut expected = [0_u64; 2];
+                        for part in 0..line.length.div_ceil(16) {
+                            let pixels = part * 16..line.length.min(part * 16 + 16);
+                            let places = pixels.map(|at| line.pixel(dir, width, at));
+                            let (rows, columns): (Vec<_>, Vec<_>) =
+                                places.map(|pixel| (pixel / width, pixel % width)).unzip();
+                            let beside = usize::from(diagonal);
+                            let first = columns.iter().min().unwrap().saturating_sub(beside);
+                            let last = (columns.iter().max().unwrap() + beside).min(width - 1);
+                            let hit = (0..tiles).any(|tile| {
+                                let (row, column) = (tile / tile_cols, tile % tile_cols);
+                                (mask[tile / 64] >> (tile % 64)) & 1 == 1
+                                    && (rows[0] / side..=rows[rows.len() - 1] / side).contains(&row)
+                                    && (first / side..=last / side).contains(&column)
+                            });
+                            expected[part / 64] |= u64::from(hit) << (part % 64);
+                        }
                         assert_eq!(
-                            fast, general,
-                            "{width}x{height} mi={mi} dir={dir:?} slot={slot}"
+                            masked.parts(line),
+                            (expected, false),
+                            "{width}x{height}, tiles of {side}, mask {kind}, {dir:?}, {line:?}"
                         );
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_tests_of_a_tile_count_each_of_its_pixels() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut draw = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut answers = [0; 2];
+        for side in [1, 5, 16, 17, 32, 40] {
+            for _ in 0..150 {
+                let width = 1 + usize::try_from(draw(90)).unwrap();
+                let height = 1 + usize::try_from(draw(50)).unwrap();
+                let (kind, near) = (draw(4), draw(16384));
+                let output: [Vec<u16>; 4] = std::array::from_fn(|_| {
+                    (0..width * height)
+                        .map(|_| {
+                            let period = if draw(2) == 0 {
+                                (near + draw(40)).min(16383)
+                            } else {
+                                draw(16384)
+                            };
+                            let marker = period | draw(4) << 14;
+                            u16::try_from(if draw(4) < kind { 0 } else { marker }).unwrap()
+                        })
+                        .collect()
+                });
+                let least = [0, 1, near, 16383, 16384, 65535][usize::try_from(draw(6)).unwrap()];
+                let least = u16::try_from(least).unwrap();
+                let tile_cols = width.div_ceil(side);
+                for tile in 0..tile_cols * height.div_ceil(side) {
+                    let (mut strong, mut both, mut fine) = (0, 0, 0);
+                    for y in (0..height).filter(|y| y / side == tile / tile_cols) {
+                        for x in (0..width).filter(|x| x / side == tile % tile_cols) {
+                            let markers = output.each_ref().map(|plane| plane[y * width + x]);
+                            let Some(shortest) = markers
+                                .into_iter()
+                                .filter(|marker| marker >> 15 == 1)
+                                .map(|marker| marker & 0x3fff)
+                                .min()
+                            else {
+                                continue;
+                            };
+                            strong += 1;
+                            fine += u64::from(shortest >= least);
+                            let [a, b, ..] = markers.map(|marker| u32::from(marker & 0x3fff));
+                            let close = a.abs_diff(b) <= (a.max(b) / 4).max(16);
+                            both += u32::from(markers[0] != 0 && markers[1] != 0 && close);
+                        }
+                    }
+                    assert_eq!(
+                        super::count_tile_fine_pixels(
+                            &output, width, height, side, tile_cols, tile, least
+                        ),
+                        fine
+                    );
+                    for require_fine in [false, true] {
+                        let expected =
+                            strong > 0 && 2 * both >= strong && (!require_fine || fine > 0);
+                        assert_eq!(
+                            super::tile_needs_diag_weak(
+                                &output,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tile,
+                                least,
+                                require_fine
+                            ),
+                            expected
+                        );
+                        answers[usize::from(expected)] += 1;
+                    }
+                }
+            }
+        }
+        assert!(answers.iter().all(|&count| count > 1000), "{answers:?}");
     }
 
     #[test]
