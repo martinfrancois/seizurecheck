@@ -8,8 +8,8 @@ use base64::Engine as _;
 use seizurecheck_report::{
     Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered,
     NotCoveredId, NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult,
-    SolidAngle, StartLeftOut, Still, Time, UnstatedLength, Verdict, ViewingCondition, WarningKind,
-    WindowSize,
+    SolidAngle, StartLeftOut, Still, Time, TwoAreas, UnstatedLength, Verdict, ViewingCondition,
+    WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, frame_pixels, input,
@@ -52,7 +52,7 @@ fn marks() -> Vec<Mark> {
     };
     vec![
         mark("wcag-2-3-1", 0, Ok(marked_picture())),
-        mark("itu-r-bt1702", 0, Err(NotMarked::NotCountedAgain)),
+        mark("itu-r-bt1702", 0, Err(NotMarked::NotCountedAgain(None))),
     ]
 }
 
@@ -73,6 +73,7 @@ fn marked_picture() -> MarkedPicture {
             .encode_validated_png_data_uri(),
         outline: still.outline,
         pixels: 226_000,
+        areas: None,
         frame_pixels: NonZeroU64::new(1920 * 1080).expect("not 0"),
         transitions: 7,
     }
@@ -506,6 +507,56 @@ fn a_marked_picture_says_what_it_counts_beside_the_first_frame() {
 }
 
 #[test]
+fn a_marked_picture_from_a_count_that_differs_gives_both_counts() {
+    let caption = |check, second_count, in_window| {
+        let mut marked = marked_picture();
+        marked.areas = Some(TwoAreas {
+            check,
+            second_count,
+            in_window,
+        });
+        let mark = Mark {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 0,
+            picture: Ok(marked),
+        };
+        let html = example()
+            .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
+            .expect("the mark matches a failure");
+        let (_, caption) = html
+            .split_once("<figcaption>The first frame, ")
+            .expect("a caption");
+        caption
+            .split_once("</figcaption>")
+            .expect("its end")
+            .0
+            .to_owned()
+    };
+    assert_eq!(
+        caption(227_100, 226_000, false),
+        "0:02.23, darkened, with the pixels over the limit in white. The check counted 227,100 \
+         pixels over the limit, a second count 226,000. The white pixels are all 226,000 of the \
+         second count, 10.8% of the frame, each with at least 7 luminance transitions in the \
+         second up to this frame"
+    );
+    // The window with the most pixels holds a part of the white ones.
+    assert!(caption(22_244, 22_466, true).contains(
+        "The check counted 22,244 pixels over the limit in the window with the most of them, a \
+         second count 22,466. The white pixels are all 226,000 of the second count, 10.8% of the \
+         frame, each with at least 7"
+    ));
+    assert!(caption(226_000, 226_000, false).contains(
+        "The check counted 226,000 pixels over the limit, a second count as many, which may \
+         not all be the same pixels. The white pixels are all 226,000 of the second count, 10.8%"
+    ));
+    // Each way of counting finds pixels that the other does not, and the larger one is the number.
+    assert!(caption(221_000, 220_000, false).contains(
+        "a second count 220,000. The white pixels are all 226,000 that the second count found in \
+         its two ways of counting, 10.8% of the frame, each with at least 7"
+    ));
+}
+
+#[test]
 fn a_failure_without_a_marked_picture_says_why() {
     let reasons = [
         (
@@ -537,8 +588,17 @@ fn a_failure_without_a_marked_picture_says_why() {
             "seizurecheck marks them for the first 3 failures of each rule set",
         ),
         (
-            NotMarked::NotCountedAgain,
-            "a second time with the same result",
+            NotMarked::NotCountedAgain(None),
+            "a second time with the same result.</p>",
+        ),
+        (
+            NotMarked::NotCountedAgain(Some(TwoAreas {
+                check: 23_032,
+                second_count: 22_560,
+                in_window: true,
+            })),
+            "with the same result. The check counted 23,032 pixels over the limit in the window \
+             with the most of them, the second count 22,560.",
         ),
     ];
     for (reason, words) in reasons {

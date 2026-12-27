@@ -344,14 +344,20 @@ it is shown, such as "Last frame at 0:02.65, flash area outlined". The last fram
 cut and what is on screen by then.
 
 Between the two stands the marked picture: the first frame in dark grey, with the pixels over the
-limit in white. The outline is the smallest rectangle around the flash area of the whole failure,
-so it can hold pixels that never flashed. The marked picture shows which ones were counted at the
-first frame, and its caption says how many they are, what share of the frame they cover and how many
+limit in white. The outline is the smallest rectangle around the flash area of the whole failure, so
+it can hold pixels that never flashed. The marked picture shows which ones were counted at the first
+frame, and its caption says how many they are, what share of the frame they cover and how many
 transitions each had at least. In a picture scaled down from a larger video, a pixel is white when
 any pixel of the video it stands for was counted. The pixels come from a second count of the frames
-before the failure, which must find the same flash area as the check. Under WCAG, which measures
-the area limit in a window, that compares the window with the most pixels and the rectangle around
-all of them, not every pixel outside the window. seizurecheck marks the first three failures of each rule set whose
+before the failure. It starts a few seconds before the failure, so it can count some pixels
+otherwise than the check, which knows all earlier frames. When the two differ by no more than 2% and
+the comparison finds no missing part of the picture, the pixels of the second count are marked and
+the caption gives both counts, that of the check first. The verdict rests on the check alone. Under
+WCAG, which measures the area limit in a window, the counts compared are those of the window with
+the most pixels, and the rectangle around all of them, not every pixel outside the window. The white
+pixels are those of the whole frame. Most rule sets count luminance in two ways, and some red
+flashes are measured with two tests. Each count in the caption is the larger of the two, and the
+white pixels are those of either. seizurecheck marks the first three failures of each rule set whose
 pixels it can mark. Every other failure says why it has no marked picture:
 
 - scene changes are counted over the whole picture
@@ -360,9 +366,12 @@ pixels it can mark. Every other failure says why it has no marked picture:
 - a red flash whose whole area changes together is not counted for each pixel
 - a failure found in the fields of an interlaced file, or in a file measured on several displays,
   gets no marks
-- the frames before the failure could not be counted a second time with the same result
+- the frames before the failure could not be counted a second time with the same result: they could
+  not be read again, the second count found no failure at that frame, or it differs by more than 2%
+  or lacks a part of the picture. When it differs or lacks a part, the report gives both counts
 
-Why: [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md).
+Why: [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md) and
+[ADR 0676](adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md).
 
 [The flash map](#the-flash-map) shows where the picture flashed over the whole video.
 

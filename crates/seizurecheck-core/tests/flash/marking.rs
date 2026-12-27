@@ -3,10 +3,12 @@
 
 use core::num::{NonZeroU64, NonZeroUsize};
 
-use seizurecheck_core::analysis::{Analysis, Failure, Limit, MarkedPixels, Marker, ToMark};
+use seizurecheck_core::analysis::{
+    Analysis, Failure, FrameArea, Limit, Marker, SecondCount, ToMark,
+};
 use seizurecheck_core::frame::Frame;
 use seizurecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, RuleSetId,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSetId,
 };
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -69,8 +71,8 @@ fn to_mark(analysis: &Analysis) -> Vec<ToMark> {
         .collect()
 }
 
-/// Marks each of `wanted` in the `frames` from `before` ahead of its first frame.
-fn marked(frames: &[Frame], wanted: &ToMark, before: u64) -> Option<MarkedPixels> {
+/// Counts the `frames` from `before` ahead of the first frame of `wanted` a second time.
+fn counted_again(frames: &[Frame], wanted: &ToMark, before: u64) -> SecondCount {
     let start = wanted.failure.start.frame;
     let first = usize::try_from(start.saturating_sub(before)).expect("a small frame number");
     let last = usize::try_from(start + 30).expect("a small frame number");
@@ -120,9 +122,12 @@ fn assert_marks_the_shape(
     let rate = definition.frame_rate;
     assert_eq!(rate.denominator, 1);
     for wanted in &wanted {
-        let found = marked(&frames, wanted, margin_in_frames(wanted, rate.numerator))
-            .unwrap_or_else(|| panic!("no pixels marked for {wanted:?}"));
+        let before = margin_in_frames(wanted, rate.numerator);
+        let SecondCount::Marked(found) = counted_again(&frames, wanted, before) else {
+            panic!("no pixels marked for {wanted:?}");
+        };
         assert_eq!(found.pixels(), pixels, "{wanted:?}");
+        assert_eq!(found.area(), wanted.failure.at_start, "{wanted:?}");
         // A marked pixel has at least one transition too many, whatever the highest count is.
         let too_many = match wanted.failure.limit {
             Limit::RelaxedFlashes => 11,
@@ -220,8 +225,198 @@ fn a_stretch_that_counts_less_than_the_whole_video_marks_nothing() {
     let wanted = to_mark(&analysis);
     assert_ne!(wanted.len(), 0);
     for wanted in &wanted {
-        assert_eq!(marked(&frames, wanted, 5), None, "{wanted:?}");
+        assert_eq!(
+            counted_again(&frames, wanted, 5),
+            SecondCount::Missing,
+            "{wanted:?}"
+        );
     }
+}
+
+/// The shape flashes from frame 300 on. A strip beside it, `columns` wide, has its last turning
+/// point 200 frames earlier, so only a count of all frames gives it the first transition.
+fn shape_beside_a_strip_that_rose_earlier(columns: u32) -> VideoDefinition {
+    let changes: Vec<usize> = (300..330).step_by(2).collect();
+    let strip = toggling(BLACK, WHITE, &changes, 360)
+        .into_iter()
+        .enumerate()
+        .map(|(frame, colour)| match frame {
+            0..100 => BLACK,
+            100..300 => grey(80),
+            300..302 => grey(115),
+            _ => colour,
+        })
+        .collect();
+    layered(
+        (30, 1),
+        vec![
+            (
+                mask(192, 108, flashes),
+                toggling(BLACK, WHITE, &changes, 360),
+            ),
+            (
+                mask(192, 108, |x, y| {
+                    (186..186 + columns).contains(&x) && (10..90).contains(&y)
+                }),
+                strip,
+            ),
+        ],
+    )
+}
+
+/// `docs/adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md`
+#[test]
+fn a_second_count_a_little_smaller_than_the_analysis_marks_its_own_pixels() {
+    let shape = (0..108)
+        .flat_map(|y| (0..192).map(move |x| u64::from(flashes(x, y))))
+        .sum::<u64>();
+    // One column is 1% of the flash area, three are 3%.
+    for columns in [1, 3] {
+        let definition = shape_beside_a_strip_that_rose_earlier(columns);
+        for (wanted, frames) in failures_on_the_whole_frame(&definition) {
+            let analysed = wanted.failure.at_start;
+            assert_eq!(analysed.area_pixels, shape + u64::from(80 * columns));
+            // The strip is the right edge of the rectangle, which the second count lacks.
+            assert_eq!(analysed.bounds.right, 186 + columns);
+            assert_eq!(area_from_the_start(&frames, &wanted), analysed);
+
+            let again = counted_again(&frames, &wanted, margin_in_frames(&wanted, 30));
+            if columns == 1 {
+                let SecondCount::Marked(found) = again else {
+                    panic!("no pixels marked for {wanted:?}");
+                };
+                assert_eq!((found.area().area_pixels, found.pixels()), (shape, shape));
+                assert!(!found.is_marked(186, 50));
+                assert!(found.is_marked(150, 50));
+            } else {
+                let SecondCount::TooFar(area) = again else {
+                    panic!("pixels marked for {wanted:?}");
+                };
+                assert_eq!(area.area_pixels, shape);
+            }
+        }
+    }
+}
+
+/// Seven changes, four frames apart, from frame 300 on. A slow rise less than a second before leaves
+/// the count between turning points with six transitions, and the one within 66 ms with seven.
+fn burst_after_a_slow_rise() -> Vec<[u16; 3]> {
+    (0..360_usize)
+        .map(|frame| match frame {
+            0..282 => BLACK,
+            282..290 => grey([38, 56, 68, 79, 89, 96, 103, 110][frame - 282]),
+            290..300 => grey(110),
+            300..328 if (frame - 300) / 4 % 2 == 1 => grey(110),
+            _ => WHITE,
+        })
+        .collect()
+}
+
+/// The same burst with the same counts, but a part of the slow rise came long before. A second count
+/// that does not know of it finds seven transitions in both ways.
+fn burst_after_an_old_rise() -> Vec<[u16; 3]> {
+    let burst = burst_after_a_slow_rise().into_iter().enumerate();
+    burst
+        .map(|(frame, colour)| match frame {
+            0..100 => BLACK,
+            100..290 => grey(80),
+            _ => colour,
+        })
+        .collect()
+}
+
+#[test]
+fn a_reading_that_grew_over_the_same_pixels_leaves_the_marks() {
+    let part = mask(192, 108, |x, _| x < 60);
+    let definition = layered((30, 1), vec![(part, burst_after_an_old_rise())]);
+    for (wanted, frames) in failures_on_the_whole_frame(&definition) {
+        let analysed = wanted.failure.at_start;
+        assert_eq!(areas_of(analysed), [Some(60 * 108), None]);
+
+        let again = counted_again(&frames, &wanted, margin_in_frames(&wanted, 30));
+        let SecondCount::Marked(found) = again else {
+            panic!("no pixels marked for {wanted:?}");
+        };
+        assert_eq!(areas_of(found.area()), [Some(60 * 108); 2]);
+        assert_eq!(found.area().bounds, analysed.bounds);
+        assert_eq!(found.pixels(), 60 * 108);
+    }
+}
+
+/// Whether a pixel, by column and row, is in a part of the picture.
+type Part = fn(u32, u32) -> bool;
+
+/// Two parts of the picture fail at the same frame, each under one of the two readings of a rule
+/// set alone. The larger one decides the flash area. The second count loses the smaller one, whose
+/// first transition began long before, and the area stays the same.
+#[test]
+fn a_second_count_without_one_of_two_readings_marks_nothing() {
+    // The first change of the smaller part reaches 20 cd/m2 only from the black of long before.
+    let smaller: Vec<[u16; 3]> = (0..360_usize)
+        .map(|frame| match frame {
+            0..100 => BLACK,
+            100..300 => grey(80),
+            300..304 => grey(115),
+            304..328 if (frame - 300) / 4 % 2 == 1 => BLACK,
+            _ => WHITE,
+        })
+        .collect();
+    let apart: (Part, Part) = (|x, _| x < 60, |x, _| (120..174).contains(&x));
+    let within: (Part, Part) = (
+        |x, _| x < 30 || (150..180).contains(&x),
+        |x, _| (60..114).contains(&x),
+    );
+    for ((large, small), larger, readings) in [
+        (apart, burst_after_a_slow_rise(), [Some(60 * 108), None]),
+        (within, burst_after_a_slow_rise(), [Some(60 * 108), None]),
+        (within, burst_after_an_old_rise(), [Some(60 * 108); 2]),
+    ] {
+        let definition = layered(
+            (30, 1),
+            vec![
+                (mask(192, 108, large), larger.clone()),
+                (mask(192, 108, small), smaller.clone()),
+            ],
+        );
+        for (wanted, frames) in failures_on_the_whole_frame(&definition) {
+            let analysed = wanted.failure.at_start;
+            assert_eq!(areas_of(analysed), [Some(60 * 108), Some(54 * 108)]);
+            assert_eq!(area_from_the_start(&frames, &wanted), analysed);
+
+            let again = counted_again(&frames, &wanted, margin_in_frames(&wanted, 30));
+            let SecondCount::TooFar(area) = again else {
+                panic!("a part of the picture is missing: {wanted:?}");
+            };
+            assert_eq!(areas_of(area), readings);
+        }
+    }
+}
+
+/// The failures of `definition` under the rule sets that count between turning points and within
+/// 66 ms and measure the area on the whole frame, each with the frames.
+fn failures_on_the_whole_frame(definition: &VideoDefinition) -> Vec<(ToMark, Vec<Frame>)> {
+    let frames: Vec<Frame> = rendered(definition, colour_of(definition.colour_encoding)).collect();
+    let rule_sets = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+    let wanted = to_mark(&analyse(definition, &rule_sets));
+    assert_eq!(wanted.len(), 3);
+    wanted
+        .into_iter()
+        .map(|wanted| (wanted, frames.clone()))
+        .collect()
+}
+
+/// The flash areas of the readings.
+fn areas_of(area: FrameArea) -> [Option<u64>; 2] {
+    area.readings
+        .map(|reading| reading.map(|reading| reading.area_pixels))
+}
+
+/// The flash area that a second count from the first frame finds.
+fn area_from_the_start(frames: &[Frame], wanted: &ToMark) -> FrameArea {
+    let SecondCount::Marked(all) = counted_again(frames, wanted, wanted.failure.start.frame) else {
+        panic!("a count of all frames is that of the analysis: {wanted:?}");
+    };
+    all.area()
 }
 
 #[test]

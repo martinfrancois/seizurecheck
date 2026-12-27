@@ -14,7 +14,7 @@ mod palette;
 mod view;
 
 pub use map::MapFrame;
-pub use marks::{Mark, MarkedPicture, NotMarked};
+pub use marks::{Mark, MarkedPicture, NotMarked, TwoAreas};
 pub(crate) use view::{outside_the_time_range, repository_url};
 
 use std::collections::{HashMap, HashSet};

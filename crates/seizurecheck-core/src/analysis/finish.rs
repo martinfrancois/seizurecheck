@@ -882,10 +882,7 @@ mod tests {
             area_pixels: 4,
             region_pixels: 4,
             bounds: BOUNDS,
-            at_start: FrameArea {
-                area_pixels: 4,
-                bounds: BOUNDS,
-            },
+            at_start: FrameArea::of_one_reading(4, BOUNDS),
             window: None,
             focus: None,
             red_transition: None,

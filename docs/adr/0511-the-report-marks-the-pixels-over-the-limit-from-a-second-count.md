@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report marks the pixels over the limit from a second count
 
+Narrowed by [ADR 0676](0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md): the marks are also used
+when the flash area of the second count is up to 2% from the one of the check, and the share of failures without
+marks given here is too low for longer footage.
+
 ## Context and Problem Statement
 
 A still frame outlines the smallest rectangle around the flash area of a whole failure. When two

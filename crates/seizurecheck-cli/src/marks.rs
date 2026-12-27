@@ -9,11 +9,13 @@
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
-use seizurecheck_core::analysis::{Analysis, Bounds, Failure, Limit, MarkedPixels, Marker, ToMark};
+use seizurecheck_core::analysis::{
+    Analysis, Bounds, Failure, FrameArea, Limit, MarkedPixels, Marker, SecondCount, ToMark,
+};
 use seizurecheck_core::frame::{Frame, Timestamp};
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_decode::{Options, Presentation, PresentedVideo};
-use seizurecheck_report::{Mark, MarkedPicture, NotMarked};
+use seizurecheck_report::{Mark, MarkedPicture, NotMarked, TwoAreas};
 
 use crate::mapping::Entry;
 use crate::steps::Progress;
@@ -92,7 +94,7 @@ pub(super) fn plan(
                                 outline: still.outline,
                                 mark: marks.len(),
                             });
-                            NotMarked::NotCountedAgain
+                            NotMarked::NotCountedAgain(None)
                         }
                     },
                 }
@@ -129,7 +131,7 @@ impl Plan {
         }
         for stretch in stretches(self.wanted, source.first) {
             for (mark, picture) in count_again(source, analysis, &stretch, progress) {
-                marks[mark].picture = Ok(picture);
+                marks[mark].picture = picture;
             }
         }
         marks
@@ -211,15 +213,15 @@ pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
     i64::try_from(ticks.div_ceil(per_second)).unwrap_or(i64::MAX)
 }
 
-/// Counts the frames of `stretch` once more and gives the picture of each failure whose count
-/// came out the same, with the place of its mark. Whatever goes wrong here costs a picture and no
-/// verdict, so an error gives fewer pictures.
+/// Counts the frames of `stretch` once more and gives the picture of each failure whose count came
+/// out close to that of the analysis, or how far apart they are, with the place of its mark.
+/// Whatever goes wrong here costs a picture and no verdict, so an error gives fewer pictures.
 fn count_again(
     source: &Source<'_>,
     analysis: &Analysis,
     stretch: &Stretch,
     progress: &dyn Progress,
-) -> Vec<(usize, MarkedPicture)> {
+) -> Vec<(usize, Result<MarkedPicture, NotMarked>)> {
     let Ok(mut marker) = Marker::new(
         analysis.viewing_condition,
         analysis.format,
@@ -250,8 +252,24 @@ fn count_again(
         .iter()
         .zip(marker.finish())
         .zip(pictures)
-        .filter_map(|((wanted, pixels), picture)| {
-            let (pixels, picture) = (pixels?, picture?);
+        .filter_map(|((wanted, second_count), picture)| {
+            let failure = &wanted.failure.failure;
+            let check = failure.at_start;
+            let areas = |found: FrameArea| TwoAreas {
+                check: check.area_pixels,
+                second_count: found.area_pixels,
+                in_window: failure.window.is_some(),
+            };
+            let pixels = match second_count {
+                SecondCount::Marked(pixels) => pixels,
+                SecondCount::TooFar(area) => {
+                    let reason = NotMarked::NotCountedAgain(Some(areas(area)));
+                    return Some((wanted.mark, Err(reason)));
+                }
+                SecondCount::Missing => return None,
+            };
+            let area = pixels.area();
+            let picture = picture?;
             let (width, height) = (picture.image.width, picture.image.height);
             let shown = Scaled {
                 image: picture
@@ -261,15 +279,16 @@ fn count_again(
             };
             Some((
                 wanted.mark,
-                MarkedPicture {
+                Ok(MarkedPicture {
                     width,
                     height,
                     data_uri: encode_scaled(&shown, &mut png_scratch).data_uri,
                     outline: outline_for(wanted.outline, width, height, picture.factor),
                     pixels: pixels.pixels(),
+                    areas: (area != check).then(|| areas(area)),
                     frame_pixels: NonZeroU64::new(frame_pixels)?,
                     transitions: pixels.transitions(),
-                },
+                }),
             ))
         })
         .collect()

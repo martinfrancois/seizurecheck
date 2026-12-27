@@ -398,10 +398,7 @@ mod tests {
             area_pixels: 4,
             region_pixels: 4,
             bounds,
-            at_start: FrameArea {
-                area_pixels: 4,
-                bounds,
-            },
+            at_start: FrameArea::of_one_reading(4, bounds),
             window: None,
             focus: None,
             balanced_transitions: Some(BalancedTransitions {
@@ -642,7 +639,16 @@ mod tests {
                 vec![flashes(5, 9, one.0, one.1)],
                 vec![flashes(5, 9, other.0, other.1)],
             );
-            assert_eq!(joined, [flashes(5, 9, 800, 100)]);
+            let expected = flashes(5, 9, 800, 100);
+            // Both break the limit at the first frame.
+            let at_start = expected.at_start.and(expected.at_start);
+            assert_eq!(
+                joined,
+                [Failure {
+                    at_start,
+                    ..expected
+                }]
+            );
         }
         // A failure that overlaps two others that share no frame counts
         // less than the two.

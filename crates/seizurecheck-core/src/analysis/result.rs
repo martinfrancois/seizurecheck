@@ -1,6 +1,8 @@
 //! What an analysis says: the verdict, the failures, the warnings and the counts of each rule
 //! set, and the errors that stop an analysis.
 
+use core::cmp::Reverse;
+
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::ClockError;
 use crate::flash::counting::Bounds;
@@ -174,16 +176,48 @@ pub enum RedTransition {
 pub struct FrameArea {
     /// The pixels of the flash area, as [`Failure::area_pixels`] counts them.
     pub area_pixels: u64,
-    /// The smallest rectangle around the flash area.
+    /// The smallest rectangle around the flash areas of every reading.
+    pub bounds: Bounds,
+    /// The two largest flash areas of the readings that break the limit at
+    /// the frame, the larger one first, which is `area_pixels`. Two readings
+    /// that find the same red flash are both here.
+    pub readings: [Option<ReadingArea>; 2],
+}
+
+/// The flash area of one reading of a limit, such as the count within 66 ms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadingArea {
+    /// The pixels, as [`Failure::area_pixels`] counts them.
+    pub area_pixels: u64,
+    /// The smallest rectangle around them.
     pub bounds: Bounds,
 }
 
 impl FrameArea {
+    /// The area at the frame when one reading breaks the limit there.
+    pub(super) fn of_one_reading(area_pixels: u64, bounds: Bounds) -> Self {
+        let reading = ReadingArea {
+            area_pixels,
+            bounds,
+        };
+        Self {
+            area_pixels,
+            bounds,
+            readings: [Some(reading), None],
+        }
+    }
+
     /// The area at the frame when two findings of one limit break it there.
     pub(super) fn and(self, other: Self) -> Self {
+        let [one, two] = self.readings;
+        let [three, four] = other.readings;
+        let mut readings = [one, two, three, four];
+        readings.sort_by_key(|reading| Reverse(reading.map(|reading| reading.area_pixels)));
+        let [first, second, ..] = readings;
         Self {
             area_pixels: self.area_pixels.max(other.area_pixels),
             bounds: self.bounds.union(other.bounds),
+            readings: [first, second],
         }
     }
 }

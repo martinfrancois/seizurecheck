@@ -1163,10 +1163,17 @@ fn a_rise_long_after_the_last_rise_starts_a_run_in_the_whole_video_as_in_a_range
     // A range from 8.5 s reads from the first frame, since a turning point
     // can lie any time before it, and reports the same failure. With
     // transitions within 66 ms, it starts reading at 1.434 s, after the rise
-    // at 1 s, and reports the same failure too.
+    // at 1 s, and reports the same failure too. Only its flash area comes
+    // from one reading, not from two.
     for rule_set in [ITU_R_BT1702_3, within_the_lookback_alone(ITU_R_BT1702_3)] {
+        let mut failures = failures.clone();
+        let [one, two] = &mut failures[0].at_start.readings;
+        assert!(one.is_some() && one == two);
+        if rule_set != ITU_R_BT1702_3 {
+            *two = None;
+        }
         let whole = analyse_whole(&frames, &[rule_set]);
-        assert_eq!(&whole.results[0].failures, failures);
+        assert_eq!(whole.results[0].failures, failures);
         let Checked {
             limited, offers, ..
         } = check_against_the_frames_read(
@@ -1177,7 +1184,7 @@ fn a_rise_long_after_the_last_rise_starts_a_run_in_the_whole_video_as_in_a_range
             Margins::for_rule_sets(&[rule_set]),
         );
         let limited = limited.expect("frames in the range");
-        assert_eq!(&limited.results[0].failures, failures);
+        assert_eq!(limited.results[0].failures, failures);
         let first_read = if rule_set == ITU_R_BT1702_3 { 0 } else { 43 };
         assert_eq!(offers.skipped, first_read);
     }

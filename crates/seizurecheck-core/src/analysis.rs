@@ -43,7 +43,7 @@ mod finish;
 mod join;
 mod lazy_red_share;
 mod marking;
-pub use marking::{MarkedPixels, Marker, ToMark};
+pub use marking::{MarkedPixels, Marker, SecondCount, ToMark};
 mod parallel;
 pub use parallel::{ParallelAnalyzer, ParallelOptions};
 mod pattern_async;
@@ -80,8 +80,8 @@ pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 pub use result::{
     Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, FrameArea, FrameTime,
-    LargestFlashArea, LenientOutcome, Limit, NotChecked, RedTransition, RuleSetResult, Stages,
-    Verdict, Warning, WarningKind, not_checked, unchecked_field_order,
+    LargestFlashArea, LenientOutcome, Limit, NotChecked, ReadingArea, RedTransition, RuleSetResult,
+    Stages, Verdict, Warning, WarningKind, not_checked, unchecked_field_order,
 };
 
 /// Borrowed or owned frame input for batched pattern replay.

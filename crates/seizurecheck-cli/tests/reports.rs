@@ -4243,6 +4243,149 @@ fn a_picture_held_for_long_before_the_flashes_is_part_of_the_second_count() {
     assert!(card.contains("in white: 8,000 pixels"), "{card}");
 }
 
+/// The first failure of a rectangle in the corner that flashes after a strip beside it, two pixels
+/// away, rose slightly long before. That rise is part of the strip's first transition, and the
+/// second count does not see it.
+fn card_of_flashes_beside_a_strip(
+    rule_set: &str,
+    (width, height): (u32, u32),
+    (strip_columns, strip_rows): (u32, u32),
+) -> String {
+    let directory = scratch(&format!("beside_a_strip_{rule_set}_{strip_columns}"));
+    let video = directory.join("strip.apng");
+    let picture = |square, strip| {
+        Picture::filled(160, 96, BLACK)
+            .with_rectangle((0, 0, width, height), square)
+            .with_rectangle((width + 2, 0, strip_columns, strip_rows), strip)
+    };
+    let mut apng = Apng::create(&video, 160, 96, 32, 20);
+    apng.push_for(&picture(BLACK, BLACK), (1, 1));
+    for _ in 0..10 {
+        apng.push_for(&picture(BLACK, [80; 3]), (1, 1));
+    }
+    apng.push(&picture(WHITE, [115; 3]));
+    for index in 1..20 {
+        let colour = if index % 2 == 0 { WHITE } else { BLACK };
+        apng.push(&picture(colour, colour));
+    }
+    apng.push(&picture(BLACK, BLACK));
+    apng.finish();
+    first_failure_card(&directory, &video, rule_set)
+}
+
+/// The card of the first failure of `video` in the HTML report of `rule_set`.
+fn first_failure_card(directory: &Path, video: &Path, rule_set: &str) -> String {
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--rule-set".as_ref(),
+        rule_set.as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    failure_cards(&html)[0].to_owned()
+}
+
+#[test]
+fn a_second_count_close_to_the_check_marks_its_pixels_and_gives_both_counts() {
+    let card = card_of_flashes_beside_a_strip("itu-r-bt1702", (100, 80), (1, 80));
+
+    assert!(
+        card.contains(
+            "in white. The check counted 8,080 pixels over the limit, a second count 8,000. The \
+             white pixels are all 8,000 of the second count, 52% of the frame, each with at least 7 luminance transitions"
+        ),
+        "{card}"
+    );
+    assert!(!card.contains("No pixels are marked"), "{card}");
+    // The outline is that of the check on every picture, so it holds the strip.
+    let outlines: Vec<&str> = card
+        .split("<rect class=\"outline-outer\"")
+        .skip(1)
+        .filter_map(|outline| outline.split_once('>').map(|(rectangle, _)| rectangle))
+        .collect();
+    assert_eq!(outlines.len(), 3, "{card}");
+    assert!(outlines.iter().all(|&outline| outline == outlines[0]));
+    assert!(outlines[0].contains("width=\"103\""), "{}", outlines[0]);
+}
+
+/// ITU-R counts luminance transitions in two ways, and the larger count is the flash area. The
+/// first column of the square fails only the count within 66 ms, as a slow rise before the burst
+/// takes the place of its first transition in the other one. The strip fails only that other count,
+/// and only when the frames long before are counted. So the second count misses the strip, and the
+/// flash area stays as large.
+#[test]
+fn a_second_count_as_large_with_another_rectangle_says_so() {
+    let directory = scratch("a_second_count_as_large_with_another_rectangle");
+    let video = directory.join("two-readings.apng");
+    let picture = |square, column, strip| {
+        Picture::filled(160, 96, BLACK)
+            .with_rectangle((0, 0, 100, 80), square)
+            .with_rectangle((0, 0, 1, 80), column)
+            .with_rectangle((102, 0, 1, 80), strip)
+    };
+    let mut apng = Apng::create(&video, 160, 96, 32, 20);
+    apng.push_for(&picture(BLACK, BLACK, BLACK), (1, 1));
+    apng.push_for(&picture(BLACK, BLACK, [80; 3]), (9, 1));
+    for level in [38, 56, 68, 79, 89, 96, 103, 110] {
+        apng.push(&picture(BLACK, [level; 3], [80; 3]));
+    }
+    apng.push_for(&picture(BLACK, [110; 3], [80; 3]), (18, 20));
+    apng.push(&picture(WHITE, WHITE, [115; 3]));
+    for index in 1..20 {
+        let colour = if index % 2 == 0 { WHITE } else { BLACK };
+        apng.push(&picture(colour, colour, colour));
+    }
+    apng.push(&picture(BLACK, BLACK, BLACK));
+    apng.finish();
+
+    let card = first_failure_card(&directory, &video, "itu-r-bt1702");
+
+    assert!(
+        card.contains(
+            "in white. The check counted 8,000 pixels over the limit, a second count as many, which \
+             may not all be the same pixels. The white pixels are all 8,000 of the second count, \
+             52% of the frame, each with at least 7 luminance transitions"
+        ),
+        "{card}"
+    );
+}
+
+#[test]
+fn a_close_second_count_of_a_window_says_so() {
+    // The window of WCAG is 341 by 256 pixels of a frame of 1920 by 1080, so here it holds the
+    // whole rectangle and the strip.
+    let card = card_of_flashes_beside_a_strip("wcag-2-3-1", (20, 16), (1, 6));
+
+    assert!(
+        card.contains(
+            "in white. The check counted 326 pixels over the limit in the window with the most of \
+             them, a second count 320. The white pixels are all 320 of the second count, 2% of \
+             the frame, each with at least 7 luminance transitions"
+        ),
+        "{card}"
+    );
+}
+
+#[test]
+fn a_second_count_far_from_the_check_marks_nothing_and_gives_both_counts() {
+    let card = card_of_flashes_beside_a_strip("itu-r-bt1702", (100, 80), (3, 80));
+
+    assert!(
+        card.contains(
+            "No pixels are marked: seizurecheck could not count the frames before this failure a \
+             second time with the same result. The check counted 8,240 pixels over the limit, the \
+             second count 8,000."
+        ),
+        "{card}"
+    );
+    assert!(!card.contains("in white"), "{card}");
+}
+
 /// The key frame of the flashing pictures does not repeat the header that crops them, so a seek to it would give
 /// the second count the pictures with the crop before.
 #[test]

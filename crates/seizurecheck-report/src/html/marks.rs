@@ -35,10 +35,27 @@ pub struct MarkedPicture {
     pub outline: Option<Window>,
     /// How many pixels of the video's frame were over the limit.
     pub pixels: u64,
+    /// The flash areas of the check and of the second count, when they, their readings or the
+    /// rectangles around them differ.
+    pub areas: Option<TwoAreas>,
     /// The pixels of the video's frame.
     pub frame_pixels: NonZeroU64,
     /// The fewest transitions a marked pixel saw within the second up to the frame.
     pub transitions: u32,
+}
+
+/// The flash area at the first frame of a failure in the check and in the second count that the
+/// marked pixels come from. Why they can differ:
+/// `docs/adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwoAreas {
+    /// The pixels that the check counted. The verdict rests on them.
+    pub check: u64,
+    /// The pixels that the second count found, measured as those of the check are. They can be as
+    /// many when another reading or the rectangle around them differs.
+    pub second_count: u64,
+    /// Whether both are the pixels in the window that holds the most, not in the whole frame.
+    pub in_window: bool,
 }
 
 /// Why a failure has no marked picture.
@@ -58,8 +75,27 @@ pub enum NotMarked {
     SeveralDisplays,
     /// The failure comes after those the caller marks for each rule set, this many.
     AfterTheFirst(NonZeroU32),
-    /// The frames before the failure could not be read or counted again with the same result.
-    NotCountedAgain,
+    /// The frames before the failure could not be read or counted again with the same result. The
+    /// areas are there when the second count found one, too far from that of the check.
+    NotCountedAgain(Option<TwoAreas>),
+}
+
+impl TwoAreas {
+    fn place(self) -> &'static str {
+        if self.in_window {
+            " in the window with the most of them"
+        } else {
+            ""
+        }
+    }
+
+    fn second_count_in_words(self) -> String {
+        if self.second_count == self.check {
+            "as many, which may not all be the same pixels".to_owned()
+        } else {
+            format::grouped(self.second_count)
+        }
+    }
 }
 
 impl NotMarked {
@@ -97,10 +133,18 @@ impl NotMarked {
                 "No pixels are marked: seizurecheck marks them for the first {marked} failures of \
                  each rule set whose pixels it can mark."
             ),
-            Self::NotCountedAgain => {
-                "No pixels are marked: seizurecheck could not count the frames before this failure \
-                 a second time with the same result."
-                    .to_owned()
+            Self::NotCountedAgain(areas) => {
+                let reason = "No pixels are marked: seizurecheck could not count the frames before \
+                              this failure a second time with the same result.";
+                match areas {
+                    None => reason.to_owned(),
+                    Some(areas) => format!(
+                        "{reason} The check counted {} pixels over the limit{}, the second count {}.",
+                        format::grouped(areas.check),
+                        areas.place(),
+                        areas.second_count_in_words(),
+                    ),
+                }
             }
         }
     }
@@ -149,14 +193,39 @@ pub(super) fn view(marked: &MarkedPicture, failure: &Failure) -> StillView {
         Limit::RelaxedStrength { .. } => ", one of them stronger than the limit",
         _ => "",
     };
-    let caption = format!(
-        "The first frame, {}, darkened, with the pixels over the limit in white: {} pixels, {}% of \
-         the frame, each with at least {} {counted}{strength} in the second up to this frame",
-        format::moment(failure.start),
-        format::grouped(marked.pixels),
-        format::percent_rounded_down(marked.pixels, marked.frame_pixels),
-        marked.transitions,
+    let picture = format!(
+        "The first frame, {}, darkened, with the pixels over the limit in white",
+        format::moment(failure.start)
     );
+    let changes = format!(
+        "at least {} {counted}{strength} in the second up to this frame",
+        marked.transitions
+    );
+    let caption = match marked.areas {
+        None => format!(
+            "{picture}: {} pixels, {}% of the frame, each with {changes}",
+            format::grouped(marked.pixels),
+            format::percent_rounded_down(marked.pixels, marked.frame_pixels),
+        ),
+        Some(areas) => {
+            // Each count gives the larger of two ways of counting, and each way can find pixels
+            // that the other does not.
+            let found = if areas.in_window || marked.pixels == areas.second_count {
+                "of the second count"
+            } else {
+                "that the second count found in its two ways of counting"
+            };
+            format!(
+                "{picture}. The check counted {} pixels over the limit{}, a second count {}. The \
+                 white pixels are all {} {found}, {}% of the frame, each with {changes}",
+                format::grouped(areas.check),
+                areas.place(),
+                areas.second_count_in_words(),
+                format::grouped(marked.pixels),
+                format::percent_rounded_down(marked.pixels, marked.frame_pixels),
+            )
+        }
+    };
     StillView {
         data_uri: Picture::new(StillData::from_validated_uri(marked.data_uri.clone())),
         width: marked.width.get(),

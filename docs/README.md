@@ -656,7 +656,9 @@ The program:
   search for stripes reads every line at once where the frame before needed them
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
-  frames before it, or says why it does not
+  frames before it, or says why it does not, narrowed by ADR 0676
+- [ADR 0676](adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md): the pixels of a second
+  count up to 2% from the check are marked, and the caption gives both counts
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
   narrows ADR 0572, narrowed by ADR 0576 and ADR 0608

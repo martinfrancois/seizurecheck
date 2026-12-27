@@ -181,10 +181,7 @@ impl Found {
             area_pixels: over.area_pixels,
             region_pixels,
             bounds: over.bounds,
-            at_start: FrameArea {
-                area_pixels: over.area_pixels,
-                bounds: over.bounds,
-            },
+            at_start: FrameArea::of_one_reading(over.area_pixels, over.bounds),
             window: over.window,
             focus: None,
             balanced_transitions: balanced,

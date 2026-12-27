@@ -696,7 +696,8 @@ _Avoid_: Screenshot, thumbnail, preview
 
 **Marked picture**:
 The first frame of a failure in dark grey, with the pixels over the limit at that frame in white. The
-HTML report shows it between the still frames, or says why the failure has none.
+HTML report shows it between the still frames, or says why the failure has none. The pixels come from
+a second count, whose flash area can differ from the one of the check by up to 2%.
 _Avoid_: Overlay, heat map, mask, tint
 
 **Flash map**:
