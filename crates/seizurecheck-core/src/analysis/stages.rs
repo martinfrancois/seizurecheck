@@ -124,6 +124,10 @@ pub(super) fn shared_lookback(
 #[derive(Debug)]
 pub(super) enum CodeValueHistory {
     Eight(History<[u8; 3]>),
+    /// As [`Self::Eight`], but the red, green and blue of a frame lie one after the other as
+    /// [`planes_of`] gives them. The batch of all rule sets reads and keeps its frames like this.
+    /// [`Self::split_into_planes`] and [`Self::join_planes`] change between the two.
+    Planes(History<[u8; 3]>),
     Wide(History<[u16; 3]>),
 }
 
@@ -137,10 +141,66 @@ impl CodeValueHistory {
         }
     }
 
+    /// The history of 8-bit video, however the code values of a frame lie.
+    pub(super) fn of_bytes(&self) -> Option<&History<[u8; 3]>> {
+        match self {
+            Self::Eight(history) | Self::Planes(history) => Some(history),
+            Self::Wide(_) => None,
+        }
+    }
+
+    /// Lays the red, green and blue of every kept frame of 8-bit video into planes.
+    pub(super) fn split_into_planes(&mut self, bands: &Bands) {
+        let Self::Eight(history) = self else {
+            return;
+        };
+        let mut history = core::mem::replace(history, History::new(0));
+        history.rewrite(|joined, planes| {
+            let [reds, greens, blues] = planes_of_mut(planes);
+            let jobs: Vec<_> = bands
+                .of(joined)
+                .zip(bands.of_mut(reds))
+                .zip(bands.of_mut(greens))
+                .zip(bands.of_mut(blues))
+                .collect();
+            bands.run(jobs, |(((joined, reds), greens), blues)| {
+                for (((&[r, g, b], red), green), blue) in
+                    joined.iter().zip(reds).zip(greens).zip(blues)
+                {
+                    (*red, *green, *blue) = (r, g, b);
+                }
+            });
+        });
+        *self = Self::Planes(history);
+    }
+
+    /// Takes [`Self::split_into_planes`] back.
+    pub(super) fn join_planes(&mut self, bands: &Bands) {
+        let Self::Planes(history) = self else {
+            return;
+        };
+        let mut history = core::mem::replace(history, History::new(0));
+        history.rewrite(|planes, joined| {
+            let [reds, greens, blues] = planes_of(planes);
+            let jobs: Vec<_> = bands
+                .of_mut(joined)
+                .zip(bands.of(reds))
+                .zip(bands.of(greens))
+                .zip(bands.of(blues))
+                .collect();
+            bands.run(jobs, |(((joined, reds), greens), blues)| {
+                for (((joined, &r), &g), &b) in joined.iter_mut().zip(reds).zip(greens).zip(blues) {
+                    *joined = [r, g, b];
+                }
+            });
+        });
+        *self = Self::Eight(history);
+    }
+
     /// Releases all kept code-value frames and spares once Pass 1 has ended.
     pub(super) fn clear(&mut self) {
         match self {
-            Self::Eight(history) => history.clear(),
+            Self::Eight(history) | Self::Planes(history) => history.clear(),
             Self::Wide(history) => history.clear(),
         }
     }
@@ -148,7 +208,7 @@ impl CodeValueHistory {
     /// Whether the history holds a frame from `number` on besides the newest.
     pub(super) fn holds_frame_since(&self, number: FrameNumber) -> bool {
         match self {
-            Self::Eight(history) => history.since(number).next().is_some(),
+            Self::Eight(history) | Self::Planes(history) => history.since(number).next().is_some(),
             Self::Wide(history) => history.since(number).next().is_some(),
         }
     }
@@ -168,12 +228,31 @@ impl CodeValueHistory {
                 let before = history.since(number - 1).next()?;
                 bursts.picture_changes(bands, before, history.now(), light)
             }
+            Self::Planes(_) => unreachable!("{JOINED_FIRST}"),
             Self::Wide(history) => {
                 let before = history.since(number - 1).next()?;
                 bursts.picture_changes(bands, before, history.now(), light)
             }
         }
     }
+}
+
+/// Why no reader of joined code values meets [`CodeValueHistory::Planes`].
+const JOINED_FIRST: &str = "measuring a frame alone joins the planes first";
+
+/// The red, green and blue of a frame in [`CodeValueHistory::Planes`].
+pub(super) fn planes_of(frame: &[[u8; 3]]) -> [&[u8]; 3] {
+    let (reds, others) = frame.as_flattened().split_at(frame.len());
+    let (greens, blues) = others.split_at(frame.len());
+    [reds, greens, blues]
+}
+
+/// As [`planes_of`], to set the values.
+pub(super) fn planes_of_mut(frame: &mut [[u8; 3]]) -> [&mut [u8]; 3] {
+    let pixels = frame.len();
+    let (reds, others) = frame.as_flattened_mut().split_at_mut(pixels);
+    let (greens, blues) = others.split_at_mut(pixels);
+    [reds, greens, blues]
 }
 
 /// Adds frame `number` as the newest to `code_values`, dropping the frames older than
@@ -3153,6 +3232,7 @@ impl Analyzer {
     }
 
     pub(super) fn measure(&mut self, frame: &Frame, number: FrameNumber, keep_from: FrameNumber) {
+        self.code_values.join_planes(&self.bands);
         let (photometries, bands) = (&mut self.photometries, &self.bands);
         let check_non_grey = !self.ever_non_grey;
         let (same_code_values, any_non_grey) = match &mut self.code_values {
@@ -3165,6 +3245,7 @@ impl Analyzer {
                 keep_from,
                 check_non_grey,
             ),
+            CodeValueHistory::Planes(_) => unreachable!("{JOINED_FIRST}"),
             CodeValueHistory::Wide(history) => measure(
                 history,
                 photometries,
@@ -3193,7 +3274,7 @@ impl Analyzer {
                 .iter()
                 .all(|p| p.saturated_red_in_bt709.is_none() && p.photometer.has_fast_own_8())
             && self.red_detections.iter().all(|r| r.test == RedTest::Own)
-            && matches!(self.code_values, CodeValueHistory::Eight(_))
+            && self.code_values.of_bytes().is_some()
     }
 
     fn plan_fused_pass(&mut self, number: FrameNumber) -> FusedPlan {
@@ -3450,6 +3531,7 @@ impl Analyzer {
             }
         }
 
+        self.code_values.join_planes(&self.bands);
         let CodeValueHistory::Eight(code_history) = &mut self.code_values else {
             unreachable!("checked Eight above");
         };
@@ -5643,6 +5725,7 @@ impl Analyzer {
                     deferred_ri,
                 );
             }
+            CodeValueHistory::Planes(_) => unreachable!("{JOINED_FIRST}"),
             CodeValueHistory::Wide(history) => {
                 detect_red(
                     red_detections,
@@ -6085,11 +6168,16 @@ fn detect_red_share<C: CodeValues>(
 
 #[cfg(test)]
 mod tests {
-    use super::CodeValueHistory;
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+
+    use super::{CodeValueHistory, planes_of};
     use crate::analysis::Analyzer;
+    use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::conversion::CodeValues;
     use crate::flash::detection::Direction;
+    use crate::flash::history::History;
     use crate::frame::{
         BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
@@ -6185,6 +6273,50 @@ mod tests {
                 .expect("an analysis of every rule set");
             let kept_in_a_byte = matches!(analyzer.code_values, CodeValueHistory::Eight(_));
             assert_eq!(kept_in_a_byte, in_a_byte, "{bits} bits");
+        }
+    }
+
+    #[test]
+    fn joined_planes_are_the_code_values_that_were_split() {
+        let (width, height) = (24, 40);
+        let threads = NonZeroUsize::new(3).expect("3 threads");
+        let bands = Bands::with_threads(width, threads).expect("3 threads start");
+        let value = |number: usize, pixel: usize, channel: usize| {
+            u8::try_from((number * 89 + pixel * 7 + channel * 101) % 251).expect("a byte")
+        };
+        let frame = |number: usize| -> Vec<[u8; 3]> {
+            (0..width * height)
+                .map(|pixel| [0, 1, 2].map(|channel| value(number, pixel, channel)))
+                .collect()
+        };
+        let mut history = History::new(width * height);
+        for number in 1..=2_usize {
+            history.push_plane(u32::try_from(number).unwrap(), 1, Arc::new(frame(number)));
+        }
+        history.repeat_frame(3, 1);
+        let mut codes = CodeValueHistory::Eight(history);
+        for _ in 0..2 {
+            codes.split_into_planes(&bands);
+            let CodeValueHistory::Planes(history) = &codes else {
+                panic!("not split");
+            };
+            for (number, shown) in [(1, 1), (2, 2), (3, 2)] {
+                let planes = planes_of(history.frame_slice(number).expect("kept"));
+                for (channel, plane) in planes.iter().enumerate() {
+                    assert_eq!(plane.len(), width * height);
+                    assert!(
+                        (0..plane.len()).all(|pixel| plane[pixel] == value(shown, pixel, channel)),
+                        "frame {number}, channel {channel}"
+                    );
+                }
+            }
+            codes.join_planes(&bands);
+            let CodeValueHistory::Eight(history) = &codes else {
+                panic!("not joined");
+            };
+            for (number, shown) in [(1, 1), (2, 2), (3, 2)] {
+                assert_eq!(history.frame_slice(number), Some(&frame(shown)[..]));
+            }
         }
     }
 

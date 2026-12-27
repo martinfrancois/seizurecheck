@@ -612,7 +612,7 @@ impl Analyzer {
     fn default_pattern_frame_bytes(&self) -> usize {
         let common_sdr = self.limits.is_none()
             && self.before_sdr_numbers.is_none()
-            && matches!(self.code_values, CodeValueHistory::Eight(_))
+            && self.code_values.of_bytes().is_some()
             && self
                 .red_detections
                 .iter()

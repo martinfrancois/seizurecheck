@@ -589,6 +589,7 @@ impl Plain {
                 .iter()
                 .map(|code| code.map(u16::from))
                 .collect(),
+            CodeValueHistory::Planes(_) => unreachable!("the frame was measured alone"),
             CodeValueHistory::Wide(history) => history.now().to_vec(),
         };
         let light: Vec<(Vec<u32>, Vec<bool>)> = analyzer

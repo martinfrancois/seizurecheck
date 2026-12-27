@@ -2867,6 +2867,34 @@ the reports were the same. That is the mean of the passages with its standard er
 program for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a
 warm-up. Single passages changed by -1.74% to +0.40%.
 
+### The last frames of a batch in planes
+
+A batch of all six rule sets reads red, green and blue as a plane each. It joined them into pixels for the two or
+three frames that the next batch reads again, and that batch split them again. It also measured the luminance of these
+frames into a small buffer and copied it into the plane that is kept. The kept frames now stay in planes, and
+their luminance is measured where it is kept
+([ADR 0683](adr/0683-the-last-frames-of-a-batch-stay-in-planes.md)).
+
+On ten one-minute passages of a feature film in HD the whole check took 1.67% ± 0.21 less processor time against
+4dd7f5dfa, and less on each of them (0.65% to 2.81%). The elapsed time fell by 0.91% ± 0.42, but rose on three
+passages, by up to 0.85%. These are means of the passages with their standard error, from four runs of each program
+for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a warm-up, on
+2026-12-27. The mean peak memory was 0.09% higher, and 1.43% (26 MiB) higher on the passage where it rose most.
+The saving is larger than samples of the steps that went away had suggested, and that part is not explained.
+
+Processor time on GitHub's Linux runners the same day, measured as for [the luminance of two
+models](#the-luminance-of-two-models-with-named-instructions) with 24 pairs of runs for each clip. This version
+still had one more call, which these checks never reach:
+
+| Clip | Before | Change |
+| --- | ---: | ---: |
+| `tears-of-steel-dark-interior.mov` | 8.22 s | -0.68% ± 0.10 |
+| `tears-of-steel-street-pan.mov` | 22.17 s | -0.42% ± 0.07 |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | 19.07 s | -5.09% ± 0.10 |
+
+The JSON and HTML reports of the clips are the same byte for byte with 1, 4 and 24 threads, and so are the JSON
+reports of the passages with 16. Why the last clip gains so much more than the others was not looked into.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -3506,7 +3534,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* The loop did not cause the difference. With several threads the frames are grouped
     differently from run to run, and one and the same program counted 53.5 to 55.1 thousand million.
     Compare single functions, or totals of runs with one thread.
-  * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
+  * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop. They have
+    one now: [The last frames of a batch in planes](#the-last-frames-of-a-batch-in-planes).
 
 * **Adding up the strong cells of moving flashes only when a moving part was found.**
   * *Tried:* Not built. The cells of the strong transitions are read only in frames where a flash that moves

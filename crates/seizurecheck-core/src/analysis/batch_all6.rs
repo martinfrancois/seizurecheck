@@ -9,6 +9,7 @@
 //! across all `K` frames, cutting DRAM traffic by ~3-4x while remaining
 //! bit-for-bit identical to single-frame analysis.
 
+use core::ops::Range;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -201,7 +202,9 @@ use super::red_cohorts::{
 };
 use super::rule_state::{links_moving_red, runs_over};
 use super::spans::OverTheLimit;
-use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
+use super::stages::{
+    CodeValueHistory, Detection, FrameSummary, GradualRed, planes_of, planes_of_mut,
+};
 use super::tier::{RedBand, RedHistory, RedOverlap};
 use super::{Analyzer, FrameTime, MeasurementPass, frame_pixels};
 use crate::bands::BAND_ROWS;
@@ -536,7 +539,8 @@ struct All6BandJob<'a> {
     lum_q_outs: [[&'a mut [i16]; ALL6_MAX_BATCH_FRAMES]; 2],
     lum_tail_outs: [[&'a mut [u32]; ALL6_MAX_BATCH_FRAMES]; 2],
     block_outs: [[&'a mut [(u32, u32)]; ALL6_MAX_BATCH_FRAMES]; 2],
-    code_tail_outs: [&'a mut [[u8; 3]]; ALL6_MAX_BATCH_FRAMES],
+    /// The red, green and blue of the frames kept for the next batch.
+    code_tail_outs: [[&'a mut [u8]; 3]; ALL6_MAX_BATCH_FRAMES],
     red_tail_outs: [[&'a mut [bool]; ALL6_MAX_BATCH_FRAMES]; 2],
     ext_turns_cut: ExtremaSliceMut<'a>,
     ext_turns_all: ExtremaSliceMut<'a>,
@@ -1113,9 +1117,7 @@ impl Analyzer {
         }
 
         // Verify pre-batch history planes exist.
-        let CodeValueHistory::Eight(code_hist) = &self.code_values else {
-            return None;
-        };
+        let code_hist = self.code_values.of_bytes()?;
         let prev_num = u32::try_from(frames).ok()?;
         if prev_num < 1 {
             return None;
@@ -1649,7 +1651,6 @@ fn run_all6_p1_parts(
     plan: All6BatchPlan,
 ) -> (All6P1Raw, Option<FusedSnapsOut>) {
     type ChannelTriple<'a> = (&'a mut [u8], &'a [u8], &'a [u8]);
-    type LumTriple<'a> = (&'a mut [u32], &'a [u32], &'a [u32]);
     type RedBitsTriple<'a> = (&'a mut [u64], &'a [u64], &'a [u64]);
 
     let k = plan.frames.len();
@@ -1738,8 +1739,9 @@ fn run_all6_p1_parts(
             .map(|_| photometries[1].take_block_range_buffer(block_len))
             .collect(),
     ];
+    code_values.split_into_planes(bands);
     let mut code_tail_outs: Vec<Vec<[u8; 3]>> = {
-        let CodeValueHistory::Eight(code_hist) = code_values else {
+        let CodeValueHistory::Planes(code_hist) = code_values else {
             unreachable!()
         };
         (0..tail_keep_count)
@@ -1757,7 +1759,7 @@ fn run_all6_p1_parts(
 
     // Snapshot zero-copy shared handles for pre-batch history frames.
     let (pre_older_code, pre_prev_code) = {
-        let CodeValueHistory::Eight(code_hist) = &*code_values else {
+        let CodeValueHistory::Planes(code_hist) = &*code_values else {
             unreachable!()
         };
         let prev = code_hist.frame_arc(prev_num).expect("checked in plan");
@@ -1966,7 +1968,10 @@ fn run_all6_p1_parts(
             b1.iter_mut().map(|v| v.chunks_mut(block_cols)).collect(),
         ]
     };
-    let mut code_tail_iters: Vec<_> = code_tail_outs.iter_mut().map(|v| bands.of_mut(v)).collect();
+    let mut code_tail_iters: Vec<_> = code_tail_outs
+        .iter_mut()
+        .map(|frame| planes_of_mut(frame).map(|plane| bands.of_mut(plane)))
+        .collect();
     let mut red_tail_iters: [Vec<core::slice::ChunksMut<'_, bool>>; 2] = {
         let [r0, r1] = &mut red_tail_outs;
         [
@@ -2101,10 +2106,10 @@ fn run_all6_p1_parts(
                 *dst = it.next().expect("band");
             }
         }
-        let mut code_tail_b: [&mut [[u8; 3]]; ALL6_MAX_BATCH_FRAMES] =
-            core::array::from_fn(|_| &mut [][..]);
-        for (dst, it) in code_tail_b.iter_mut().zip(code_tail_iters.iter_mut()) {
-            *dst = it.next().expect("band");
+        let mut code_tail_b: [[&mut [u8]; 3]; ALL6_MAX_BATCH_FRAMES] =
+            core::array::from_fn(|_| core::array::from_fn(|_| &mut [][..]));
+        for (dst, planes) in code_tail_b.iter_mut().zip(code_tail_iters.iter_mut()) {
+            *dst = planes.each_mut().map(|plane| plane.next().expect("band"));
         }
         let mut red_tail_b: [[&mut [bool]; ALL6_MAX_BATCH_FRAMES]; 2] =
             core::array::from_fn(|_| core::array::from_fn(|_| &mut [][..]));
@@ -2182,8 +2187,8 @@ fn run_all6_p1_parts(
     let plan_ref = &plan;
     let mapped_counts_ref = &mapped_counts;
     let box_cols = boxes_val.columns();
-    let pre_older_code_ref = pre_older_code.as_slice();
-    let pre_prev_code_ref = pre_prev_code.as_slice();
+    let pre_older_code_ref = planes_of(&pre_older_code);
+    let pre_prev_code_ref = planes_of(&pre_prev_code);
     let pre_prev_lum_ref: [&[u32]; 2] = [pre_prev_lum[0].as_slice(), pre_prev_lum[1].as_slice()];
     let pre_older_lum_ref: [&[u32]; 2] = [pre_older_lum[0].as_slice(), pre_older_lum[1].as_slice()];
     let pre_prev_red_ref: [&[bool]; 2] = [pre_prev_red[0].as_slice(), pre_prev_red[1].as_slice()];
@@ -2469,30 +2474,23 @@ fn run_all6_p1_parts(
                         let tile_sample_end = band_samples.partition_point(|&(px, _)| px < t_px1);
                         let tile_samples = &band_samples[tile_sample_start..tile_sample_end];
 
-                        for slot in &mut scratch.code_r_ring {
-                            slot.resize(t_len, 0);
-                        }
-                        for slot in &mut scratch.code_g_ring {
-                            slot.resize(t_len, 0);
-                        }
-                        for slot in &mut scratch.code_b_ring {
-                            slot.resize(t_len, 0);
-                        }
-                        // Unpack the two boundary history frames once per tile into slots 0 (older)
+                        // Copy the two boundary history frames once per tile into slots 0 (older)
                         // and 1 (prev) so all K frames read contiguous SoA tile rings branch-free.
-                        for (i, &[r, g, b]) in
-                            pre_older_code_ref[t_first..][..t_len].iter().enumerate()
-                        {
-                            scratch.code_r_ring[0][i] = r;
-                            scratch.code_g_ring[0][i] = g;
-                            scratch.code_b_ring[0][i] = b;
-                        }
-                        for (i, &[r, g, b]) in
-                            pre_prev_code_ref[t_first..][..t_len].iter().enumerate()
-                        {
-                            scratch.code_r_ring[1][i] = r;
-                            scratch.code_g_ring[1][i] = g;
-                            scratch.code_b_ring[1][i] = b;
+                        let rings = [
+                            &mut scratch.code_r_ring,
+                            &mut scratch.code_g_ring,
+                            &mut scratch.code_b_ring,
+                        ];
+                        for (channel, ring) in rings.into_iter().enumerate() {
+                            for slot in ring.iter_mut() {
+                                slot.resize(t_len, 0);
+                            }
+                            for (slot, frame) in [pre_older_code_ref, pre_prev_code_ref]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                ring[slot].copy_from_slice(&frame[channel][t_first..][..t_len]);
+                            }
                         }
                         for pi in 0..2 {
                             for slot in &mut scratch.lum_ring[pi] {
@@ -2692,44 +2690,44 @@ fn run_all6_p1_parts(
                             let light_changed_mask = &scratch.light_changed_masks[..t_blocks];
 
                             if f >= tail_start {
-                                let dst = &mut job.code_tail_outs[f - tail_start][t_px0..t_px1];
-                                for i in 0..t_len {
-                                    dst[i] = [now_r[i], now_g[i], now_b[i]];
+                                let planes = &mut job.code_tail_outs[f - tail_start];
+                                for (plane, now) in planes.iter_mut().zip([&*now_r, now_g, now_b]) {
+                                    plane[t_px0..t_px1].copy_from_slice(now);
                                 }
                             }
 
                             // Borrow L2-hot 3-slot `u32` tile luminance ring for both photometries.
+                            // The frames kept for the next batch lie in their planes at once.
                             let [lum_ring_0, lum_ring_1] = &mut scratch.lum_ring;
-                            let (now_lum_0, r_prev_lum_0, r_older_lum_0): LumTriple<'_> =
-                                split_ring_3(lum_ring_0, now_slot, prev_slot, older_slot);
-                            let now_lum_0: &mut [u32] = &mut now_lum_0[..t_len];
+                            let [lum_tail_0, lum_tail_1] = &mut job.lum_tail_outs;
+                            let (now_lum_0, r_prev_lum_0, r_older_lum_0) =
+                                ring_or_kept(lum_ring_0, lum_tail_0, f, tail_start, t_px0..t_px1);
                             let prev_lum_0: &[u32] = if f == 0 {
                                 &pre_prev_lum_ref[0][t_first..][..t_len]
                             } else {
-                                &r_prev_lum_0[..t_len]
+                                r_prev_lum_0
                             };
                             let older_lum_0: &[u32] = if f == 0 {
                                 &pre_older_lum_ref[0][t_first..][..t_len]
                             } else if f == 1 {
                                 &pre_prev_lum_ref[0][t_first..][..t_len]
                             } else {
-                                &r_older_lum_0[..t_len]
+                                r_older_lum_0
                             };
 
-                            let (now_lum_1, r_prev_lum_1, r_older_lum_1): LumTriple<'_> =
-                                split_ring_3(lum_ring_1, now_slot, prev_slot, older_slot);
-                            let now_lum_1: &mut [u32] = &mut now_lum_1[..t_len];
+                            let (now_lum_1, r_prev_lum_1, r_older_lum_1) =
+                                ring_or_kept(lum_ring_1, lum_tail_1, f, tail_start, t_px0..t_px1);
                             let prev_lum_1: &[u32] = if f == 0 {
                                 &pre_prev_lum_ref[1][t_first..][..t_len]
                             } else {
-                                &r_prev_lum_1[..t_len]
+                                r_prev_lum_1
                             };
                             let older_lum_1: &[u32] = if f == 0 {
                                 &pre_older_lum_ref[1][t_first..][..t_len]
                             } else if f == 1 {
                                 &pre_prev_lum_ref[1][t_first..][..t_len]
                             } else {
-                                &r_older_lum_1[..t_len]
+                                r_older_lum_1
                             };
 
                             let [red_ring_0, red_ring_1] = &mut scratch.red_bits_ring;
@@ -3055,13 +3053,6 @@ fn run_all6_p1_parts(
                                         }
                                     }
                                 }
-                            }
-                            // Copy exact `u32` ONLY for the tail frames retained in history.
-                            if f >= tail_start {
-                                job.lum_tail_outs[0][f - tail_start][t_px0..t_px1]
-                                    .copy_from_slice(now_lum_0);
-                                job.lum_tail_outs[1][f - tail_start][t_px0..t_px1]
-                                    .copy_from_slice(now_lum_1);
                             }
                             tile_red_ring[0][now_slot] = any_red[0];
                             tile_red_ring[1][now_slot] = any_red[1];
@@ -6055,7 +6046,7 @@ impl Analyzer {
             block_outs[1].drain(..).map(Arc::new).collect(),
         ];
         {
-            let CodeValueHistory::Eight(code_hist) = &mut self.code_values else {
+            let CodeValueHistory::Planes(code_hist) = &mut self.code_values else {
                 unreachable!()
             };
             for (idx, plane) in code_tail_outs.into_iter().enumerate() {
@@ -12482,6 +12473,36 @@ fn split_ring_3<T>(
         (2, 1, 0) => (s2.as_mut_slice(), s1.as_slice(), s0.as_slice()),
         _ => unreachable!("ring slots are always (f+2)%3, (f+1)%3, f%3"),
     }
+}
+
+/// The values of a tile, given by its `pixels` in the band, in frame `f` of the batch, to write, and
+/// in the two frames before it.
+///
+/// Those of a frame from `first_kept` on lie in its plane in `kept`, for the next batch. Those of an
+/// earlier one lie in the `ring`, which holds only this tile.
+fn ring_or_kept<'a, T>(
+    ring: &'a mut [Vec<T>; 3],
+    kept: &'a mut [&mut [T]],
+    f: usize,
+    first_kept: usize,
+    pixels: Range<usize>,
+) -> (&'a mut [T], &'a [T], &'a [T]) {
+    let len = pixels.len();
+    let (now, prev, older) = split_ring_3(ring, (f + 2) % 3, (f + 1) % 3, f % 3);
+    let (prev, older) = (&prev[..len], &older[..len]);
+    let Some(place) = f.checked_sub(first_kept) else {
+        return (&mut now[..len], prev, older);
+    };
+    let (before, from) = kept.split_at_mut(place);
+    let prev = match place.checked_sub(1) {
+        Some(place) => &before[place][pixels.clone()],
+        None => prev,
+    };
+    let older = match place.checked_sub(2) {
+        Some(place) => &before[place][pixels.clone()],
+        None => older,
+    };
+    (&mut from[0][pixels], prev, older)
 }
 
 /// Merges one tile's per-16-pixel-column `(min, max)` luminance ranges into the band envelope.

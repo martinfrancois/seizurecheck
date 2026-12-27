@@ -9,6 +9,9 @@ use super::clock::FrameNumber;
 /// A kept frame: its number and its plane.
 pub(crate) type KeptFrame<T> = (FrameNumber, Arc<Vec<T>>);
 
+/// The plane of a frame before and after [`History::rewrite`].
+type KeptPlanes<T> = (Arc<Vec<T>>, Arc<Vec<T>>);
+
 /// The planes of one per-pixel value over the newest frames.
 ///
 /// A frame is dropped once the newest frame's lookback no longer reaches it,
@@ -86,6 +89,31 @@ impl<T: Copy + Default> History<T> {
     ) {
         self.evict_before(keep_from);
         self.frames.push_back((number, plane));
+    }
+
+    /// Gives every kept frame a plane that `rewrite` fills from its plane until now. Frames that
+    /// share a plane go on sharing one.
+    pub(crate) fn rewrite(&mut self, mut rewrite: impl FnMut(&[T], &mut [T])) {
+        let mut last: Option<KeptPlanes<T>> = None;
+        for place in 0..self.frames.len() {
+            let old = Arc::clone(&self.frames[place].1);
+            let new = match last.take() {
+                Some((before, after)) if Arc::ptr_eq(&before, &old) => after,
+                finished => {
+                    if let Some((before, _)) = finished {
+                        self.recycle(before);
+                    }
+                    let mut plane = self.take_buffer();
+                    rewrite(&old, &mut plane);
+                    Arc::new(plane)
+                }
+            };
+            self.frames[place].1 = Arc::clone(&new);
+            last = Some((old, new));
+        }
+        if let Some((before, _)) = last {
+            self.recycle(before);
+        }
     }
 
     /// Drops frames older than `keep_from`, retaining uniquely owned buffers
@@ -227,6 +255,33 @@ mod tests {
         // Next new frame keeps frame 2..3 (shared), so it must reuse frame 1's buffer.
         history.start_frame(4, 2);
         assert_eq!(history.now().as_ptr(), evicted_ptr);
+    }
+
+    #[test]
+    fn a_rewrite_keeps_numbers_and_shared_planes_and_reuses_the_old_ones() {
+        let mut history = History::<u16>::new(2);
+        for number in 1..=3 {
+            history.start_frame(number, 1);
+            history
+                .now_mut()
+                .fill(u16::try_from(number).expect("small"));
+        }
+        history.repeat_frame(4, 1);
+        let mut rewritten = 0;
+        history.rewrite(|old, new| {
+            rewritten += 1;
+            new.copy_from_slice(&[old[0] * 10, old[1] * 10 + 1]);
+        });
+        assert_eq!(rewritten, 3);
+        for (number, plane) in [(1, [10, 11]), (2, [20, 21]), (3, [30, 31]), (4, [30, 31])] {
+            assert_eq!(history.frame_slice(number), Some(&plane[..]));
+        }
+        assert_eq!(history.spares.len(), 1, "one plane more than before");
+        let newest = history.now_arc().expect("a frame");
+        assert!(std::sync::Arc::ptr_eq(
+            &newest,
+            &history.frame_arc(3).expect("frame 3")
+        ));
     }
 
     #[test]
