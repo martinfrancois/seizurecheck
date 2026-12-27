@@ -14,6 +14,10 @@ compared on the exact fractions u' and v' are, in 256 bits, and no longer on u' 
 It also measures which way the rounding of luminance errs: both ways, less than one unit for a
 luminance, so less than two for the difference of two that a comparison takes.
 
+Narrowed by [ADR 0681](0681-explicit-vector-instructions-come-from-the-crate-wide.md): on x86-64 the
+lowest and the highest of 16 luminances are found by comparing them as the bits of floats, without float
+arithmetic or rounding.
+
 ## Context and Problem Statement
 
 A verdict must be the same on x86-64 and ARM64 and on Linux, macOS and Windows. Transfer

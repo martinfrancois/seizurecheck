@@ -18,6 +18,13 @@ libm = { version = "=0.2.16", default-features = false }
 # threads. See docs/adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md
 rayon = { version = "=1.12.0", default-features = false }
 
+# Vector instructions as safe functions, and the casts between their types. Without `wide` a loop
+# has to hope that the compiler finds the instructions by itself.
+# See docs/adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+bytemuck = { version = "=1.25.2", default-features = false }
+wide = { version = "=1.8.0", default-features = false }
+
 [dev-dependencies]
 # Test definitions and the Trace Center's test media, rendered to frames.
 seizurecheck-testgen = { version = "=0.7.1", path = "../seizurecheck-testgen" } # x-release-please-version

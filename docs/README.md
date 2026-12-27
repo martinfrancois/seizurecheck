@@ -441,7 +441,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   and the 4:2:0 chroma layout
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
-- [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
+- [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210 and ADR 0681
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built; narrowed by ADR 0246 and ADR 0396
 - [ADR 0396](adr/0396-native-8-bit-planar-ycbcr-frame-storage.md): 8-bit planar Y'CbCr frames stay in native 8-bit planes with pooled buffer reuse, narrowed by ADR 0660
@@ -788,6 +788,8 @@ Platform, language and decoding:
   builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
+- [ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md): explicit vector
+  instructions come from the crate `wide`, on x86-64 only, next to the plain loop
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a

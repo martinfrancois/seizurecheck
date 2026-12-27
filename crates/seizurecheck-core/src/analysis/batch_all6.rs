@@ -791,12 +791,13 @@ impl Analyzer {
         {
             return None;
         }
-        // Pre-quantized `i16` (`lum >> 8`) band outputs require SDR luminance `< 255 << 16`.
-        if self
-            .photometries
-            .iter()
-            .any(|p| p.photometer.table().iter().any(|&v| v >= (255_u32 << 16)))
-        {
+        // Pre-quantized `i16` (`lum >> 8`) band outputs require SDR luminance below the bound.
+        if self.photometries.iter().any(|p| {
+            p.photometer
+                .table()
+                .iter()
+                .any(|&v| v >= crate::photometry::SHORT_FORM_BOUND)
+        }) {
             return None;
         }
         if self

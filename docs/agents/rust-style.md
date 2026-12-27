@@ -78,6 +78,17 @@ command, the functions that stay and why Clippy's `cognitive_complexity` lint is
 - The rest of the workspace denies `unsafe`. A crate that must call foreign code allows it at the
   one site that needs it, with a comment that says why the call is sound.
 
+## Vector instructions
+
+Write a plain loop first and let the compiler find the instructions. Where it does not, and a
+measurement of the whole program shows the gain, name them with the crate `wide`
+([ADR 0681](../adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)):
+
+- Compile that way for x86-64 only and use nothing beyond SSE2. Keep the plain loop for other
+  processors and for the tests.
+- Compare both ways bit for bit in a test, on random values and on the ends of the range.
+- Read the disassembly. A load or a store through an array has to become one instruction.
+
 ## Lints and warnings
 
 `ci/check.sh` builds with `-D warnings`, so a compiler or Clippy warning fails the check. The

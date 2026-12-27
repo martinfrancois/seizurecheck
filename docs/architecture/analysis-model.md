@@ -1157,10 +1157,15 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   test, critical differences, counts, areas and time comparisons use the forms shown on this page.
   Ratios are compared by cross-multiplication in 64 bits: `17 * (hi - lo) > hi + lo`,
   `4 * area > total`. The squared red distance `25 * dist2 > 1` is cross-multiplied in 256 bits.
-- Lookup tables are the only place with floating point. A table is built at first use from
+- Lookup tables are the only place with floating-point arithmetic. A table is built at first use from
   the transfer function with the `libm` crate's functions in 64-bit floats and rounded half up to
   an integer. A test pins the SHA3-256 digest of every table, so a platform that builds a
   different table fails the tests.
+- On x86-64 the lowest and the highest luminance of 16 pixels are found with an instruction that
+  compares floats, because the older processors have none for 32-bit integers. The luminances, with a
+  constant added, are read as the bits of positive floats, which have the same order. Nothing is
+  calculated or rounded, and the constant is taken off again
+  ([ADR 0681](../adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)).
 - Luminance resolution. One unit is 1/65,536 cd/m2. The closest that any Trace definition
   comes to a luminance limit is 0.036 cd/m2 (19.964 against 20), about 2,300 units. The closest
   red share is 0.79986 against 0.8, and the closest chromaticity distance 0.2017 against 0.2.

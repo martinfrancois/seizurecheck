@@ -2773,6 +2773,35 @@ frames take 3.4% and 3.0% fewer instructions without grain, and 3.3% and 3.2% fe
 The reports with 1, 4 and 24 threads are the same byte for byte in both passes. The peak memory is at
 most 2% higher.
 
+### The luminance of two models with named instructions
+
+With all six rule sets, 8-bit video is measured with two photometric models at once: three table entries
+of 16 bytes are added up for each pixel, and the sums are written with 32 bits and with 16 bits. On x86-64 that
+loop now names its SSE2 instructions with the crate `wide`
+([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)), and finds the lowest and the
+highest luminance of 16 pixels on the way. SSE2 has no minimum of 32-bit integers, so the loop takes that of
+floats whose bits have the same order. The loop alone takes 66 to 72% of the time it took before.
+
+Processor time of the whole check against 7ba44d08, on GitHub's Linux runners on 2026-12-27: clips of the
+[public reference media](https://github.com/martinfrancois/seizurecheck-reference-media), 4 threads, JSON and
+HTML reports on, 24 pairs of runs for each clip (22 for the last) after a warm-up, with the program that runs first changing from
+pair to pair. The change is the mean of the pairs with its standard error.
+
+| Clip | Before | Change |
+| --- | ---: | ---: |
+| `tears-of-steel-dark-interior.mov` | 5.24 s | -1.41% ± 0.19 |
+| `sintel-cave-dark.mkv` | 7.02 s | -0.83% ± 0.10 |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | 28.57 s | -0.81% ± 0.09 |
+| `tears-of-steel-credits-crawl.mov` | 21.23 s | -0.80% ± 0.08 |
+| `tears-of-steel-bridge-daylight.mov` | 9.42 s | -0.52% ± 0.36 |
+| `tears-of-steel-street-pan.mov` | 23.13 s | -0.50% ± 0.09 |
+| `big-buck-bunny-fade-to-black-1080p30.mp4` | 35.24 s | -0.43% ± 0.08 |
+| `big-buck-bunny-meadow-1080p60.mp4` | 123.49 s | +0.06% ± 0.26 |
+
+The mean of the eight clips is -0.66%. The last one shows no gain that could be measured. The reports of these
+clips are the same byte for byte before and after with 1, 4 and 24 threads. Other processors
+run the same loop as before.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -3080,6 +3109,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     budgets.
   * *Revisit criteria:* Never break the separate vectorized `update_block_minmax_and_quantize_16`
     pass unless disassembly verifies straight-line spill-free SSE2 codegen.
+  * *Since then:* Done with named instructions, which leave the compiler no choice, see
+    [The luminance of two models with named instructions](#the-luminance-of-two-models-with-named-instructions).
 
 * **Outlining `update_cutoffs_64_from_blocks` and upfront `as_chunks::<64>()` in `photometry.rs`.**
   * *Tried:* Outlined `update_cutoffs_64_from_blocks` (shrinking `measure_strip_dual_own_8_bits_inner_soa`

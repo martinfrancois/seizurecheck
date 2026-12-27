@@ -5,7 +5,9 @@
 //! `docs/architecture/analysis-model.md` in the repository is the design this
 //! module implements. Everything here is integer arithmetic. The one
 //! floating-point step, building a lookup table, lives in the `table`
-//! submodule.
+//! submodule. On x86-64 the lowest and the highest of 16 luminances are found
+//! by comparing them as the bits of floats, which rounds nothing, see
+//! `docs/adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md`.
 
 // Every number this module produces is compared with a limit of a standard,
 // and a float here could differ between platforms, see
@@ -1152,6 +1154,10 @@ impl Photometer {
     }
 }
 
+/// Above every luminance whose 16-bit form [`to_q_u32`] holds: 255 cd/m2. The readers of the
+/// 16-bit form check the same bound.
+pub(crate) const SHORT_FORM_BOUND: u32 = 255 << 16;
+
 #[repr(align(16))]
 #[derive(Clone, Copy)]
 struct DualWeight([u64; 2]);
@@ -1170,6 +1176,8 @@ pub(crate) struct DualPhotoTables {
     wb: [DualWeight; 256],
     has_packed_max_gb: bool,
     has_red_175x_prefilter: bool,
+    /// Whether every luminance is below [`SHORT_FORM_BOUND`].
+    short_form_fits: bool,
 }
 
 impl DualPhotoTables {
@@ -1180,6 +1188,14 @@ impl DualPhotoTables {
         let max_gb_b = b.max_gb_excl_red8.as_deref();
         let max_a = wra[255].saturating_add(wga[255]).saturating_add(wba[255]);
         let max_b = wrb[255].saturating_add(wgb[255]).saturating_add(wbb[255]);
+        let highest = |tables: [&[u64; 256]; 3]| {
+            tables.iter().fold(0_u64, |sum, table| {
+                sum.saturating_add(table.iter().copied().max().unwrap_or(0))
+            })
+        };
+        let short_form_fits = highest([wra, wga, wba]).max(highest([wrb, wgb, wbb]))
+            >> FRACTION_BITS
+            < u64::from(SHORT_FORM_BOUND);
         let has_packed_max_gb = max_a < (1_u64 << 56)
             && max_b < (1_u64 << 56)
             && max_gb_a.is_some()
@@ -1212,6 +1228,7 @@ impl DualPhotoTables {
             wb: core::array::from_fn(|i| DualWeight([wba[i], wbb[i]])),
             has_packed_max_gb,
             has_red_175x_prefilter,
+            short_form_fits,
         })
     }
 }
@@ -1708,11 +1725,198 @@ fn measure_strip_dual_own_8_inner<const B_SUBSET: bool>(
     ]
 }
 
+/// The luminance of 16 pixels under two photometers, 0 being the first of the two.
+struct Measured16 {
+    /// The lowest and the highest luminance.
+    ranges: [(u32, u32); 2],
+    /// The pixels whose red is high enough beside green and blue to be saturated.
+    candidates: [u16; 2],
+}
+
+/// The higher one of green and blue of 16 pixels, and per photometer and red value the lowest one
+/// that rules saturated red out. Without the second part, the weights of red hold it in their
+/// highest 8 bits.
+type RedLimits<'a> = (&'a [u8; 16], Option<(&'a [u8], &'a [u8])>);
+
+#[cfg(not(target_arch = "x86_64"))]
+use measure_16_plain as measure_16;
+#[cfg(target_arch = "x86_64")]
+use measure_16_wide as measure_16;
+
+/// Writes the luminance of 16 pixels and its 16-bit form under two photometers. `red` is `None`
+/// where no pixel can be saturated red, and with `B_SUBSET` the second photometer gets no
+/// candidates, because its saturated red is a part of that of the first.
+///
+/// Every luminance has to be below [`SHORT_FORM_BOUND`]. x86-64 uses [`measure_16_wide`] instead,
+/// which a test compares with this one.
+#[cfg(any(test, not(target_arch = "x86_64")))]
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::similar_names,
+    clippy::cast_possible_truncation,
+    reason = "the innermost loop; a sum shifted right fits 32 bits below the limits of red"
+)]
+fn measure_16_plain<const B_SUBSET: bool>(
+    [wr, wg, wb]: [&[DualWeight; 256]; 3],
+    [r16, g16, b16]: [&[u8; 16]; 3],
+    red: Option<RedLimits<'_>>,
+    [la16, lb16]: [&mut [u32; 16]; 2],
+    [lqa16, lqb16]: [&mut [i16; 16]; 2],
+) -> Measured16 {
+    let finish = |la16: &[u32; 16],
+                  lb16: &[u32; 16],
+                  lqa16: &mut [i16; 16],
+                  lqb16: &mut [i16; 16],
+                  candidates| {
+        let mut all = (u32::MAX, 0);
+        let a = update_block_minmax_and_quantize_16(la16, lqa16, &mut all);
+        let b = update_block_minmax_and_quantize_16(lb16, lqb16, &mut all);
+        Measured16 {
+            ranges: [a, b],
+            candidates,
+        }
+    };
+    let mut cand_a = 0_u16;
+    let mut cand_b = 0_u16;
+    let Some((gb16, limits)) = red else {
+        for k in 0..16 {
+            let pr = wr[usize::from(r16[k])].0;
+            let pg = wg[usize::from(g16[k])].0;
+            let pb = wb[usize::from(b16[k])].0;
+            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
+            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
+        }
+        return finish(la16, lb16, lqa16, lqb16, [0; 2]);
+    };
+    if let Some((max_gb_a, max_gb_b)) = limits {
+        for k in 0..16 {
+            let ru = usize::from(r16[k]);
+            let pr = wr[ru].0;
+            let pg = wg[usize::from(g16[k])].0;
+            let pb = wb[usize::from(b16[k])].0;
+            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
+            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
+            let gb = gb16[k];
+            cand_a |= u16::from(gb < max_gb_a[ru]) << k;
+            if !B_SUBSET {
+                cand_b |= u16::from(gb < max_gb_b[ru]) << k;
+            }
+        }
+    } else {
+        for k in 0..16 {
+            let pr = wr[usize::from(r16[k])].0;
+            let pg = wg[usize::from(g16[k])].0;
+            let pb = wb[usize::from(b16[k])].0;
+            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
+            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
+            let gb = gb16[k];
+            cand_a |= u16::from(gb < (pr[0] >> 56) as u8) << k;
+            if !B_SUBSET {
+                cand_b |= u16::from(gb < (pr[1] >> 56) as u8) << k;
+            }
+        }
+    }
+    finish(la16, lb16, lqa16, lqb16, [cand_a, cand_b])
+}
+
+/// Does the work of [`measure_16_plain`] with named vector instructions, in about two thirds of the
+/// time. See docs/adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+#[expect(
+    clippy::similar_names,
+    reason = "a and b are the first and the second photometer"
+)]
+fn measure_16_wide<const B_SUBSET: bool>(
+    [wr, wg, wb]: [&[DualWeight; 256]; 3],
+    [r16, g16, b16]: [&[u8; 16]; 3],
+    red: Option<RedLimits<'_>>,
+    [la16, lb16]: [&mut [u32; 16]; 2],
+    [lqa16, lqb16]: [&mut [i16; 16]; 2],
+) -> Measured16 {
+    use bytemuck::cast;
+    use wide::{f32x4, i16x8, i32x4, u32x4, u64x2};
+
+    // SSE2 has no minimum of 32-bit integers, but one of floats. The bits of a positive float have
+    // the order of the floats, and with this added a luminance is the bits of a normal one. Every
+    // luminance is below `SHORT_FORM_BOUND`, so the sum carries nothing into the sign, and
+    // packing to 16 bits, which would hold a higher value at the limit, changes none.
+    const ORDER: u32 = 1 << 30;
+
+    let sum = |k: usize| -> u32x4 {
+        let r = u64x2::from(wr[usize::from(r16[k])].0);
+        let g = u64x2::from(wg[usize::from(g16[k])].0);
+        let b = u64x2::from(wb[usize::from(b16[k])].0);
+        cast((r + g + b) >> FRACTION_BITS)
+    };
+    let lower_halves = |a: u32x4, b: u32x4| -> u32x4 {
+        let (a, b): (u64x2, u64x2) = (cast(a), cast(b));
+        cast(a.interleave_low(b))
+    };
+    let upper_half = |v: f32x4| -> f32x4 {
+        let v: u64x2 = cast(v);
+        cast(v.interleave_high(v))
+    };
+
+    let mut lowest: [f32x4; 2] = [cast(u32x4::splat(f32::MAX.to_bits())); 2];
+    let mut highest = [f32x4::ZERO; 2];
+    let light = [la16.as_chunks_mut::<4>().0, lb16.as_chunks_mut::<4>().0];
+    let short = [lqa16.as_chunks_mut::<8>().0, lqb16.as_chunks_mut::<8>().0];
+    for eight in 0..2 {
+        let mut shifted = [[i32x4::ZERO; 2]; 2];
+        for four in 0..2 {
+            let k = eight * 8 + four * 4;
+            // Each sum is luminance a, limit of red, luminance b, limit of red.
+            let [s0, s1, s2, s3] = [sum(k), sum(k + 1), sum(k + 2), sum(k + 3)];
+            let a = lower_halves(s0.interleave_low(s1), s2.interleave_low(s3));
+            let b = lower_halves(s0.interleave_high(s1), s2.interleave_high(s3));
+            for (photometer, v) in [a, b].into_iter().enumerate() {
+                light[photometer][eight * 2 + four] = v.to_array();
+                shifted[photometer][four] = cast::<u32x4, i32x4>(v >> 8_u32) - i32x4::splat(32767);
+                let ordered: f32x4 = cast(v + u32x4::splat(ORDER));
+                lowest[photometer] = lowest[photometer].fast_min(ordered);
+                highest[photometer] = highest[photometer].fast_max(ordered);
+            }
+        }
+        for (photometer, shifted) in shifted.into_iter().enumerate() {
+            short[photometer][eight] = i16x8::from_i32x8_saturate(cast(shifted)).to_array();
+        }
+    }
+    let range = |photometer: usize| {
+        let (lowest, highest) = (lowest[photometer], highest[photometer]);
+        let lowest: [u32; 4] = cast(lowest.fast_min(upper_half(lowest)));
+        let highest: [u32; 4] = cast(highest.fast_max(upper_half(highest)));
+        (
+            lowest[0].min(lowest[1]) - ORDER,
+            highest[0].max(highest[1]) - ORDER,
+        )
+    };
+
+    let mut candidates = [0_u16; 2];
+    if let Some((gb16, limits)) = red {
+        for k in 0..16 {
+            let red = usize::from(r16[k]);
+            let limit = match limits {
+                Some((a, b)) => [a[red], b[red]],
+                None => wr[red].0.map(|weight| weight.to_be_bytes()[0]),
+            };
+            candidates[0] |= u16::from(gb16[k] < limit[0]) << k;
+            if !B_SUBSET {
+                candidates[1] |= u16::from(gb16[k] < limit[1]) << k;
+            }
+        }
+    }
+    Measured16 {
+        ranges: [range(0), range(1)],
+        candidates,
+    }
+}
+
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    clippy::cast_possible_truncation,
     clippy::similar_names,
     clippy::fn_params_excessive_bools,
     clippy::verbose_bit_mask,
@@ -2077,44 +2281,21 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                             any_red_cand |= u8::from(r16[k] > gb);
                         }
                     }
-                    let mut cand_a = 0_u16;
-                    let mut cand_b = 0_u16;
-                    if any_red_cand == 0 {
-                        for k in 0..16 {
-                            let pr = wr[usize::from(r16[k])].0;
-                            let pg = wg[usize::from(g16[k])].0;
-                            let pb = wb[usize::from(b16[k])].0;
-                            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
-                            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
-                        }
-                    } else if packed_max_gb {
-                        for k in 0..16 {
-                            let pr = wr[usize::from(r16[k])].0;
-                            let pg = wg[usize::from(g16[k])].0;
-                            let pb = wb[usize::from(b16[k])].0;
-                            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
-                            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
-                            let gb = gb16[k];
-                            cand_a |= u16::from(gb < (pr[0] >> 56) as u8) << k;
-                            if !B_SUBSET {
-                                cand_b |= u16::from(gb < (pr[1] >> 56) as u8) << k;
-                            }
-                        }
-                    } else {
-                        for k in 0..16 {
-                            let ru = usize::from(r16[k]);
-                            let pr = wr[ru].0;
-                            let pg = wg[usize::from(g16[k])].0;
-                            let pb = wb[usize::from(b16[k])].0;
-                            la16[k] = ((pr[0] + pg[0] + pb[0]) >> FRACTION_BITS) as u32;
-                            lb16[k] = ((pr[1] + pg[1] + pb[1]) >> FRACTION_BITS) as u32;
-                            let gb = gb16[k];
-                            cand_a |= u16::from(gb < max_gb_a[ru]) << k;
-                            if !B_SUBSET {
-                                cand_b |= u16::from(gb < max_gb_b[ru]) << k;
-                            }
-                        }
-                    }
+                    let lqa16: &mut [i16; 16] =
+                        (&mut lqa64[s_off..s_off + 16]).try_into().expect("16 lqa");
+                    let lqb16: &mut [i16; 16] =
+                        (&mut lqb64[s_off..s_off + 16]).try_into().expect("16 lqb");
+                    let limits = (!packed_max_gb).then_some((max_gb_a, max_gb_b));
+                    let Measured16 {
+                        ranges: [(clo_a, chi_a), (clo_b, chi_b)],
+                        candidates: [cand_a, cand_b],
+                    } = measure_16::<B_SUBSET>(
+                        [wr, wg, wb],
+                        [r16, g16, b16],
+                        (any_red_cand != 0).then_some((&gb16, limits)),
+                        [la16, lb16],
+                        [lqa16, lqb16],
+                    );
                     if cand_a != 0 {
                         if B_SUBSET {
                             let mut sub_a = 0_u64;
@@ -2174,11 +2355,8 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                         }
                         rb_w |= sub_b << sub_shift;
                     }
-                    let (clo_a, chi_a) = update_block_minmax_and_quantize_16(
-                        &la64[s_off..s_off + 16],
-                        &mut lqa64[s_off..s_off + 16],
-                        &mut block_row_a[b_off + sub],
-                    );
+                    let slot_a = &mut block_row_a[b_off + sub];
+                    *slot_a = (slot_a.0.min(clo_a), slot_a.1.max(chi_a));
                     max_a = max_a.max(chi_a);
                     if need_cut_a {
                         update_cutoffs_16(
@@ -2190,11 +2368,8 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                         );
                         need_cut_a = cutoffs_a.iter().zip(mins_a.iter()).any(|(&c, &m)| m > c);
                     }
-                    let (clo_b, chi_b) = update_block_minmax_and_quantize_16(
-                        &lb64[s_off..s_off + 16],
-                        &mut lqb64[s_off..s_off + 16],
-                        &mut block_row_b[b_off + sub],
-                    );
+                    let slot_b = &mut block_row_b[b_off + sub];
+                    *slot_b = (slot_b.0.min(clo_b), slot_b.1.max(chi_b));
                     max_b = max_b.max(chi_b);
                     if need_cut_b {
                         update_cutoffs_16(
@@ -2495,6 +2670,7 @@ impl Photometer {
         mins_b: &mut [u32],
     ) -> Option<[(u32, bool, bool); 2]> {
         if !width.is_multiple_of(64)
+            || !dual_tables.short_form_fits
             || crate::bands::BAND_ROWS != 16
             || codes_r.len() != codes_g.len()
             || codes_r.len() != codes_b.len()
@@ -2877,6 +3053,87 @@ impl core::error::Error for PhotometryError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Luminance, its 16-bit form, ranges and candidates of 16 pixels, per photometer.
+    #[cfg(target_arch = "x86_64")]
+    type Measurement = ([[u32; 16]; 2], [[i16; 16]; 2], [(u32, u32); 2], [u16; 2]);
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn named_instructions_measure_16_pixels_like_the_plain_loop() {
+        fn measure(
+            wide: bool,
+            subset: bool,
+            weights: [&[DualWeight; 256]; 3],
+            rgb: [&[u8; 16]; 3],
+            red: Option<RedLimits<'_>>,
+        ) -> Measurement {
+            let mut light = [[7; 16]; 2];
+            let mut short = [[7; 16]; 2];
+            let way = match (wide, subset) {
+                (false, false) => measure_16_plain::<false>,
+                (false, true) => measure_16_plain::<true>,
+                (true, false) => measure_16_wide::<false>,
+                (true, true) => measure_16_wide::<true>,
+            };
+            let measured = way(weights, rgb, red, light.each_mut(), short.each_mut());
+            (light, short, measured.ranges, measured.candidates)
+        }
+        let mut seed = 0x0900_u64;
+        let mut below = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        // Weights up to the highest sum that `short_form_fits` lets through, with any limit of red
+        // in the highest 8 bits.
+        let highest = (u64::from(SHORT_FORM_BOUND) << FRACTION_BITS) - 1;
+        let weight = |value: u64, limit: u64| {
+            DualWeight([
+                value | (limit << 56),
+                (highest / 3 - value) | ((255 - limit) << 56),
+            ])
+        };
+        for round in 0..20_000 {
+            let scale = [highest / 3, 1 << 36, 1 << 24, 1][round % 4];
+            let mut table = |limits: u64| -> [DualWeight; 256] {
+                core::array::from_fn(|_| {
+                    let value = match below(8) {
+                        0 => 0,
+                        1 => scale,
+                        _ => ((below(1 << 31) << 31) | below(1 << 31)) % (scale + 1),
+                    };
+                    weight(value, below(256) * limits)
+                })
+            };
+            let weights = [table(1), table(0), table(0)];
+            // The limits sit in the weights of red alone.
+            let clear =
+                |t: [DualWeight; 256]| t.map(|w| DualWeight(w.0.map(|v| v & (u64::MAX >> 8))));
+            let weights = [weights[0], clear(weights[1]), clear(weights[2])];
+            let weights = [&weights[0], &weights[1], &weights[2]];
+            let mut codes = || -> [u8; 16] {
+                core::array::from_fn(|_| u8::try_from(below(256)).expect("a code of 8 bits"))
+            };
+            let [r, g, b] = [codes(), codes(), codes()];
+            let limits = [codes(), codes()];
+            let gb = core::array::from_fn(|k| g[k].max(b[k]));
+            let first: Vec<u8> = (0..256).map(|i| limits[0][i % 16]).collect();
+            let second: Vec<u8> = (0..256).map(|i| limits[1][i % 16]).collect();
+            for red in [
+                None,
+                Some((&gb, None)),
+                Some((&gb, Some((&first[..], &second[..])))),
+            ] {
+                for subset in [false, true] {
+                    assert_eq!(
+                        measure(true, subset, weights, [&r, &g, &b], red),
+                        measure(false, subset, weights, [&r, &g, &b], red),
+                        "round {round}, limits {red:?}, subset {subset}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_wide_product_keeps_the_high_half() {
