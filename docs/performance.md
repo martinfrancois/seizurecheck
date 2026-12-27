@@ -3944,6 +3944,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     arenas until an explicit trim. Setting `M_MMAP_THRESHOLD = 1 MiB` and `M_TRIM_THRESHOLD = 128 KiB`
     once at startup cut full *Dominion* peak RSS a further `3.49` GiB (`11.76 -> 8.27` GiB, `-59.5%`
     total) while also improving wall time (`21m21s -> 21m01s`).
+  * *Since then:* `M_MMAP_THRESHOLD` is `128 KiB`, because glibc could refuse a block with a higher one, and
+    `M_TRIM_THRESHOLD` is no longer set
+    ([ADR 0701](adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md)).
   * *Revisit criteria:* Re-evaluate only if switching away from glibc on Linux or if a future
     unpooled hot loop allocates `>= 1 MiB` buffers per frame.
 

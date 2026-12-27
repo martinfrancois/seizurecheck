@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Bound Pass-1 pattern workers, replay concurrency and idle pools for the second memory reduction
 
+Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): `M_MMAP_THRESHOLD` is
+128 KiB and `M_TRIM_THRESHOLD` is no longer set.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
@@ -201,10 +204,12 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
 * Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
   `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
-* Good, because on the one passage measured the replay stays within the memory of the small parallel
-  pass. With `--memory 4.1GB` the 580-second passage peaked at 4.83 GB with 3 workers and at 3.61 GB with 2,
-  all six rule sets, 24 threads, both reports, the same JSON report. The first is a musl program with
-  mimalloc and other speed changes, the second a glibc program, and each ran once.
+* Good, because on the passages measured the replay stays within the memory of the small parallel
+  pass. With `--memory 4.1GB` the 580-second passage peaked at 4.82 GB with 3 workers (826b3e63f) and at
+  3.61 GB with 2 (41a89c512), all six rule sets, 24 threads, both reports. Both programs were built the
+  same way and wrote the same JSON and HTML reports, and each ran once. Stripes in four stretches of a
+  1080p video in 10-bit 4:4:4 peaked at 3.76 GB at most with 4.1 GB for all six rule sets, and at
+  1.36 GB at most with 1.6 GB for NHK/JBA, Ofcom, ITU-R BT.1702 or ISO 9241-391 alone.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
   batches of 4 frames instead of up to 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on

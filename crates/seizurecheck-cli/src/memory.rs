@@ -27,19 +27,23 @@ pub const MEGABYTE: u64 = 1_000_000;
 /// Bytes of a gigabyte, `GB` in the value of `--memory` and in every message about memory.
 pub const GIGABYTE: u64 = 1_000 * MEGABYTE;
 
-/// Configures the glibc allocator once so multi-megabyte frame, luminance, and pattern-map
-/// buffers bypass per-thread arenas via `mmap`/`munmap` instead of triggering glibc's dynamic
-/// `M_MMAP_THRESHOLD` ramp-up (which otherwise retains freed 4 to 32 MiB allocations inside
-/// worker-thread arenas across analysis phases).
+/// Names glibc's threshold for blocks with a mapping of their own, once for the process. A freed
+/// frame, luminance or pattern-map buffer then goes back to the system at once. Without a name
+/// glibc raises the threshold to as much as 32 MiB when such a buffer is freed, and the arenas of
+/// the worker threads keep the buffers of one phase through the next.
+///
+/// The value is glibc's own default and may not be higher. An arena that gets new memory for a
+/// block may trim itself to 128 KiB of spare memory (`M_TOP_PAD`) before it hands the block out. A
+/// larger block no longer fits then, glibc refuses it though there is memory, and the program
+/// aborts. For a block of the threshold or more glibc makes a mapping instead of getting new memory
+/// for an arena. Why: `docs/adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md`.
 pub fn configure_allocator() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         static CONFIGURED: std::sync::Once = std::sync::Once::new();
         CONFIGURED.call_once(|| {
-            const M_TRIM_THRESHOLD: std::ffi::c_int = -1;
             const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
-            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 256 * 1024;
-            const TRIM_THRESHOLD_BYTES: std::ffi::c_int = 128 * 1024;
+            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 128 * 1024;
             #[expect(
                 unsafe_code,
                 reason = "declares glibc mallopt, a process-wide allocator tuning function taking two ints"
@@ -49,11 +53,10 @@ pub fn configure_allocator() {
             }
             #[expect(
                 unsafe_code,
-                reason = "mallopt with M_MMAP_THRESHOLD and M_TRIM_THRESHOLD is safe and documented by glibc"
+                reason = "mallopt with M_MMAP_THRESHOLD is safe and documented by glibc"
             )]
             unsafe {
                 let _ = mallopt(M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES);
-                let _ = mallopt(M_TRIM_THRESHOLD, TRIM_THRESHOLD_BYTES);
             }
         });
     }

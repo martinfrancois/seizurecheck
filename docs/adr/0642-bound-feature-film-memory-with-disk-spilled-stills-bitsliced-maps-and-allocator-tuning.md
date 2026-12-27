@@ -24,6 +24,9 @@ by a `512 MiB` retained-luminance ceiling, sets the frames of a replay batch (`c
 1080p and `clamp(4, 8)` above 1080p -> `4`), lowers glibc `M_MMAP_THRESHOLD` (`1 MiB -> 256 KiB`),
 and adds phase-boundary and idle-buffer release.
 
+Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): `M_MMAP_THRESHOLD` is
+128 KiB and `M_TRIM_THRESHOLD` is no longer set.
+
 ## Context and Problem Statement
 
 After the version 0.6.0 report and flash-map additions, checking the full two-hour 1080p *Dominion*
