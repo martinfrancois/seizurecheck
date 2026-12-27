@@ -2431,6 +2431,11 @@ sampled every millisecond on 2026-12-27 on 8 reserved processors, one run of eac
 The last seconds of each passage, where frames are checked one at a time, are left out. The build after also
 held three changes to other parts, which don't touch this file.
 
+Following the luminance of the samples got cheaper too. Groups of 32 samples in which none can turn were
+already skipped. In the other groups one comparison now finds the samples that changed too little since their
+last turn, before the closer look at a sample. The times stand under
+[the small buffers](#planes-and-small-buffers-that-are-used-again).
+
 ### The relaxed tier under all six
 
 Under all six rule sets a batch looks back at how strong each run was before a later frame of the batch
@@ -2584,6 +2589,40 @@ a row are the same byte for byte.
 The time was measured earlier the same day on the idle machine, with a trial version whose replay had a
 pool of its own. It is the median of three runs on the cut of 120 s: 29.0 s before and 28.3 s after
 under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed by 0.2% at most.
+
+The buffers for the least and the most luminance of each block of 16 by 16 pixels were meant to be used
+again as well, but nearly every frame took new ones. The pattern check still read a buffer when it was
+handed back, because it looks back over the last 32 frames. The buffers now wait until their last reader is
+done, and a new frame takes the first free one.
+
+Taking these buffers runs on one thread. So does the step that enters the results of a batch frame by frame,
+which holds [the cheaper look at a sample](#flashes-that-move) and hands the buffers back. Pattern scans can
+run beside both, and the last parallel step of the batch before can run beside taking the buffers, so a check
+may gain less than the figures below.
+
+Both were timed on 2026-12-27 in programs of 4dd7f5df and f433fd8c with clocks added, with all six rule sets
+and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in these
+figures. Twelve public clips ran, each on one of four hosted Linux runners and in the order before, after,
+after, before, twice. In them 2,176 frames were checked in batches. The figures are the mean time for all
+twelve clips:
+
+| Step | Before | After |
+| --- | ---: | ---: |
+| Entering the results, with the look at the samples | 425.6 ms | 399.7 ms |
+| Taking the buffers | 44.5 ms | 22.1 ms |
+| The parallel work, including taking the buffers except in the first batch of a series | 32,884.6 ms | 33,019.2 ms |
+
+The parallel work differs more from run to run than the two other steps gain together, so no gain shows
+there. Preparing the frames took 3.7% longer, between 8% less and 21% more on the four runners, which
+shows no clear difference either.
+
+Each frame of a batch needs two buffers. Of 4,352, the check took 4,254 new ones before and 1,630 after.
+The start of a clip always needs new ones, and most of these clips are short.
+
+The analysis also compared the saturated red of two photometric models anew for every batch, and now does it
+once for each analysis. That belongs to the planning of a batch, which was only timed together with the wait
+for the decoder, so its gain is not known. The time of a whole check was not measured either. The most memory
+of a single clip differed by up to about 2% in both directions between the same two programs.
 
 ### Fine patterns under WCAG at other sizes than 1080p
 

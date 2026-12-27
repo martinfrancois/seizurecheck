@@ -203,7 +203,7 @@ use super::red_cohorts::{
 use super::rule_state::{links_moving_red, runs_over};
 use super::spans::OverTheLimit;
 use super::stages::{
-    CodeValueHistory, Detection, FrameSummary, GradualRed, planes_of, planes_of_mut,
+    CodeValueHistory, Detection, FrameSummary, GradualRed, planes_of, planes_of_mut, red_is_within,
 };
 use super::tier::{RedBand, RedHistory, RedOverlap};
 use super::{Analyzer, FrameTime, MeasurementPass, frame_pixels};
@@ -975,9 +975,7 @@ impl Analyzer {
                 Some(GradualRed::RedShare { .. }) => return None,
             }
         }
-        let dual_photo_b_subset_of_a = self.photometries[1]
-            .photometer
-            .red_is_subset_of(&self.photometries[0].photometer);
+        let dual_photo_b_subset_of_a = red_is_within(&self.photometries, 1, 0);
         let mut share_pairs: Vec<(usize, usize)> = Vec::new();
         let mut paired = vec![false; self.red_detections.len()];
         for hi in 0..self.red_detections.len() {
@@ -999,11 +997,11 @@ impl Analyzer {
                     )
                     && self.red_detections[lo].distance == self.red_detections[hi].distance
                     && self.red_detections[hi].photometry != self.red_detections[lo].photometry
-                    && self.photometries[self.red_detections[hi].photometry]
-                        .photometer
-                        .red_is_subset_of(
-                            &self.photometries[self.red_detections[lo].photometry].photometer,
-                        )
+                    && red_is_within(
+                        &self.photometries,
+                        self.red_detections[hi].photometry,
+                        self.red_detections[lo].photometry,
+                    )
             }) {
                 paired[lo] = true;
                 paired[hi] = true;
@@ -6123,7 +6121,7 @@ impl Analyzer {
                     );
                     ready_pattern.push(done);
                 } else {
-                    self.apply_prescanned_pattern_frame_recycling(done);
+                    self.apply_prescanned_pattern_frame(done);
                 }
             }
             self.drain_completed_pattern_clean_groups();
@@ -7456,7 +7454,6 @@ impl Analyzer {
         let trace_p1b_ci = prep.trace_p1b_ready.map(|(tci, _)| tci);
         let trace_red_p1b_ci = prep.trace_red_p1b_ready.map(|(tci, _)| tci);
         let ready_pattern = core::mem::take(&mut prep.ready_pattern);
-        let ready_block_ranges = collect_prescan_block_ranges(&ready_pattern);
         let fused_snaps = prep.fused_snaps.take();
         let pat_limits = if ready_pattern.is_empty() {
             Vec::new()
@@ -8005,9 +8002,6 @@ impl Analyzer {
                 self.photometries[photometry].recycle_bound_plane(plane);
             }
         }
-        for (photometry, ranges) in ready_block_ranges {
-            self.photometries[photometry].recycle_block_ranges(ranges);
-        }
         if let Some((oldest, _)) = win_replayed
             && let Some(w) = sync_window
         {
@@ -8030,23 +8024,6 @@ impl Analyzer {
             pool.detailed(ledger.detailed_run());
         }
         (p1b_out, next_raw, win_captures)
-    }
-
-    /// Applies a pre-scanned pattern frame and recycles its uniquely owned `block_ranges` buffers
-    /// back into `PhotometryStage::block_range_spares`.
-    fn apply_prescanned_pattern_frame_recycling(&mut self, done: super::pattern_async::PreScanOut) {
-        let mut blocks: [Option<BlockRangeArc>; 2] = [None, None];
-        for snap in &done.snapshots {
-            if snap.photometry < 2 && blocks[snap.photometry].is_none() {
-                blocks[snap.photometry] = Some(Arc::clone(&snap.block_ranges));
-            }
-        }
-        self.apply_prescanned_pattern_frame(done);
-        for (pi, br) in blocks.into_iter().enumerate() {
-            if let Some(br) = br {
-                self.photometries[pi].recycle_block_ranges(br);
-            }
-        }
     }
 
     /// Runs a single non-pipelined All-6 batch end-to-end.
@@ -11410,7 +11387,7 @@ impl Analyzer {
                         let Some(done) = next else {
                             break;
                         };
-                        self.apply_prescanned_pattern_frame_recycling(done);
+                        self.apply_prescanned_pattern_frame(done);
                     }
                 }
             } else {
@@ -11459,7 +11436,7 @@ impl Analyzer {
                         let Some(done) = next else {
                             break;
                         };
-                        self.apply_prescanned_pattern_frame_recycling(done);
+                        self.apply_prescanned_pattern_frame(done);
                         if self.unresolved {
                             break;
                         }
@@ -11892,28 +11869,6 @@ type DirectBandReduction = (
     Vec<ReducedBatchFrame>,
     Vec<Vec<Vec<(usize, Recorded)>>>,
 );
-
-/// Collects deduplicated per-photometry `block_ranges` handles from deferred `PreScanOut`s so
-/// their backing buffers can be recycled immediately after `apply_prescanned_pattern_parts` drops
-/// the snapshots.
-fn collect_prescan_block_ranges(
-    ready: &[super::pattern_async::PreScanOut],
-) -> Vec<(usize, BlockRangeArc)> {
-    if ready.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(ready.len() * 2);
-    for done in ready {
-        let mut seen = [false; 2];
-        for snap in &done.snapshots {
-            if snap.photometry < 2 && !seen[snap.photometry] {
-                seen[snap.photometry] = true;
-                out.push((snap.photometry, Arc::clone(&snap.block_ranges)));
-            }
-        }
-    }
-    out
-}
 
 /// The cells that `all` keeps for `of`, added without a change when it has none yet. The band has
 /// `width` by `rows` pixels and cells of the side `side`.
@@ -15369,12 +15324,12 @@ mod tests {
             }
         }
 
-        // 2. `block_range_spares` pool recycling test across 3 batches + release_pass1_buffers.
+        // 2. The buffers of the block ranges come back once the pattern check is done with them.
         let width = 384_usize;
         let height = 256_usize;
         let format = test_format(width, height);
         let time_base = TimeBase::new(1, 24).expect("24fps");
-        let frames: Vec<Frame> = (0..64_i64)
+        let frames: Vec<Frame> = (0..403_i64)
             .map(|pts| {
                 let y = if pts % 2 == 0 { 220 } else { 20 };
                 let cr = if pts == 1 || pts == 2 { 150 } else { 128 };
@@ -15389,7 +15344,7 @@ mod tests {
         for f in &frames[..3] {
             analyzer.push(f).expect("opening frame");
         }
-        for chunk_start in [3_usize, 23, 43] {
+        for chunk_start in (3_usize..403).step_by(20) {
             let slice = &frames[chunk_start..chunk_start + 20];
             let batch: Vec<(Arc<Frame>, Option<Timestamp>)> = slice
                 .iter()
@@ -15402,19 +15357,13 @@ mod tests {
             analyzer.run_all6_batch(&batch, plan, chunk_start, &mut |_, _| {});
         }
         for (pi, stage) in analyzer.photometries[..2].iter_mut().enumerate() {
+            let new = stage.new_block_range_buffers;
             assert!(
-                !stage.block_range_spares.is_empty(),
-                "photometry {pi} must recycle block_outs buffers into block_range_spares"
-            );
-            assert!(
-                stage.block_range_spares.len() <= 48,
-                "block_range_spares must respect the 48-buffer cap"
+                (1..200).contains(&new),
+                "photometry {pi}: 400 frames took {new} new buffers"
             );
             stage.release_pass1_buffers();
-            assert!(
-                stage.block_range_spares.is_empty(),
-                "release_pass1_buffers must clear block_range_spares"
-            );
+            assert_eq!(stage.block_ranges_in_use(), 0, "a finished pass keeps none");
         }
     }
 

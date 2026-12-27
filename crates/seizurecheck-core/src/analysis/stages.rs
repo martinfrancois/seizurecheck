@@ -2,6 +2,7 @@
 //! stages of luminance transitions and of red transitions. Each stands here with what it keeps
 //! of the newest frames, how the analysis sets it up, and how the analysis fills it for a frame.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::bands::{BAND_ROWS, Bands, same};
@@ -393,12 +394,33 @@ pub(super) fn recycle_lum_q_into(pool: &Mutex<Vec<Vec<i16>>>, pixels: usize, pla
     }
 }
 
+/// Whether every saturated red under the photometric model `of` is one under the model `within`
+/// too. The answer holds for the whole check, so it is worked out once and not for every batch.
+pub(super) fn red_is_within(photometries: &[PhotometryStage], of: usize, within: usize) -> bool {
+    let compare = || {
+        photometries[of]
+            .photometer
+            .red_is_subset_of(&photometries[within].photometer)
+    };
+    match photometries[of].red_is_within.get(within) {
+        Some(known) => *known.get_or_init(compare),
+        None => compare(),
+    }
+}
+
+/// The most buffers of [`PhotometryStage::block_ranges_in_use`]: enough for the 80 frames that wait
+/// for the pattern check at most, unless its limits are raised, and the 32 it looks back on.
+const MOST_BLOCK_RANGES_IN_USE: usize = 128;
+
 /// The luminance and the saturated-red flag of the newest frames under one
 /// photometric model.
 #[derive(Debug)]
 pub(super) struct PhotometryStage {
     pub(super) model: PhotometricModel,
     pub(super) photometer: Arc<Photometer>,
+    /// Whether every saturated red under `photometer` is one under that of each of the first two
+    /// stages, once [`red_is_within`] has worked it out.
+    red_is_within: [OnceLock<bool>; 2],
     /// Cached [`GreyCodes`] table derived solely from `photometer` (shared across rule sets).
     pub(super) grey_codes: OnceLock<Arc<crate::pattern::GreyCodes>>,
     /// Reusable pool for precomputed [`GreyCodePlane`] buffers produced in replay Phase 1.
@@ -409,8 +431,12 @@ pub(super) struct PhotometryStage {
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path,
     /// shared with async pattern workers so proven-clean frames can return their planes early.
     pub(super) lum_q_spares: Arc<Mutex<Vec<Vec<i16>>>>,
-    /// Reusable per-16×16 block `(min, max)` luminance buffers for the All-6 SDR fast path.
-    pub(super) block_range_spares: Vec<Vec<(u32, u32)>>,
+    /// The per-16×16 block `(min, max)` luminance buffers of earlier frames in the All-6 SDR fast
+    /// path, oldest first. A new frame takes the first of them that nobody reads any more.
+    block_ranges_in_use: VecDeque<Arc<Vec<(u32, u32)>>>,
+    /// How many buffers were new because none was free.
+    #[cfg(test)]
+    pub(super) new_block_range_buffers: usize,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane for the newest frame during replay.
     pub(super) replay_lum_q: Vec<i16>,
     /// Whether `replay_lum_q` holds the exact quantized luminance of `luminance.now()`.
@@ -467,7 +493,7 @@ impl PhotometryStage {
             .lum_q_spares
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
-        self.block_range_spares = Vec::new();
+        self.block_ranges_in_use = VecDeque::new();
         self.replay_lum_q = Vec::new();
         self.replay_lum_q_valid = false;
         self.saturated_red.clear();
@@ -493,32 +519,55 @@ impl PhotometryStage {
                 spares.shrink_to_fit();
             }
         }
-        if self.block_range_spares.len() > max_spares {
-            self.block_range_spares.truncate(max_spares);
-            self.block_range_spares.shrink_to_fit();
+        if self.block_ranges_in_use.len() > max_spares {
+            self.block_ranges_in_use.truncate(max_spares);
+            self.block_ranges_in_use.shrink_to_fit();
         }
         trim_serial_block_ranges(max_spares);
     }
 
-    /// Takes a reusable 16×16 block `(min, max)` luminance buffer (allocating only when no spare
-    /// of matching length exists). Callers must initialize elements before merging.
+    /// Takes a reusable 16×16 block `(min, max)` luminance buffer, or a new one when none of this
+    /// length is free. Callers must initialize elements before merging.
     pub(super) fn take_block_range_buffer(&mut self, len: usize) -> Vec<(u32, u32)> {
-        while let Some(buf) = self.block_range_spares.pop() {
-            if buf.len() == len {
-                return buf;
+        // Mostly the oldest is free first. In a still picture the pattern check keeps the buffer of
+        // its first frame for all of them, while those behind it come free.
+        while let Some(free) = self
+            .block_ranges_in_use
+            .iter()
+            .position(|ranges| Arc::strong_count(ranges) == 1)
+        {
+            let ranges = self.block_ranges_in_use.remove(free);
+            if let Some(Ok(buffer)) = ranges.map(Arc::try_unwrap)
+                && buffer.len() == len
+            {
+                return buffer;
             }
+        }
+        #[cfg(test)]
+        {
+            self.new_block_range_buffers += 1;
         }
         vec![(u32::MAX, 0_u32); len]
     }
 
-    /// Recycles a 16×16 block `(min, max)` luminance buffer when no other stage holds a reference.
+    /// Takes back the 16×16 block `(min, max)` luminance buffer of a frame that a newer one
+    /// replaced. The pattern check mostly still reads it, for the frames it looks back on, so it
+    /// waits until the last reader is done. Hand in each buffer once: a second reference to it here
+    /// would count as a reader for ever.
     pub(super) fn recycle_block_ranges(&mut self, ranges: Arc<Vec<(u32, u32)>>) {
-        if self.block_range_spares.len() < 48
-            && !ranges.is_empty()
-            && let Ok(buffer) = Arc::try_unwrap(ranges)
-        {
-            self.block_range_spares.push(buffer);
+        if ranges.is_empty() {
+            return;
         }
+        if self.block_ranges_in_use.len() == MOST_BLOCK_RANGES_IN_USE {
+            self.block_ranges_in_use.pop_front();
+        }
+        self.block_ranges_in_use.push_back(ranges);
+    }
+
+    /// How many buffers wait for their last reader.
+    #[cfg(test)]
+    pub(super) fn block_ranges_in_use(&self) -> usize {
+        self.block_ranges_in_use.len()
     }
 
     /// Takes a reusable `i16` quantized luminance plane buffer (allocating only when no spare exists).
@@ -2795,12 +2844,15 @@ impl Analyzer {
             saturated_red_in_bt709: reads_the_red_share_in_bt709(colour.primaries)
                 .then(|| History::new(pixels)),
             photometer,
+            red_is_within: [const { OnceLock::new() }; 2],
             grey_codes: OnceLock::new(),
             grey_code_pool: Arc::new(crate::pattern::GreyCodePool::default()),
             replay_grey_codes: None,
             luminance: History::new(pixels),
             lum_q_spares: Arc::new(Mutex::new(Vec::new())),
-            block_range_spares: Vec::new(),
+            block_ranges_in_use: VecDeque::new(),
+            #[cfg(test)]
+            new_block_range_buffers: 0,
             replay_lum_q: Vec::new(),
             replay_lum_q_valid: false,
             saturated_red: History::new(pixels),
@@ -3715,10 +3767,7 @@ impl Analyzer {
                 }
             }
         }
-        let dual_photo_b_subset_of_a = num_photos == 2
-            && self.photometries[1]
-                .photometer
-                .red_is_subset_of(&self.photometries[0].photometer);
+        let dual_photo_b_subset_of_a = num_photos == 2 && red_is_within(&self.photometries, 1, 0);
         let dual_photo_tables = (num_photos == 2)
             .then(|| {
                 crate::photometry::DualPhotoTables::new(
@@ -6762,6 +6811,86 @@ mod tests {
             );
         }
         analyzer.photometries[0].trim_replay_spares(0);
+    }
+
+    #[test]
+    fn a_block_range_buffer_comes_back_once_its_last_reader_is_done() {
+        use std::sync::Arc;
+
+        let format = FrameFormat {
+            width: 64,
+            height: 64,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let mut analyzer =
+            Analyzer::new(&[ITU_R_BT1702_3], ViewingCondition::Default, format).expect("analyzer");
+        let stage = &mut analyzer.photometries[0];
+        let marked = |mark: u32| Arc::new(vec![(mark, mark); 16]);
+        let first = marked(1);
+        let reader = Arc::clone(&first);
+        stage.recycle_block_ranges(first);
+        assert_eq!(stage.take_block_range_buffer(16), [(u32::MAX, 0); 16]);
+        assert_eq!(stage.new_block_range_buffers, 1, "the reader is not done");
+        stage.recycle_block_ranges(marked(2));
+        stage.recycle_block_ranges(marked(3));
+        for mark in [2, 3] {
+            // The first one is still read, those behind it are free.
+            assert_eq!(stage.take_block_range_buffer(16), [(mark, mark); 16]);
+        }
+        assert_eq!(reader[..], [(1, 1); 16]);
+        drop(reader);
+        assert_eq!(stage.take_block_range_buffer(16), [(1, 1); 16]);
+        assert_eq!(stage.new_block_range_buffers, 1);
+        stage.recycle_block_ranges(marked(4));
+        assert_eq!(stage.take_block_range_buffer(32).len(), 32, "another size");
+        assert_eq!(stage.new_block_range_buffers, 2);
+        let readers: Vec<_> = (0..200).map(|_| Arc::new(vec![(0, 0); 16])).collect();
+        for buffer in &readers {
+            stage.recycle_block_ranges(Arc::clone(buffer));
+        }
+        assert_eq!(stage.block_ranges_in_use(), super::MOST_BLOCK_RANGES_IN_USE);
+    }
+
+    #[test]
+    fn the_kept_answer_whether_red_is_within_is_the_comparison() {
+        let format = FrameFormat {
+            width: 64,
+            height: 64,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let analyzer = Analyzer::new(
+            &crate::rule_set::RULE_SETS,
+            ViewingCondition::Default,
+            format,
+        )
+        .expect("analyzer");
+        let stages = &analyzer.photometries;
+        let compare = |of: usize, within: usize| {
+            stages[of]
+                .photometer
+                .red_is_subset_of(&stages[within].photometer)
+        };
+        assert_ne!(compare(0, 1), compare(1, 0), "the order matters");
+        for _ in 0..2 {
+            for (of, within) in [(0, 1), (1, 0)] {
+                let kept = super::red_is_within(stages, of, within);
+                assert_eq!(kept, compare(of, within), "{of} within {within}");
+            }
+        }
     }
 
     #[test]

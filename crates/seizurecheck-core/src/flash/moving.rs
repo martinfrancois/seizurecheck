@@ -185,7 +185,7 @@ impl Levels {
 }
 
 /// A rectangle of cells, its last column and row included.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cells {
     left: usize,
     top: usize,
@@ -317,7 +317,12 @@ impl LitArea {
             }
             if largest >= least_change {
                 for index in these {
-                    self.turn(samples.columns, index, now[index], number);
+                    // Most of them are nowhere near a turn.
+                    let rise = (now[index] - self.lowest[index]) & self.can_rise[index];
+                    let fall = (self.highest[index] - now[index]) & self.can_fall[index];
+                    if rise.max(fall) >= least_change {
+                        self.turn(samples.columns, index, now[index], number);
+                    }
                 }
             }
         }
@@ -571,6 +576,57 @@ mod tests {
         assert_eq!(gathered, expected);
         let levels = Levels::from_luminance(vec![gathered]);
         assert_eq!(levels.luminance[0], expected);
+    }
+
+    #[test]
+    fn a_frame_turns_the_same_samples_as_a_look_at_each_of_them() {
+        let samples = Samples::of(FrameSize {
+            width: 192,
+            height: 108,
+        });
+        for rule_set in crate::rule_set::RULE_SETS {
+            let critical_difference = rule_set.luminance_flash.critical_difference;
+            let mut area = LitArea::new(0, critical_difference, 4);
+            let mut plain = LitArea::new(0, critical_difference, 4);
+            let step = area.least_change.expect("a difference that can be reached");
+            for number in 1..=40 {
+                // Changes just below, at and just above the least one, from dark to bright.
+                let now: Vec<u32> = (0..samples.count())
+                    .map(|sample| {
+                        let mixed = mix((sample * 64) as u64 + u64::from(number));
+                        let part = |shift: u32, of: u64| {
+                            u32::try_from((mixed >> shift) % of).expect("a small number")
+                        };
+                        let base = u32::try_from(sample % 13).expect("a small number") * step;
+                        base + part(0, 4) * (step / 2) + part(32, 3)
+                    })
+                    .collect();
+                area.advance(&samples, &Levels::from_luminance(vec![now.clone()]), number);
+                if plain.is_initialized() {
+                    plain.repeat();
+                    for (index, &now) in now.iter().enumerate() {
+                        plain.lowest[index] = plain.lowest[index].min(now);
+                        plain.highest[index] = plain.highest[index].max(now);
+                        plain.turn(samples.columns, index, now, number);
+                    }
+                } else {
+                    plain.advance(&samples, &Levels::from_luminance(vec![now]), number);
+                }
+                assert_eq!(area.lowest, plain.lowest, "frame {number}");
+                assert_eq!(area.highest, plain.highest, "frame {number}");
+                assert_eq!(area.turns, plain.turns, "frame {number}");
+                assert_eq!(area.lit, plain.lit, "frame {number}");
+                assert_eq!(area.oldest, plain.oldest, "frame {number}");
+                assert_eq!(area.can_rise, plain.can_rise, "frame {number}");
+                assert_eq!(area.can_fall, plain.can_fall, "frame {number}");
+                assert_eq!(area.turned_up, plain.turned_up, "frame {number}");
+                assert_eq!(area.turned_down, plain.turned_down, "frame {number}");
+            }
+            assert!(
+                area.turns.iter().any(|&number| number > 0),
+                "a sample turned"
+            );
+        }
     }
 
     #[test]
