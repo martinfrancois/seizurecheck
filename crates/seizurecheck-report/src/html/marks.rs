@@ -4,6 +4,7 @@
 
 use std::num::{NonZeroU32, NonZeroU64};
 
+use super::ahead::Picture;
 use super::format;
 use super::palette::{MARKED, MARKED_GROUND};
 use super::view::{Rectangle, StillView};
@@ -157,7 +158,7 @@ pub(super) fn view(marked: &MarkedPicture, failure: &Failure) -> StillView {
         marked.transitions,
     );
     StillView {
-        data_uri: StillData::from_validated_uri(marked.data_uri.clone()),
+        data_uri: Picture::new(StillData::from_validated_uri(marked.data_uri.clone())),
         width: marked.width.get(),
         height: marked.height.get(),
         outline: marked.outline.map(Rectangle::from),

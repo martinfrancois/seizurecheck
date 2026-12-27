@@ -16,6 +16,10 @@ Narrowed by [ADR 0608](0608-the-map-of-the-flashes-adds-up-the-runs-the-count-st
 maps read which runs start from the count and hold nothing for a pixel. `BandRuns`, `BitSlicedBlock` and
 the tests of their footprint in points 2 and 5 are gone with that memory.
 
+Narrowed by [ADR 0672](0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md): on more
+than one thread, helpers read and encode whole pictures, and up to 8 of them wait in memory. The 48 KiB
+chunks of point 1 are for the pictures the writer reads itself.
+
 Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
 the second memory reduction tightens `REPLAY_FRAMES_AHEAD` (`16 -> 8`), `GREY_CODE_POOL_MAX`
 (`24 -> 12`), `lum_q_spares` (`64 -> 20`, paired with early `lum_q` return on proven-clean Pass-1

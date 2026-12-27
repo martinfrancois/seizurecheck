@@ -9,6 +9,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use askama::Template;
 
 use super::StillData;
+use super::ahead::Picture;
 
 use super::brief;
 use super::format;
@@ -183,7 +184,7 @@ struct FailureView {
 }
 
 pub(super) struct StillView {
-    pub(super) data_uri: StillData,
+    pub(super) data_uri: Picture,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) outline: Option<Rectangle>,
@@ -285,6 +286,15 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 }
 
 impl Page {
+    /// The pictures in the order the template prints them.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = &Picture> {
+        self.rule_sets
+            .iter()
+            .flat_map(|rule_set| &rule_set.failures)
+            .flat_map(|failure| &failure.stills)
+            .map(|still| &still.data_uri)
+    }
+
     pub(crate) fn new(
         report: &Report,
         stills: &[EncodedStill<'_>],
@@ -1625,7 +1635,7 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         .expect("writing into a string succeeds");
     }
     StillView {
-        data_uri: encoded.data_uri.clone(),
+        data_uri: Picture::new(encoded.data_uri.clone()),
         width: encoded.width.get(),
         height: encoded.height.get(),
         outline,

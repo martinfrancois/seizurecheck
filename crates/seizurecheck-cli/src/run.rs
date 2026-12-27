@@ -119,6 +119,8 @@ pub struct Checked {
     most_memory: Option<u64>,
     shared_pattern_scans: SharedPatternScans,
     frames_read_from_memory: u64,
+    /// How many threads may write the HTML report.
+    threads: NonZeroUsize,
 }
 
 /// Writes an HTML report into any writer.
@@ -168,6 +170,7 @@ impl Checked {
             }),
             &self.marks,
             self.map_frame.as_ref(),
+            self.threads,
         )
     }
 
@@ -1507,6 +1510,7 @@ fn check_using(
         most_memory: check.most_memory,
         shared_pattern_scans,
         frames_read_from_memory,
+        threads: check.threads,
     };
     Ok((checked, unchanged))
 }
