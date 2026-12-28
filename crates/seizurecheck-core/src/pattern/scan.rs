@@ -13704,6 +13704,60 @@ pub(crate) mod tests {
         value * LUMINANCE_UNITS_PER_CD_M2
     }
 
+    /// One scan reads a line for two rules at once. Each rule must get the edges it finds alone,
+    /// also after the first edge that only the wider rule has. The scan finishes the edges of the
+    /// wider rule only.
+    #[test]
+    fn each_of_two_rules_gets_the_edges_it_finds_alone() {
+        use super::{Lane, LaneLimits, lane_group};
+        use crate::pattern::scan_fast::tests::{CHANGE, DARK_LIMITS, soft_lines};
+
+        let mut apart = 0;
+        for (seed, direction) in (0..).zip(DIRECTIONS).skip(1) {
+            for (width, height) in [(61, 41), (97, 83), (160, 57)] {
+                let plane = soft_lines(direction, width, height, 257, seed);
+                let stride = direction.stride(width);
+                let all: Vec<Line> = lines(direction, width, height).collect();
+                for [wide, narrow] in DARK_LIMITS {
+                    for group in all.as_chunks::<BAND_ROWS>().0 {
+                        let mut both: [Lane; BAND_ROWS] = std::array::from_fn(|_| Lane::default());
+                        let limits = LaneLimits::new(CHANGE, wide, narrow);
+                        if !lane_group(&plane, width, direction, group, limits, 0, None, &mut both)
+                        {
+                            continue;
+                        }
+                        for (line, both) in group.iter().zip(&both) {
+                            let first = line.pixel(direction, width, 0);
+                            let alone = |dark| {
+                                let mut lane = Lane::default();
+                                lane.reset();
+                                let limits = LaneLimits::new(CHANGE, dark, u32::MAX);
+                                let mut lo = plane[first].cast_signed();
+                                let mut hi = lo;
+                                for at in 1..line.length {
+                                    let level = plane[first + at * stride].cast_signed();
+                                    lane.take(at, level, &mut lo, &mut hi, limits);
+                                }
+                                (lane, lo, hi)
+                            };
+                            let (narrow, ..) = alone(narrow);
+                            let (mut wide, lo, hi) = alone(wide);
+                            if both.agrees {
+                                assert_eq!(wide.edges, narrow.edges, "{direction:?}");
+                            } else {
+                                apart += 1;
+                                assert_eq!(both.peer_edges, narrow.edges, "{direction:?}");
+                            }
+                            wide.finish(&plane, first, stride, line.length, lo, hi, 0);
+                            assert_eq!(both.edges, wide.edges, "{direction:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(apart > 500, "the rules part on {apart} lines only");
+    }
+
     #[test]
     fn reusing_dark_lines_matches_an_independent_scan() {
         use super::{Band, Chains};

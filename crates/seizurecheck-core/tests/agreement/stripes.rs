@@ -3,7 +3,9 @@
 use std::iter;
 
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range as Levels, Transfer};
-use seizurecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, TimeBase, Timestamp};
+use seizurecheck_core::frame::{
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+};
 
 use crate::scenes::{Area, Clip, Picture, Random};
 
@@ -394,6 +396,57 @@ pub fn bright(rate: usize, shown: usize) -> Clip {
         ranges: iter::once(0..frames.len()).collect(),
         frames,
         name: format!("bright stripes for {shown} frames at {rate} fps"),
+    }
+}
+
+/// Level stripes 16,400 pixels wide whose edges go over a level between light and dark, for half a
+/// second between plain grey. A dark stripe has five rows with its edges, a light one 27. For
+/// NHK/JBA the edge lies at the level between, about 177 cd/m², for ITU-R a row later, at the first
+/// one below 160 cd/m².
+pub fn soft_edged() -> Clip {
+    const WIDTH: usize = 16_400;
+    const HEIGHT: usize = 256;
+    let format = FrameFormat {
+        width: 16_400,
+        height: 256,
+        bit_depth: BitDepth::new(8).expect("a bit depth"),
+        colour: ColourDescription {
+            matrix: Matrix::Bt709,
+            range: Levels::Narrow,
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let time_base = TimeBase::new(1, 25).expect("a rate");
+    let stripes: Vec<u8> = (0..HEIGHT)
+        .flat_map(|row| {
+            let luma = match row % 32 {
+                1 | 5 => 224,
+                2..=4 => 215,
+                _ => 235,
+            };
+            iter::repeat_n(luma, WIDTH)
+        })
+        .collect();
+    let grey = vec![60; stripes.len()];
+    let frames: Vec<Frame> = (0..18)
+        .map(|pts| {
+            let shown = (2..16).contains(&pts);
+            let chroma = vec![128; stripes.len() / 4];
+            let pixels = Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs420,
+                y: if shown { &stripes } else { &grey }.clone(),
+                cb: chroma.clone(),
+                cr: chroma,
+            };
+            Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+        })
+        .collect();
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name: "stripes with soft edges in a very wide picture".to_owned(),
     }
 }
 

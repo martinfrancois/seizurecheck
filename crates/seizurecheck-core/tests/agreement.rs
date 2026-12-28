@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use scenes::Clip;
-use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, TRACE_2024};
+use seizurecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, TRACE_2024};
 use stripes::{Rest, Rested};
 
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
@@ -105,6 +105,21 @@ fn every_way_fails_bright_changes_in_grey_under_nhk_jba_and_trace() {
 #[test]
 fn every_way_gives_the_same_results_when_the_first_batch_starts_late() {
     check(1..101, 4, first_batch::clip);
+}
+
+/// NHK/JBA and ITU-R read the lines of a picture together until the first edge that only NHK/JBA
+/// has. A picture over 16,383 pixels wide takes a scan of its own. That scan once missed the edges
+/// that only ITU-R has after such a one, so ITU-R passed what it fails alone.
+#[test]
+fn every_way_fails_stripes_with_soft_edges_in_a_very_wide_picture() {
+    let clip = stripes::soft_edged();
+    let compared = ways::compare(&clip.frames, &clip.ranges);
+    assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+    for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+        if [ITU_R_BT1702_3.id, NHK_JBA_2020.id].contains(&rule_set.id) {
+            assert!(fails, "{}: {}", rule_set.short_name, clip.name);
+        }
+    }
 }
 
 #[test]

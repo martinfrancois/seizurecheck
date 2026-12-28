@@ -10789,6 +10789,186 @@ mod tests {
         }
     }
 
+    /// The edges of a line for one rule, and the end of the last stripe that its next edge needs. The
+    /// scan of a row writes that end into the last edge of the wider rule only.
+    fn found(edges: &[EdgeQ], lo: i16, hi: i16) -> (Vec<EdgeQ>, Option<i16>) {
+        let mut edges = edges.to_vec();
+        let end = edges[1..].last_mut().map(|edge| {
+            edge.extreme = i16::MIN;
+            if edge.rising() { hi } else { lo }
+        });
+        (edges, end)
+    }
+
+    type Scan = fn(
+        bool,
+        PlaneView<'_>,
+        usize,
+        usize,
+        FastLaneLimitsQ,
+        Option<&[(u32, u32)]>,
+        usize,
+        bool,
+        bool,
+        bool,
+        bool,
+        &[bool],
+        &[bool],
+        &[bool],
+        &[bool],
+        bool,
+        &mut FastRowMajorQ,
+    );
+
+    /// One scan reads a line for two rules at once. Each rule must get the edges it finds alone,
+    /// also after the first edge that only the wider rule has.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of pictures for every pass and for the scan of a row by itself"
+    )]
+    fn each_of_two_rules_gets_the_edges_it_finds_alone() {
+        use crate::pattern::scan::DIRECTIONS;
+        use crate::pattern::scan_fast::tests::{CHANGE, DARK_LIMITS, block_ranges, soft_lines};
+
+        let (mut apart, mut unclear) = (0, 0);
+        for (seed, direction) in (0..).zip(DIRECTIONS) {
+            for (width, height) in [(61, 41), (97, 83), (521, 57)] {
+                let plane = soft_lines(direction, width, height, 200, seed);
+                let ranges = block_ranges(&plane, width);
+                let mut quantized = vec![0; plane.len()];
+                quantize_row(&plane, &mut quantized);
+                let view = PlaneView {
+                    oracle: ExactLuminance::Plane(&plane),
+                    plane_q: Some(&quantized),
+                };
+                let block_cols = width.div_ceil(BAND_ROWS);
+                let rows = vec![true; height.div_ceil(BAND_ROWS)];
+                let columns = vec![true; block_cols];
+                let diagonals = vec![true; (width + height - 1).div_ceil(BAND_ROWS)];
+                let limits = |dark, peer| {
+                    let limits = FastLaneLimits::new(CHANGE, dark, peer);
+                    FastLaneLimitsQ::try_new(limits, width, height, true).expect("SDR limits")
+                };
+                let scan = |pair: bool, limits, split: bool, blocks: Option<&[(u32, u32)]>| {
+                    let mut scratch = FastRowMajorQ::default();
+                    let scans: &[Scan] = if split {
+                        &[scan_all4_q::<SampledPass>, scan_all4_q::<ComplementPass>]
+                    } else {
+                        &[scan_all4_q::<FullPass>]
+                    };
+                    for scan in scans {
+                        scan(
+                            pair,
+                            view,
+                            width,
+                            height,
+                            limits,
+                            blocks,
+                            block_cols,
+                            true,
+                            true,
+                            true,
+                            true,
+                            &rows,
+                            &columns,
+                            &diagonals,
+                            &diagonals,
+                            false,
+                            &mut scratch,
+                        );
+                    }
+                    scratch
+                };
+                for [wide, narrow] in DARK_LIMITS {
+                    let alone_limits = [wide, narrow].map(|dark| limits(dark, u32::MAX));
+                    for (split, blocks) in
+                        [(false, false), (false, true), (true, false), (true, true)]
+                    {
+                        let blocks = blocks.then_some(ranges.as_slice());
+                        let both = scan(true, limits(wide, narrow), split, blocks);
+                        let alone = alone_limits.map(|limits| scan(false, limits, split, blocks));
+                        for along in DIRECTIONS {
+                            let count = match along {
+                                Direction::Rows => height,
+                                Direction::Columns => width,
+                                Direction::DownRight | Direction::DownLeft => width + height - 1,
+                            };
+                            for slot in 0..count {
+                                let (lane, lo, hi) = both.lane_and_bounds(along, slot);
+                                if lane.ambig {
+                                    unclear += 1;
+                                    continue;
+                                }
+                                let (wide_lo, wide_hi, lo, hi) =
+                                    lane.final_bounds(lo, hi, &both.peer_pool);
+                                let peer = match lane.peer_idx {
+                                    u32::MAX => &lane.edges,
+                                    index => &both.peer_pool[index as usize].edges,
+                                };
+                                apart += usize::from(lane.peer_idx != u32::MAX);
+                                let both =
+                                    [found(&lane.edges, wide_lo, wide_hi), found(peer, lo, hi)];
+                                for (rule, (both, alone)) in both.iter().zip(&alone).enumerate() {
+                                    let (lane, lo, hi) = alone.lane_and_bounds(along, slot);
+                                    assert_eq!(
+                                        *both,
+                                        found(&lane.edges, lo, hi),
+                                        "rule {rule}, line {slot} along {along:?} of \
+                                         {width}x{height}, stripes along {direction:?}, split: \
+                                         {split}, blocks: {}",
+                                        blocks.is_some()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let mut both = (HotLaneQ::default(), Vec::new());
+                    let mut alone = (HotLaneQ::default(), Vec::new());
+                    for row in 0..height {
+                        let (wide_lo, wide_hi, lo, hi, _) = scan_row_q::<true>(
+                            view,
+                            row * width,
+                            width,
+                            None,
+                            limits(wide, narrow),
+                            &mut both.0,
+                            &mut both.1,
+                        );
+                        if both.0.ambig {
+                            unclear += 1;
+                            continue;
+                        }
+                        let peer = match both.0.peer_idx {
+                            u32::MAX => &both.0.edges,
+                            index => &both.1[index as usize].edges,
+                        };
+                        let both = [found(&both.0.edges, wide_lo, wide_hi), found(peer, lo, hi)];
+                        for (rule, (both, limits)) in both.iter().zip(alone_limits).enumerate() {
+                            let (lo, hi, ..) = scan_row_q::<false>(
+                                view,
+                                row * width,
+                                width,
+                                None,
+                                limits,
+                                &mut alone.0,
+                                &mut alone.1,
+                            );
+                            assert_eq!(
+                                *both,
+                                found(&alone.0.edges, lo, hi),
+                                "rule {rule}, row {row} of {width}x{height} by itself, stripes \
+                                 along {direction:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(apart > 10_000, "the rules part on {apart} lines only");
+        assert!(unclear < apart / 10, "{unclear} lines are left out");
+    }
+
     #[test]
     fn pack_16_bools_watch_unpack_parity() {
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;

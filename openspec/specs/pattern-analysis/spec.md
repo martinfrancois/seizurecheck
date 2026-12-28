@@ -231,6 +231,15 @@ read the luminance the flash check reads and change no flash result.
 - **AND** both results are the same for each rule set alone and for both together, on any number of
   threads
 
+#### Scenario: Stripes whose edges go over a level between light and dark
+
+- **WHEN** level stripes with a period of 32 rows cover a 16,400 by 256 frame at 25 frames per second
+  for 14 frames, their light stripes are at 200 cd/m², their dark ones at about 159 cd/m² and the row
+  at each edge at about 177 cd/m²
+- **THEN** the video fails ITU-R BT.1702-3 and the NHK/JBA guideline for a pattern
+- **AND** each result is the same for the rule set alone and for all six together, one frame at a
+  time and in batches
+
 ### Requirement: A pattern's area does not depend on where it lies against the tiles
 
 A tile that fails the coherence test only because it holds a pattern's last lines SHALL count

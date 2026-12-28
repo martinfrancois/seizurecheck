@@ -13,7 +13,7 @@ const REGULARITY_TOLERANCE: (usize, usize) = (3, 8);
 
 /// 16-byte exact `u32` edge record (same size as `Edge`) that stores `cur` and `prev`
 /// directly from registers during scanning so sharp-edge refinement needs zero `plane` loads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FastEdge {
     at_and_rising: u32,
     extreme: u32,
@@ -1486,7 +1486,9 @@ fn scan_row_slice_step8_fast<const PAIR: bool>(
                     let v = vu.cast_signed();
                     let nl = lower.min(v);
                     let nh = upper.max(v);
-                    if nh - nl >= limits.change && nl <= limits.dark {
+                    // Once the two rules part, `lower` and `upper` are those of the wider rule only,
+                    // and the narrower one can have an edge where the wider one has none.
+                    if (PAIR && !lane.synced) || (nh - nl >= limits.change && nl <= limits.dark) {
                         let prev = if t == 0 {
                             if at0 > 0 {
                                 plane[col_base - stride]
@@ -2531,7 +2533,9 @@ fn scan_row_slice_step8_sampled_fast<const PAIR: bool, const MODE: u8>(
                     let v = vu.cast_signed();
                     let nl = lower.min(v);
                     let nh = upper.max(v);
-                    if nh - nl >= limits.change && nl <= limits.dark {
+                    // Once the two rules part, `lower` and `upper` are those of the wider rule only,
+                    // and the narrower one can have an edge where the wider one has none.
+                    if (PAIR && !lane.synced) || (nh - nl >= limits.change && nl <= limits.dark) {
                         let prev = if t == 0 {
                             if at0 > 0 {
                                 plane[col_base - stride]
@@ -4142,5 +4146,210 @@ pub(super) fn scan_cols_and_diags_complement_fast<const PAIR: bool>(
             }
         }
         y += 1;
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::{
+        BAND_ROWS, Direction, FastEdge, FastLaneLimits, FastRowMajorScratch,
+        scan_cols_and_diags_complement_fast, scan_cols_and_diags_row_major_fast,
+        scan_cols_and_diags_sampled_fast,
+    };
+    use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+
+    /// The levels above which the darker side counts for the wider and for the narrower rule, in
+    /// units: those of NHK/JBA beside ITU-R on SDR content, and a pair where both end.
+    pub(in crate::pattern) const DARK_LIMITS: [[u32; 2]; 2] = [
+        [u32::MAX, 160 * LUMINANCE_UNITS_PER_CD_M2 - 1],
+        [
+            180 * LUMINANCE_UNITS_PER_CD_M2 - 1,
+            150 * LUMINANCE_UNITS_PER_CD_M2 - 1,
+        ],
+    ];
+    pub(in crate::pattern) const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+
+    /// Random levels from 120 cd/m² to `brightest`, which often stay for a few samples along the
+    /// lines of `direction`. Many edges go over a level between light and dark, such as 200, 177
+    /// and 159 cd/m², where the wider rule has its edge a sample before the narrower one.
+    pub(in crate::pattern) fn soft_lines(
+        direction: Direction,
+        width: usize,
+        height: usize,
+        brightest: u32,
+        seed: u32,
+    ) -> Vec<u32> {
+        let levels = [
+            120, 135, 141, 145, 157, 159, 160, 163, 177, 179, 181, 200, brightest,
+        ];
+        let mut state = 0x2545_F491 ^ seed.wrapping_mul(0x9E37_79B9);
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 8) as usize % limit
+        };
+        let mut plane = vec![0; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let before = match direction {
+                    Direction::Rows => (x > 0).then(|| (x - 1, y)),
+                    Direction::Columns => (y > 0).then(|| (x, y - 1)),
+                    Direction::DownRight => (x > 0 && y > 0).then(|| (x - 1, y - 1)),
+                    Direction::DownLeft => (x + 1 < width && y > 0).then(|| (x + 1, y - 1)),
+                };
+                plane[y * width + x] = match before {
+                    Some((x, y)) if below(3) == 0 => plane[y * width + x],
+                    _ => {
+                        let level = levels[below(levels.len())] * LUMINANCE_UNITS_PER_CD_M2;
+                        level - [0, 0, 1, 255, 256][below(5)]
+                    }
+                };
+            }
+        }
+        plane
+    }
+
+    /// The lowest and the highest level of each block.
+    pub(in crate::pattern) fn block_ranges(plane: &[u32], width: usize) -> Vec<(u32, u32)> {
+        let block_cols = width.div_ceil(BAND_ROWS);
+        let height = plane.len() / width;
+        let mut ranges = vec![(u32::MAX, 0); block_cols * height.div_ceil(BAND_ROWS)];
+        for (at, &level) in plane.iter().enumerate() {
+            let block = at / width / BAND_ROWS * block_cols + at % width / BAND_ROWS;
+            ranges[block].0 = ranges[block].0.min(level);
+            ranges[block].1 = ranges[block].1.max(level);
+        }
+        ranges
+    }
+
+    /// The edges of a line for one rule, and the end of the last stripe that its next edge needs.
+    type Found = (Vec<FastEdge>, Option<i32>);
+
+    fn found(edges: &[FastEdge], lo: i32, hi: i32) -> Found {
+        let last = edges[1..].last();
+        let end = last.map(|edge| if edge.rising() { hi } else { lo });
+        (edges.to_vec(), end)
+    }
+
+    type Scan = fn(
+        &[u32],
+        usize,
+        usize,
+        FastLaneLimits,
+        Option<&[(u32, u32)]>,
+        usize,
+        bool,
+        bool,
+        bool,
+        &[bool],
+        &[bool],
+        &[bool],
+        &mut FastRowMajorScratch,
+    );
+
+    /// Scans the columns and the diagonals, in one pass or in the two that share the lines. Gives
+    /// what the wider and the narrower rule find on each line, and how many lines the two rules
+    /// read apart.
+    fn scan<const PAIR: bool>(
+        plane: &[u32],
+        width: usize,
+        limits: FastLaneLimits,
+        blocks: Option<&[(u32, u32)]>,
+        passes: usize,
+    ) -> ([Vec<Found>; 2], usize) {
+        let height = plane.len() / width;
+        let diagonals = width + height - 1;
+        let block_cols = width.div_ceil(BAND_ROWS);
+        let columns = vec![true; block_cols];
+        let groups = vec![true; diagonals.div_ceil(BAND_ROWS)];
+        let mut scratch = FastRowMajorScratch::default();
+        let scans: &[Scan] = if passes == 1 {
+            &[scan_cols_and_diags_row_major_fast::<PAIR>]
+        } else {
+            &[
+                scan_cols_and_diags_sampled_fast::<PAIR>,
+                scan_cols_and_diags_complement_fast::<PAIR>,
+            ]
+        };
+        for scan in scans {
+            scan(
+                plane,
+                width,
+                height,
+                limits,
+                blocks,
+                block_cols,
+                true,
+                true,
+                true,
+                &columns,
+                &groups,
+                &groups,
+                &mut scratch,
+            );
+        }
+        let mut lines = [Vec::new(), Vec::new()];
+        let mut apart = 0;
+        for (direction, count) in [
+            (Direction::Columns, width),
+            (Direction::DownRight, diagonals),
+            (Direction::DownLeft, diagonals),
+        ] {
+            for slot in 0..count {
+                let (lane, lo, hi, peers) = scratch.lane_and_bounds(direction, slot);
+                let (wide_lo, wide_hi, lo, hi) = lane.final_bounds(lo, hi, peers);
+                let narrow = match lane.peer_idx {
+                    u32::MAX => &lane.edges,
+                    index => &peers[index as usize].edges,
+                };
+                apart += usize::from(lane.peer_idx != u32::MAX);
+                lines[0].push(found(&lane.edges, wide_lo, wide_hi));
+                lines[1].push(found(narrow, lo, hi));
+            }
+        }
+        (lines, apart)
+    }
+
+    /// One scan reads a line for two rules at once. Each rule must get the edges it finds alone,
+    /// also after the first edge that only the wider rule has.
+    #[test]
+    fn each_of_two_rules_gets_the_edges_it_finds_alone() {
+        let mut apart = 0;
+        for (seed, &direction) in (0..).zip(&[
+            Direction::Columns,
+            Direction::DownRight,
+            Direction::DownLeft,
+            Direction::Rows,
+        ]) {
+            // This scan also takes the levels from 255 cd/m² on, which the one with 16 bits can't hold.
+            for (width, height, brightest) in [(61, 41, 200), (97, 83, 200), (160, 57, 257)] {
+                let plane = soft_lines(direction, width, height, brightest, seed);
+                let ranges = block_ranges(&plane, width);
+                for [wide, narrow] in DARK_LIMITS {
+                    for (passes, blocks) in [(1, false), (1, true), (2, false), (2, true)] {
+                        let blocks = blocks.then_some(ranges.as_slice());
+                        let both = FastLaneLimits::new(CHANGE, wide, narrow);
+                        let (both, parted) = scan::<true>(&plane, width, both, blocks, passes);
+                        apart += parted;
+                        for (rule, dark) in [wide, narrow].into_iter().enumerate() {
+                            let alone = FastLaneLimits::new(CHANGE, dark, u32::MAX);
+                            let ([alone, _], _) =
+                                scan::<false>(&plane, width, alone, blocks, passes);
+                            for (slot, (both, alone)) in both[rule].iter().zip(&alone).enumerate() {
+                                assert_eq!(
+                                    both,
+                                    alone,
+                                    "rule {rule}, line {slot} of {width}x{height}, stripes along \
+                                     {direction:?}, {passes} passes, blocks: {}",
+                                    blocks.is_some()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(apart > 10_000, "the rules part on {apart} lines only");
     }
 }
