@@ -1591,6 +1591,29 @@ pub(super) fn edges_inside(edges: &[EdgeQ], line_length: usize) -> usize {
 }
 
 impl FastRowMajorQ {
+    /// About how many bytes the lists of edges have room for. It asks one lane in seven: lines next
+    /// to each other mostly cross the same stripes. A scan of part of the lines leaves out every
+    /// second or third one, so the step must not be a multiple of either.
+    pub(super) fn edge_list_bytes(&self) -> usize {
+        const SHARE: usize = 7;
+        let lanes = [
+            &self.row_lanes,
+            &self.col_lanes,
+            &self.dr_lanes,
+            &self.dl_lanes,
+        ];
+        let of_lanes = lanes
+            .into_iter()
+            .flat_map(|lanes| lanes.iter().step_by(SHARE))
+            .map(|lane| lane.edges.capacity());
+        let of_peers = self
+            .peer_pool
+            .iter()
+            .step_by(SHARE)
+            .map(|peer| peer.edges.capacity());
+        of_lanes.chain(of_peers).sum::<usize>() * SHARE * size_of::<EdgeQ>()
+    }
+
     /// The lane at a [slot](Direction::slot).
     #[inline]
     pub(super) fn lane(&self, dir: Direction, slot: usize) -> &HotLaneQ {

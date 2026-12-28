@@ -230,6 +230,13 @@ impl PreScanScratch {
         self.compact = scan::CompactPlanes::default();
     }
 
+    /// Hands out the lists of edges when a busy frame made them large, for the caller to drop.
+    pub(crate) fn take_large_edge_lists(&mut self) -> Option<impl Send + use<>> {
+        self.bound_lines
+            .as_mut()
+            .and_then(scan::BoundLines::take_large_edge_lists)
+    }
+
     /// Monotonic count of compact-plane scans executed with this scratch buffer.
     pub(crate) const fn compact_uses(&self) -> u64 {
         self.compact.uses()

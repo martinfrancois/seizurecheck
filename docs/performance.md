@@ -5144,6 +5144,29 @@ future work does not repeat dead ends unless the listed assumptions change.
     `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
     blocking.
 
+* **Other ways to give the edge lists of the pattern workers back during the first pass.**
+  * *Tried:* A worker drops its lists above 8 MiB every 16 frames and when it runs out of work
+    ([ADR 0702](adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md)). Other forms: a limit
+    of 2 or 4 MiB; 2 MiB, but a worker that waits keeps its lists for 16 frames; and 2 MiB, but one, two or four
+    waiting workers always keep theirs.
+  * *Measured outcome:* *Tears of Steel* and *Sintel* in 1080p, all six rule sets, 24 threads on four processors,
+    musl's own allocator, against lists that stay. In one run, two pairs for each film, 2 MiB took 4.2% longer, 2
+    MiB with waiting 1.6% and 8 MiB 0.7%. In another, four pairs for each film, 4 MiB took 5.2% longer on *Tears of
+    Steel* and 1.5% on *Sintel*, 3.3% on the mean, and 8 MiB 3.0%. The peaks with 4 MiB were no lower: 2,289
+    against 2,279 MiB, and 2,926 against 2,923 MiB. In a third, two pairs on *Tears of Steel* alone, one, two and
+    four workers that keep their lists took 9.0%, 5.6% and 2.7% longer, and 2 MiB at once 7.1%. The two pairs for
+    four workers gave 0.7% and 4.7%. On 24 processors, with 24 threads and trial builds with mimalloc 3.7.2,
+    waiting took 1.5% longer than 2 MiB at once on a passage of 580 seconds, two runs each, with a peak about 150
+    MiB higher. The reports were the same.
+  * *Root cause:* Not proven. Workers that keep up with the video probably run out of work after almost every
+    frame, so that a low limit gives memory back and fetches it again each time: 11.8 million page faults on
+    *Tears of Steel* with 2 MiB, 8.2 million with lists that stay.
+  * *Revisit criteria:* Waiting with a limit of 8 MiB was not measured. Try it if the 8 MiB form costs time on
+    a usual number of threads.
+  * *Known cost of the shipped form:* With glibc's allocator, 24 threads on four processors and `--memory` of 6 or
+    17 GB, the peak of stripe clips in 1080p, 2 and 6 seconds long, rose by 3% to 7%. With mimalloc or a single
+    glibc arena it didn't. Dropping the undo lists or the chains has no part in it. ADR 0702 has the table.
+
 * **Three small loops in the closures of the batched pass over all six rule sets.**
   * *Tried:* Copied and counted strong turns only in blocks that have any, found the blocks with turns eight at
     a time, and merged the lowest and highest luminance of two blocks at once, the last two with the crate

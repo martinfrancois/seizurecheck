@@ -135,6 +135,9 @@ pub(crate) struct StrengthUndo {
 }
 
 impl StrengthUndo {
+    /// The entries, 72 bytes each, that a band always has room for once it needed as many.
+    const ROOM_KEPT: usize = 128;
+
     fn new(num_blocks: usize) -> Self {
         Self {
             entries: Vec::new(),
@@ -142,10 +145,19 @@ impl StrengthUndo {
         }
     }
 
+    /// Forgets the batch before. The next one mostly has about as many entries, so that room for
+    /// twice as many stays, and room beyond that halves with every batch: after a busy scene each
+    /// band would otherwise hold it for the rest of the video.
     fn clear(&mut self) {
-        if !self.entries.is_empty() {
+        let used = self.entries.len();
+        if used != 0 {
             self.entries.clear();
             self.ends.fill((NO_ENTRY, NO_ENTRY));
+        }
+        let room = self.entries.capacity();
+        let kept = (2 * used).max(Self::ROOM_KEPT);
+        if room > kept {
+            self.entries = Vec::with_capacity(kept.max(room / 2));
         }
     }
 
@@ -2025,6 +2037,44 @@ mod tests {
         assert_eq!(held(&undo, 3, 32), None);
         assert_eq!(held(&undo, 4, 30), Some(201));
         assert_eq!(held(&undo, 599, 10), None);
+    }
+
+    #[test]
+    fn the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it() {
+        let mut undo = StrengthUndo::new(600);
+        let fill = |undo: &mut StrengthUndo, entries: usize| {
+            for entry in 0..entries {
+                undo.push(entry % 600, 9, 5, &BitSlicedStrengthBlock::default());
+            }
+        };
+        fill(&mut undo, 6_000);
+        let busy = undo.entries.capacity();
+        undo.clear();
+        assert_eq!(
+            undo.entries.capacity(),
+            busy,
+            "a busy scene lasts longer than a batch"
+        );
+        fill(&mut undo, 6_000);
+        assert_eq!(undo.entries.capacity(), busy);
+
+        undo.clear();
+        for batch in 1..=20 {
+            fill(&mut undo, 10);
+            undo.clear();
+            let room = (busy >> batch).max(StrengthUndo::ROOM_KEPT);
+            assert_eq!(undo.entries.capacity(), room, "after {batch} calm batches");
+        }
+        assert!(undo.entries.capacity() >= 20);
+
+        // The room that always stays also stays when half of the room before is less.
+        fill(&mut undo, 200);
+        undo.clear();
+        fill(&mut undo, 70);
+        undo.clear();
+        assert_eq!(undo.entries.capacity(), 140, "twice the last batch");
+        undo.clear();
+        assert_eq!(undo.entries.capacity(), StrengthUndo::ROOM_KEPT);
     }
 
     /// A name for each way of `record_band_bits`, whether it is told the strong changes, and its

@@ -40,6 +40,8 @@ pub(crate) use frame_map::MapPixel;
 pub(crate) use motion::MotionPeerDiverge;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use motion::WINDOW as MOTION_WINDOW;
+#[cfg(test)]
+pub(crate) use scan::CHAINS_IDLE_FRAMES;
 pub(crate) use scan::{GroupSkipMasks, ScanStep, StageCleanGroups, Staging, mark_bit_range};
 pub(crate) use scan_q::{BoundPlane, quantize_row};
 pub(crate) use still::{GreyCodeBuf, GreyCodePlane, GreyCodePool, GreyCodes};

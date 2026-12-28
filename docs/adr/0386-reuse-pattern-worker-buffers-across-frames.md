@@ -8,6 +8,9 @@ informed: [Future maintainers of the pattern detector]
 
 # Reuse pattern worker buffers across frames
 
+Narrowed by [ADR 0702](0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md):
+a worker drops its edge lists when a busy frame made them large.
+
 ## Context and Problem Statement
 
 On a 532-frame 1080p excerpt from *Dominion*, the detailed check spent 50 seconds

@@ -944,6 +944,11 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
+        drop_idle_chains(
+            [&mut self.pattern_staging, &mut staging_aux],
+            1,
+            &self.bands,
+        );
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {
@@ -1616,6 +1621,7 @@ fn apply_prescanned_pattern_parts(
         st
     });
     let mut scratch_pool = core::mem::take(&mut ledger.bound_scratches);
+    let frames = ready.len();
     for done in ready {
         let PreScanOut {
             number,
@@ -1699,6 +1705,7 @@ fn apply_prescanned_pattern_parts(
         });
         ledger.hold(number, reported, result);
     }
+    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);
     if let Some(idx) = aux_owner
         && let Some(det) = patterns[idx].detector.as_mut()
     {
@@ -4594,6 +4601,16 @@ fn apply_prescanned_group(
     (results, recycled_all)
 }
 
+/// Drops the chains that no exact search used during the last frames, `frames` of them new, beside the
+/// analysis: giving that much memory back takes a while.
+fn drop_idle_chains(stagings: [&mut Staging; 2], frames: usize, bands: &Bands) {
+    for staging in stagings {
+        if let Some(chains) = staging.take_idle_chains(frames) {
+            bands.spawn(move || drop(chains));
+        }
+    }
+}
+
 /// Applies pre-scanned spatial pattern-bound results for frame `number` in strict frame order,
 /// short-circuiting already-unresolved frames and parallelizing independent photometry groups
 /// (e.g. `BT.1886` || `OfcomTable`) on heavy certified frames.
@@ -6679,6 +6696,69 @@ mod tests {
         }
     }
 
+    /// Frames that all need no exact search, analysed in groups or one after another. Both sets of
+    /// chains stay for as many frames as `CHAINS_IDLE_FRAMES` says and then go.
+    #[test]
+    fn the_analysis_drops_both_sets_of_chains_after_enough_calm_frames() {
+        use crate::analysis::ParallelAnalyzer;
+        use crate::pattern::{CHAINS_IDLE_FRAMES, Staging};
+        use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
+
+        let calm = |pts: i64| {
+            let spot = [90, 99][usize::from(pts % 2 == 0)];
+            let level = |at: usize| if at < 64 { spot } else { 90 };
+            small_frame(pts, (0..128 * 96).map(level).collect())
+        };
+        let mut largest = Vec::new();
+        for rule_sets in [&RULE_SETS[..], &[OFCOM_ANNEX_1]] {
+            let threads = std::num::NonZeroUsize::new(8).expect("some threads");
+            let mut parallel = ParallelAnalyzer::new(
+                rule_sets,
+                ViewingCondition::Default,
+                narrow_format(128, 96),
+                threads,
+                true,
+                1 << 22,
+            )
+            .expect("an analysis");
+            let mut both_after = |frames: std::ops::Range<usize>, new: bool| {
+                let feed = parallel.feed(|offer| {
+                    for at in frames {
+                        let at = i64::try_from(at).expect("a small number");
+                        let next = calm(at + 1).timestamp();
+                        offer(calm(at), Some(next)).expect("a frame in order");
+                    }
+                });
+                feed.expect("every frame");
+                let primary = parallel.primary_mut();
+                largest.push(primary.max_committed_all6_batch);
+                let mut stages = primary.patterns.iter_mut();
+                let detector = stages.find_map(|stage| stage.detector.as_mut());
+                let detector = detector.expect("a detector keeps the second set");
+                let mut replay = detector.take_replay_scratch();
+                let mut second = replay.take_staging();
+                if new {
+                    primary.pattern_staging = Staging::with_chains(128, 96);
+                    *second = Staging::with_chains(128, 96);
+                }
+                let both = [primary.pattern_staging.has_chains(), second.has_chains()];
+                replay.put_staging(second);
+                detector.put_replay_scratch(replay);
+                both
+            };
+            // The first groups are short, because the video has just begun.
+            let start = 48;
+            both_after(0..start, true);
+            let last = start + CHAINS_IDLE_FRAMES;
+            assert_eq!(both_after(start..last - 1, false), [true; 2]);
+            assert_eq!(both_after(last - 1..last, false), [false; 2]);
+        }
+        let [_, in_groups, _, _, alone, _] = largest[..] else {
+            panic!("three feeds for each");
+        };
+        assert!(in_groups > 1 && alone <= 1, "{largest:?}");
+    }
+
     #[test]
     fn random_patterns_are_the_same_however_each_scan_reads_them() {
         let (mut failed, mut warned) = (0, 0);
@@ -6691,7 +6771,8 @@ mod tests {
     }
 
     /// Compares all rule sets in groups with one frame at a time, whichever scans the analysis sees
-    /// early and however each scan reads its frame. Returns what they find.
+    /// early, however each scan reads its frame, and also when each drops its lists of edges
+    /// afterwards. Returns what they find.
     fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) -> String {
         use super::pattern_async::ScansSeen;
         use crate::analysis::{ParallelAnalyzer, ParallelOptions};
