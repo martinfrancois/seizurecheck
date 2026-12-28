@@ -210,11 +210,11 @@ One rule set alone on ordinary video, four threads, seconds and peak in one pass
 | ISO 9241-391 | 7.7 s, 0.19 GB; 1.2 s, 0.21 GB | 14.4 s, 0.64 GB; 3.7 s, 0.74 GB |
 | NHK/JBA | 8.6 s, 0.20 GB; 1.8 s, 0.24 GB | 16.0 s, 0.75 GB; 4.7 s, 0.91 GB |
 
-The Linux programs of a release use the allocator of musl. The one built from 05d2cd5e ran the clips below
-in one pass and in the small one, with the same JSON reports and exit codes. After that the pass got its
-present start, and other changes to the program came under it. The last column has the present start. All in
-10-bit 4:4:4, the flashing video converted to that and to 640 by 360. They ran on shared processors, once
-each and under ISO 9241-391 alone twice:
+The Linux programs of a release use the allocator of musl. One that was built from version 0.7.0 with an earlier
+form of this change ran the clips below in one pass and in the small one, with the same JSON reports and exit
+codes. After that the pass got its present start, and other changes to the program came under it. The last
+column has the present start. All in 10-bit 4:4:4, the flashing video converted to that and to 640 by 360. They
+ran on shared processors, once each and under ISO 9241-391 alone twice:
 
 | Clip | Threads | One pass | Small parallel pass | Starts from |
 | --- | ---: | --- | --- | ---: |

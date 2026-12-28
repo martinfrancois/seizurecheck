@@ -434,8 +434,9 @@ For Windows, `cargo xtask dist` passes `-C link-arg=/Brepro` together with the e
 `RUSTFLAGS` when the encoded variable is absent, before appending the release flags.
 [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md) records the sources
 and the scope of this setting. The [two hosted dry runs](https://github.com/martinfrancois/seizurecheck/issues/43#issuecomment-7551783984)
-on `c35a7310` smoke-tested the archives on their native platforms. All five archives and the
-reference results matched byte for byte between runs.
+on the first commit of [release pull request 631](https://github.com/martinfrancois/seizurecheck/pull/631), before
+its last change, smoke-tested the archives on their native platforms. All five archives and the reference results
+matched byte for byte between runs.
 
 
 ## Build with a changed FFmpeg

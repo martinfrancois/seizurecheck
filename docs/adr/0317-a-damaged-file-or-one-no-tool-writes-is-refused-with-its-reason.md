@@ -29,7 +29,7 @@ verdict on the whole frames before a cut inside a packet:
 and [issue 175 on an MPEG picture cut in its last slice or its headers](https://github.com/martinfrancois/seizurecheck/issues/175).
 The attempt for Matroska and fragmented MP4 went through six review rounds, each of which found a
 new way for damage in the middle of the file to pass as a cut.
-[Pull request 327, the attempt for AVI and MXF](https://github.com/martinfrancois/seizurecheck/pull/327),
+[Issue 327, which records the attempt for AVI and MXF](https://github.com/martinfrancois/seizurecheck/issues/327),
 went through six rounds too. Rounds 3, 4 and 5 each found a damaged length that hid a picture
 behind the note of a cut, and the last round's finding took two fields raised so that they agree.
 
@@ -243,13 +243,12 @@ it could hide.
 
 ## More Information
 
-The attacks on the AVI and MXF attempt, its 168 honest cuts and its six review rounds are
-described in [pull request 327](https://github.com/martinfrancois/seizurecheck/pull/327), and its
-code stays on the branch `fix/cut-inside-a-packet-avi-mxf`. The Matroska and fragmented MP4
-attempt and its six rounds are described in
-[issue 239](https://github.com/martinfrancois/seizurecheck/issues/239), and its code stays on the
-branch `wip/cut-inside-a-packet-matroska-mp4`. The differential test of the H.264 reader is
-described in [issue 343](https://github.com/martinfrancois/seizurecheck/issues/343).
+The attacks on the AVI and MXF attempt, its 168 honest cuts and its six review rounds are described in [issue
+327](https://github.com/martinfrancois/seizurecheck/issues/327), and its code is not in the repository.
+The Matroska and fragmented MP4 attempt and its six rounds are described in [issue
+239](https://github.com/martinfrancois/seizurecheck/issues/239), and its code is not in the repository either.
+The differential test of the H.264 reader is described in [issue
+343](https://github.com/martinfrancois/seizurecheck/issues/343).
 
 The three general checks against hidden pictures were measured on 1 December 2026 on `main` at
 c42af22c, with the FFmpeg 9.0.2 build (`v9.0.2-3`) that `crates/seizurecheck-decode/ffmpeg-pin.toml`

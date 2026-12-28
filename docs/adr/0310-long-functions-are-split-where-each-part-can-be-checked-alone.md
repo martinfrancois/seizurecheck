@@ -76,9 +76,10 @@ The functions that stay whole:
   chain and one flag from edge to edge. A helper would have to take them in and give them back.
 
 `hold_next` would be easier to check with its `match` over the packet rules as a function of its
-own. [Pull request 327](https://github.com/martinfrancois/seizurecheck/pull/327), which analyses a
-recording that stops inside a packet, was open when this was decided and changes that function. A
-move of its code would conflict with that change, so the split waits for it.
+own. The pull request that [issue 327](https://github.com/martinfrancois/seizurecheck/issues/327)
+records analyses a recording that stops inside a packet. It was open when this was decided and
+changes that function. A move of its code would conflict with that change, so the split waits for
+it.
 
 `analysis.rs` is laid out by the same rule. A stage of the analysis has a module that holds what
 the stage keeps, how the analysis sets it up and how the analysis runs it for a frame:

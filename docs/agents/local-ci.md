@@ -380,7 +380,7 @@ built and smoke-tested all five archives.
 
 ## The decoder on macOS and Windows
 
-On the 0.1.0 candidate `e12098f2`, the decoder integration tests passed on Linux x86-64, macOS
+On the 0.1.0 candidate, the decoder integration tests passed on Linux x86-64, macOS
 ARM64 and Windows x86-64. Each runner reported 286 passed and one ignored, including a pass for
 the test that compares each decoded fixture with its pinned digest. The macOS ARM64 linker
 printed its known [QTKit warning](https://github.com/martinfrancois/seizurecheck/issues/19).

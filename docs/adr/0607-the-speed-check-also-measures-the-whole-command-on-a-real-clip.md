@@ -100,16 +100,14 @@ the unchanged code pass, three of them on the 9V45, and at least four with the f
 one of them on the 9V45. The fault is one line, by which a group of pictures ends again at a
 warning.
 
-[Thirteen runs of the unchanged
-code](https://github.com/martinfrancois/seizurecheck/actions/runs/52162190347) passed, four of them on
-the 9V45. All [six runs with the
-fault](https://github.com/martinfrancois/seizurecheck/actions/runs/52162193457) failed, two of them on
-the 9V45. Each run is a job of these two workflow runs. The other jobs there ended after seconds: they
-only looked for a 9V45. The code was commit
-[70f4852ce](https://github.com/martinfrancois/seizurecheck/commit/70f4852ce9343303fb94732fb3b73895f668f06e),
-with a workflow that starts several jobs. Since then the comparison only got an error for a kernel that
-gives no processor times, and an earlier refusal of other systems than Linux. Each cell gives the lowest
-and the highest result:
+[Thirteen runs of the unchanged code](https://github.com/martinfrancois/seizurecheck/actions/runs/52162190347)
+passed, four of them on the 9V45. All [six runs with the
+fault](https://github.com/martinfrancois/seizurecheck/actions/runs/52162193457) failed, two of them on the 9V45.
+Each run is a job of these two workflow runs. The other jobs there ended after seconds: they only looked for a
+9V45. The code was [state 9](../performance.md#states-of-the-code-between-070-and-100) with this check, and a
+workflow that starts several jobs. Since then the comparison only got an error for a kernel that gives no
+processor times, and an earlier refusal of other systems than Linux. Each cell gives the lowest and the highest
+result:
 
 | Rule sets and cost | Limit | Unchanged | With the fault |
 | --- | ---: | ---: | ---: |

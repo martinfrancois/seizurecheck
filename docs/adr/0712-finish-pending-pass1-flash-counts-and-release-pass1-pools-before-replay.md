@@ -155,7 +155,8 @@ replay rather than after).
 * Both passage runs on the 580-second *Dominion* excerpt produced exit code `1` and byte-identical
   JSON and HTML reports. Hosted report parity (GitHub Actions run `52213361862`, `--memory 32GB`,
   fresh output files, checking exit code, text, JSON and HTML) confirmed zero differences against
-  commit `ae2c2e09e` across all 1,028 test videos (`420` exit 0, `188` exit 1, `420` exit 2) and
+  [state 10](../performance.md#states-of-the-code-between-070-and-100), which lacks this
+  change, across all 1,028 test videos (`420` exit 0, `188` exit 1, `420` exit 2) and
   all 17 public clips (`10` exit 0, `7` exit 1) on 1, 4 and 24 threads (and identical results
   across thread counts).
 

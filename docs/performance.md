@@ -226,6 +226,28 @@ average near or above 24 means other work took processors away from the runs, so
 slower than the code. The date before each table is the day the commit that added its figures was
 written; a figure is that of the code of its day, and a later change can move it.
 
+## States of the code between 0.7.0 and 1.0.0
+
+Many figures for version 1.0.0 were measured while its pull requests were still open. The states measured then are
+not commits of `main`, which got the same changes in another order. So the figures name one of these states. Each
+has the changes of the states above it too, and none was released. All days are in December 2026. Pull requests that
+change only documentation, checks, the release or the lock file are left out from state 2 on. What states 6 to 8 have
+besides [#1169](https://github.com/martinfrancois/seizurecheck/pull/1169) has no pull request of its own.
+
+| State | Day | What it has beyond the state above |
+| ---: | ---: | --- |
+| 1 | 26 | Version 0.7.0 with the pull requests for version 1.0.0 up to [#1074](https://github.com/martinfrancois/seizurecheck/pull/1074) |
+| 2 | 26 | [#1079](https://github.com/martinfrancois/seizurecheck/pull/1079) and [#1083](https://github.com/martinfrancois/seizurecheck/pull/1083) |
+| 3 | 26 | [#1085](https://github.com/martinfrancois/seizurecheck/pull/1085), [#1091](https://github.com/martinfrancois/seizurecheck/pull/1091), [#1092](https://github.com/martinfrancois/seizurecheck/pull/1092), [#1093](https://github.com/martinfrancois/seizurecheck/pull/1093), [#1098](https://github.com/martinfrancois/seizurecheck/pull/1098) and [#1101](https://github.com/martinfrancois/seizurecheck/pull/1101), and an earlier form of [#1102](https://github.com/martinfrancois/seizurecheck/pull/1102) |
+| 4 | 26 | [#1103](https://github.com/martinfrancois/seizurecheck/pull/1103) and [#1105](https://github.com/martinfrancois/seizurecheck/pull/1105) |
+| 5 | 27 | Version 0.7.1 with [#1108](https://github.com/martinfrancois/seizurecheck/pull/1108), [#1102](https://github.com/martinfrancois/seizurecheck/pull/1102) as it is now, [#1111](https://github.com/martinfrancois/seizurecheck/pull/1111) and [#1113](https://github.com/martinfrancois/seizurecheck/pull/1113) |
+| 6 | 27 | [#1169](https://github.com/martinfrancois/seizurecheck/pull/1169), which lowers the memory, and repairs after its review |
+| 7 | 27 | More of these repairs, a longer queue and more workers for the pattern check again, and a replay in batches of 4 frames, with three workers from 18 threads on, also after the small parallel pass |
+| 8 | 27 | Two workers for the replay after the small parallel pass, on any number of threads from 8 on |
+| 9 | 27 | [#1115](https://github.com/martinfrancois/seizurecheck/pull/1115), [#1116](https://github.com/martinfrancois/seizurecheck/pull/1116), [#1149](https://github.com/martinfrancois/seizurecheck/pull/1149), [#1163](https://github.com/martinfrancois/seizurecheck/pull/1163), [#1164](https://github.com/martinfrancois/seizurecheck/pull/1164), [#1165](https://github.com/martinfrancois/seizurecheck/pull/1165), [#1166](https://github.com/martinfrancois/seizurecheck/pull/1166), [#1167](https://github.com/martinfrancois/seizurecheck/pull/1167), [#1170](https://github.com/martinfrancois/seizurecheck/pull/1170), [#1171](https://github.com/martinfrancois/seizurecheck/pull/1171), [#1172](https://github.com/martinfrancois/seizurecheck/pull/1172), [#1183](https://github.com/martinfrancois/seizurecheck/pull/1183), [#1184](https://github.com/martinfrancois/seizurecheck/pull/1184), [#1185](https://github.com/martinfrancois/seizurecheck/pull/1185) and [#1186](https://github.com/martinfrancois/seizurecheck/pull/1186) |
+| 10 | 28 | [#1187](https://github.com/martinfrancois/seizurecheck/pull/1187), [#1188](https://github.com/martinfrancois/seizurecheck/pull/1188), [#1190](https://github.com/martinfrancois/seizurecheck/pull/1190), [#1191](https://github.com/martinfrancois/seizurecheck/pull/1191) and [#1193](https://github.com/martinfrancois/seizurecheck/pull/1193) |
+| 11 | 28 | [#1194](https://github.com/martinfrancois/seizurecheck/pull/1194), [#1195](https://github.com/martinfrancois/seizurecheck/pull/1195), [#1196](https://github.com/martinfrancois/seizurecheck/pull/1196), [#1197](https://github.com/martinfrancois/seizurecheck/pull/1197), [#1198](https://github.com/martinfrancois/seizurecheck/pull/1198), [#1199](https://github.com/martinfrancois/seizurecheck/pull/1199), [#1201](https://github.com/martinfrancois/seizurecheck/pull/1201) and [#1202](https://github.com/martinfrancois/seizurecheck/pull/1202) |
+
 ## Figures
 
 ### Complete Tears of Steel with all six rules
@@ -241,7 +263,7 @@ seizurecheck --json report.json --html report.html /path/to/tears_of_steel_720p.
 
 | Revision or configuration | Elapsed through report writing | Frames/s | Peak RSS | RAM available before launch | CPU idle over the preceding 30 s |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Release candidate `daf5e6e6` | 13m44.797s | 21.363 | 682.5 MiB | 24.78 GiB | 99.42% |
+| Release candidate of version 0.2.0 | 13m44.797s | 21.363 | 682.5 MiB | 24.78 GiB | 99.42% |
 | Area bounds and retained stills, run 1 | 4m40.257s | 62.871 | 1387.5 MiB | 24.75 GiB | 99.12% |
 | Area bounds and retained stills, run 2 | 4m41.252s | 62.648 | 1385.9 MiB | 24.79 GiB | 99.70% |
 
@@ -262,8 +284,8 @@ The publisher licenses the film under CC BY 4.0.
 [Publisher's download](https://dominionmovement.com/download),
 [licence](https://www.dominionmovement.com/faq).
 
-The unmodified CLI at `4db54443` requested JSON and HTML under all six rule
-sets. The 24- and eight-thread runs read the MP4 from a RAM-backed filesystem.
+The unmodified CLI of [#660](https://github.com/martinfrancois/seizurecheck/pull/660), before `main` was merged into it,
+requested JSON and HTML under all six rule sets. The 24- and eight-thread runs read the MP4 from a RAM-backed filesystem.
 The four-thread run read the same bytes from a regular file with the OS page cache enabled. Available RAM was recorded
 before each run. All three reached the one-hour cutoff without a final report. The projections
 divide the full frame count by the measured throughput.
@@ -326,7 +348,7 @@ accounting for the documentation link ref ([ADR 0161](adr/0161-a-release-links-t
 
 After version 0.6.0 expanded the embedded failure stills and flash maps (bringing the all-six
 *Dominion* HTML report to 5,513,901,318 bytes and JSON to 54,677,014 bytes), the unmodified
-release CLI at `9c82c5dd` peaked at 20.42 GiB RSS plus 6.30 GiB swap (26.67 GiB total anonymous
+release CLI of version 0.6.0 peaked at 20.42 GiB RSS plus 6.30 GiB swap (26.67 GiB total anonymous
 memory) on the 24-core, 30 GiB Intel Core Ultra 9 285 with `--threads 24`, `--json` and `--html`.
 [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
 reduced peak RSS by 59.5% and eliminated swap completely across three measured waves (all runs
@@ -336,7 +358,7 @@ measured 2026-12-24 to 2026-12-25):
 
 | Revision | Peak RSS (`VmHWM`) | Peak Swap | Peak Total (`RSS + Swap`) | RSS vs baseline | Elapsed wall | User + Sys CPU | Major faults |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Baseline (`9c82c5dd`) | 20.42 GiB (`21,409,356` KiB) | 6.30 GiB | 26.67 GiB | 100.0% | 21m59.49s | 23,502.4 s | 462,509 |
+| Baseline (version 0.6.0) | 20.42 GiB (`21,409,356` KiB) | 6.30 GiB | 26.67 GiB | 100.0% | 21m59.49s | 23,502.4 s | 462,509 |
 | Wave 1 + Wave 2 (spilled stills, bit-sliced maps, bounded pools, shared replay pool) | 11.76 GiB (`12,330,880` KiB) | 0.00 GiB | 11.76 GiB | 57.6% (-42.4%) | 21m21.34s | 23,015.1 s | 2 |
 | Wave 3 (+ glibc `mallopt` 1 MiB mmap threshold + pre-window flash release) | 8.27 GiB (`8,669,768` KiB) | 0.00 GiB | 8.27 GiB | 40.5% (-59.5%) | 21m00.64s | 22,828.1 s | 1,191 |
 
@@ -354,7 +376,7 @@ and 132,015,644 B HTML SHA-256 `34f907b3dc86e36a0be11fe720f9650b47dbd6507bdec15e
 
 | Revision | Peak RSS (`VmHWM`) | Replay peak | Post-replay peak | Elapsed wall | User + Sys CPU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Baseline (`9c82c5dd`) | 8.50 GiB (`8,908,100` KiB) | 8.50 GiB | 3.60 GiB | 41.93 s | 492.4 s |
+| Baseline (version 0.6.0) | 8.50 GiB (`8,908,100` KiB) | 8.50 GiB | 3.60 GiB | 41.93 s | 492.4 s |
 | Wave 1 (spilled stills, bit-sliced maps, phase `malloc_trim`, bounded queues/pools) | 5.84 GiB (`6,123,832` KiB) | 5.84 GiB | 1.37 GiB | 27.89 s | 431.5 s |
 | Wave 2 (+ shared replay pool, no replay `lum_q` spares, tightened `batch_cap`) | 5.49 GiB (`5,757,756` KiB) | 4.54 GiB | 1.58 GiB | 28.23 s | 438.3 s |
 | Wave 3 (+ glibc `mallopt` 1 MiB mmap threshold + pre-window flash release) | 4.97 GiB (`5,216,228` KiB) | 3.43 GiB | 0.75 GiB | 29.13 s | 435.7 s |
@@ -363,8 +385,8 @@ and 132,015,644 B HTML SHA-256 `34f907b3dc86e36a0be11fe720f9650b47dbd6507bdec15e
 
 The code of version 0.7.0 on the whole film, measured on 2026-12-25 with 24 threads, both reports, no
 `--memory`, and no other job on the machine. The musl build is the archive for Linux x86-64 that users
-download, made with `cargo xtask dist` from `f0c582ac`. The glibc build
-(`x86_64-unknown-linux-gnu`, release) was made in the CI container from `d8fd9e0e`, the same program code
+download, made with `cargo xtask dist` before the version number was raised. The glibc build
+(`x86_64-unknown-linux-gnu`, release) was made in the CI container from the same program code
 ([ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md)):
 
 | Build and rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
@@ -396,9 +418,9 @@ burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
 checks are reported per workload below:
 
-* **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
-  six rule sets, 24 threads, musl, JSON + HTML, base `fca747eb3` vs an intermediate pre-fix build
-  not in this history, measured 2026-12-27; exit code `1` on all four turns, JSON and HTML reports
+* **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all six rule sets, 24
+  threads, musl, JSON + HTML, base [state 4](#states-of-the-code-between-070-and-100) vs an intermediate pre-fix
+  build not in this history, measured 2026-12-27; exit code `1` on all four turns, JSON and HTML reports
   byte-identical by SHA-256 between base and modified build):
 
 | Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
@@ -408,11 +430,11 @@ checks are reported per workload below:
 | Modified (turn 2) | 3.48 GiB (`3,651,060` KiB) | 55.38 s | 814.52 s | 57.00 s | 6.93 M |
 | Base (turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
 
-* **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
-  24 threads, musl, JSON + HTML, base `4d4df7057` vs an intermediate build not in this history;
-  exit code `1`, JSON byte-identical between base and modified build): overall peak RSS dropped
-  49.9% from `7.22` GiB (`7,566,836` KiB, peaking in replay) down to `3.62` GiB (`3,791,216` KiB,
-  Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern workers.
+* **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets, 24 threads, musl,
+  JSON + HTML, base [state 1](#states-of-the-code-between-070-and-100) vs an intermediate build not in this history;
+  exit code `1`, JSON byte-identical between base and modified build): overall peak RSS dropped 49.9% from `7.22`
+  GiB (`7,566,836` KiB, peaking in replay) down to `3.62` GiB (`3,791,216` KiB, Pass 1 `3.56` GiB, replay `<= 3.62`
+  GiB) with 8 steady pattern workers.
 * **Full 1080p *Dominion*** (before the three follow-up Pass-1 fixes below; musl without mimalloc,
   24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because external
   browser/FFmpeg load started after minute 8; JSON SHA-256
@@ -422,24 +444,24 @@ checks are reported per workload below:
   peaked at `4.34` GiB (`4,552,416` KiB, `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet
   spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to
   116m40s).
-* **Follow-up build with three Pass-1 spike fixes (`5e9d66969` vs the build above, musl, 24
-  threads, JSON + HTML):** compared against the pre-fix build above, a later build adding chunked
-  `eval_exact_dropped_batch` (4 concurrent scratches), idle-trimmed worker `CompactPlanes` after
-  64 calm frames, and Pass-1 `PatternDetector` bound-map release (alongside intervening lazy
-  red-share, counting and batching changes; the three fixes were not isolated in this comparison)
-  lowered the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB
-  (`3,399,508` KiB, `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to
-  116m40s passage from `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB,
-  `-6.2` s sys, `-317k` faults). The whole film was not measured with this build. The JSON reports
-  differ only in `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports
-  had the same byte size and were not compared byte by byte.
-* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, base `fca747eb3`
-  vs an intermediate build not in this history; all four figures were measured before
-  `release_flash_on_feed_end` was enabled in `film_speed`, and the 24-thread figures were also
-  measured before `film_speed` was updated from 4 replay workers to 2, while the 4-thread CI gate
-  already used 2 workers under the old formula):** lowered peak RSS in all four cases (`-158` MiB
-  at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the
-  ADR 0642 `film_speed` CI ceilings in `docs/performance-baseline.toml` remain unchanged.
+* **Follow-up build with three Pass-1 spike fixes (an earlier form of
+  [#1169](https://github.com/martinfrancois/seizurecheck/pull/1169) on
+  [state 5](#states-of-the-code-between-070-and-100) vs the build above, musl, 24 threads, JSON + HTML):** compared
+  against the pre-fix build above, a later build adding chunked `eval_exact_dropped_batch` (4 concurrent scratches),
+  idle-trimmed worker `CompactPlanes` after 64 calm frames, and Pass-1 `PatternDetector` bound-map release
+  (alongside intervening lazy red-share, counting and batching changes; the three fixes were not isolated in this
+  comparison) lowered the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB (`3,399,508` KiB,
+  `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to 116m40s passage from `3.70` GiB
+  (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB, `-6.2` s sys, `-317k` faults). The whole film was not
+  measured with this build. The JSON reports differ only in `tool_version` (`0.7.0` to `0.7.1`) with identical exit
+  code `1`; the HTML reports had the same byte size and were not compared byte by byte.
+* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, base
+  [state 4](#states-of-the-code-between-070-and-100) vs an intermediate build not in this history; all four figures
+  were measured before `release_flash_on_feed_end` was enabled in `film_speed`, and the 24-thread figures were also
+  measured before `film_speed` was updated from 4 replay workers to 2, while the 4-thread CI gate already used 2
+  workers under the old formula):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
+  Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings in
+  `docs/performance-baseline.toml` remain unchanged.
 
 The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
 15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
@@ -770,8 +792,9 @@ and verify byte-identical reports on a Linux machine:
 [Itochu's HD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/03/6972/)
 measured about 15 minutes for HardingFPA Desktop 6.2.1 to check one hour of HD ProRes 422
 under Ofcom on a Xeon E5-1620 v3. That rate would give 30 minutes for two hours. The test
-doesn't give an exact frame rate or raster, and the machine here is different. The next section
-has an hour of ProRes on this machine.
+doesn't give an exact frame rate or raster, and the machine here is different. The next two sections
+have ProRes on this machine: an hour that repeats ten minutes six times, and a real half hour. By the
+half hour, an hour of *Dominion* takes about 20 minutes on the Core Ultra 9 285, not 15.
 
 In [Itochu's separate UHD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/01/6946/),
 one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon W-2133.
@@ -787,7 +810,11 @@ second 700. Scene mix and the amount of detailed pattern analysis affect the rat
 ### One hour of HD ProRes
 
 [Issue 694](https://github.com/martinfrancois/seizurecheck/issues/694) aims at 15 minutes for one
-hour of HD ProRes 422 under Ofcom. Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
+hour of HD ProRes 422 under Ofcom. **By a real half hour, an hour of *Dominion* would miss that by about
+5 minutes.** The file of this section stays under 15 minutes, but it repeats the same ten minutes six times.
+The real half hour, in [the next section](#a-real-half-hour-of-hd-prores), gives about 20 minutes for an hour.
+
+Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
 24 threads, both reports written, and no other job on the machine. The programs are builds for glibc, made in
 the CI container, not the musl build of the release archives:
 
@@ -795,11 +822,12 @@ the CI container, not the musl build of the release archives:
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `4eb6cd07`, one decoder thread | Ofcom | 23m51.70s | 62.9 | 14,029.7 core-s | 9.8 | 2.57 GiB |
 | The same with [#992](https://github.com/martinfrancois/seizurecheck/pull/992), several decoder threads | Ofcom | 15m05.02s | 99.4 | 15,942.1 core-s | 17.6 | 2.73 GiB |
-| `d8fd9e0e`, version 0.7.0 | Ofcom | 14m52.19s | 100.9 | 15,645.0 core-s | 17.5 | 2.61 GiB |
+| Version 0.7.0 | Ofcom | 14m52.19s | 100.9 | 15,645.0 core-s | 17.5 | 2.61 GiB |
 | `4eb6cd07` with #992 | All six | 36m53.48s | 40.7 | 39,118.6 core-s | 17.7 | 6.49 GiB |
 
 * **Ofcom alone:** decoding on several threads takes 37% off the time, for 14% more CPU time. Version 0.7.0
-  is just under 15 minutes on this file, but a real hour takes longer, as calculated below.
+  is just under 15 minutes on this repeated file. It didn't run on a longer stretch of ProRes without
+  repeats. A later trial did, and gives about 20 minutes for an hour ([the next section](#a-real-half-hour-of-hd-prores)).
 * **All six:** the hour takes about 37 minutes, 2.4 times as long as Ofcom alone. Decoding on several
   threads hardly helps here, because the analysis sets the pace. The minute below shows it.
 
@@ -827,12 +855,8 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 
 * The scenes repeat.
 * The program reads the whole file for its fingerprint before the analysis, and once more at the end. The two
-  took about 40 s together here, 0.47 GB/s. By calculation, a file of 55.4 GB adds about 100 s
-  before the analysis, and up to 100 s more at the end, where the second one runs beside the writing of the
-  reports. The hour under Ofcom would then take about 17 to 18 minutes with version 0.7.0.
-  Since then most files wait less
-  ([the fingerprint beside the analysis](#the-fingerprint-beside-the-analysis)), but not one of this size on
-  a machine with less than 110 GB of free memory.
+  took about 40 s together here, 0.47 GB/s. For a real hour they take about 4 minutes, by the half hour
+  in the next section.
 * From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
   read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
 
@@ -840,6 +864,53 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 the fast paths of the analysis
 ([#984](https://github.com/martinfrancois/seizurecheck/issues/984),
 [#985](https://github.com/martinfrancois/seizurecheck/issues/985)).
+
+### A real half hour of HD ProRes
+
+The half hour is 45,000 different frames: seconds 1,000 to 2,800 of *Dominion*, converted like the files of
+the section above, 27,275,217,936 bytes. Measured on 2026-12-28 on the same machine, with 24 threads, both reports
+written, no other heavy job, `--memory 6GB` and Ofcom alone. Just before the two runs of the half hour, other work
+took 50% and 2% of one processor. The half hour wasn't in the page cache at the start of either run.
+
+The program was a trial, not a release: a musl build with mimalloc 3.7.2 as its allocator, which gave freed memory
+back at once in the replay. Its code was [state 11](#states-of-the-code-between-070-and-100), but with earlier forms
+of [#1201](https://github.com/martinfrancois/seizurecheck/pull/1201) and
+[#1202](https://github.com/martinfrancois/seizurecheck/pull/1202) in place of the final ones. Version 0.7.0 didn't run on
+the half hour.
+
+| File | Run | Elapsed | CPU time | Peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| Repeated hour | only one | 14m19.75s | 14,926.8 core-s | 1.83 GiB |
+| Real half hour | first | 10m03.23s | 7,516 core-s | 1.83 GiB |
+| Real half hour | second | 10m00.36s | 7,430 core-s | 1.80 GiB |
+
+**By this, an hour takes about 20 minutes 4 seconds**, twice the mean of the two runs. The rule was
+fixed before the runs: the whole time counts twice, because the hashing and the analysis both grow with the
+length. No real hour was measured. The two runs gave the same JSON and HTML reports byte for byte.
+
+Where the time of the half hour goes, in seconds:
+
+| Part | First run | Second run | Mean | Processors busy |
+| --- | ---: | ---: | ---: | ---: |
+| Hashing before the analysis | 59.4 | 58.4 | 58.9 | 0.7 |
+| First pass | 391.7 | 392.4 | 392.1 | 18 |
+| Still frames and first part of the replay | 22.4 | 22.5 | 22.4 | 5 |
+| Rest of the replay, one long stretch with one reader | 67.6 | 67.9 | 67.7 | 2 |
+| Hashing at the end | 62.1 | 59.2 | 60.7 | 0.7 |
+
+The two rows of the replay come from the positions in the file and the processor time while the program
+ran, not from a log of the program.
+
+* **The replay may grow differently.** It depends on what the scenes show, so another half hour can have more
+  or less of it. But even with no still frames and no replay at all, and a first pass like this one, an
+  hour would take 17 minutes 3 seconds.
+* **The hashing takes a fifth of the time.** This file is larger than half of the free memory, so it doesn't get
+  the shorter way of [the next section](#the-fingerprint-beside-the-analysis). A real hour of 55.4 GB would need
+  about 111 GB of free memory for it, the repeated hour of 9.24 GB only 18.5 GB.
+  [Issue 1203](https://github.com/martinfrancois/seizurecheck/issues/1203) has two ideas for such files.
+* **Version 0.7.0** took 32 s longer than this trial on the repeated hour. Nothing here suggests that it would
+  check a real hour faster than the trial. Part of the 32 s is probably the shorter hashing, which a file of
+  55 GB doesn't get on this machine. The two builds also differ in their C library and allocator.
 
 ### The fingerprint beside the analysis
 
@@ -1443,10 +1514,10 @@ Where the edges lie is hard to predict, so the pass has no branch. A line still 
 where only the exact luminance decides whether a change is large enough, and where the two rules
 read the line differently.
 
-Processor time of the whole check with all six rule sets, 4 threads and `--memory 17GB`, on GitHub's
-hosted Linux runners (`ubuntu-26.04`) on 27 December 2026, against b083ce050. Each clip had 24 pairs
-of runs with the order changed from pair to pair. The JSON and HTML reports and the exit codes were
-equal in every pair:
+Processor time of the whole check with all six rule sets, 4 threads and `--memory 17GB`, on GitHub's hosted Linux
+runners (`ubuntu-26.04`) on 27 December 2026, against [state 5](#states-of-the-code-between-070-and-100) with
+[#1172](https://github.com/martinfrancois/seizurecheck/pull/1172). Each clip had 24 pairs of runs with the order
+changed from pair to pair. The JSON and HTML reports and the exit codes were equal in every pair:
 
 | Clip | Change | Standard error |
 | --- | ---: | ---: |
@@ -2128,7 +2199,7 @@ three with 24, and the times are means. The lines on the upper 24% and on no red
 with 24 threads as well. The runners differ in speed, so only the times before and after in one cell
 compare. They have 4 processors, so 24 threads share those: the elapsed time there is not that of a machine
 with 24. The instructions were counted with 24 threads by Cachegrind, which runs one thread at a time.
-Before is fca747eb. Figures of 2026-12-26:
+Before is [state 4](#states-of-the-code-between-070-and-100). Figures of 2026-12-26:
 
 | Clip | 4 threads, 14 GB: processor time | Elapsed time | 24 threads, 40 GB: processor time | Elapsed time | Instructions |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -2623,10 +2694,10 @@ these cells it divided three times for each part of a block that lies in another
 times for a block at 1080p, although every band of the picture is cut into blocks in the same way. The
 cells now come from a table that each map works out once for the whole check.
 
-Nine one-minute passages of *Dominion* (1080p) with all six rule sets, `--threads 8` and both reports,
-sampled every millisecond on 2026-12-27 on 8 reserved processors, one run of each build in turn. The
-builds are the merge 7ba44d08 and this change on top of it. Processor time, without the last seconds of
-each passage, where frames are checked one at a time:
+Nine one-minute passages of *Dominion* (1080p) with all six rule sets, `--threads 8` and both reports, sampled every
+millisecond on 2026-12-27 on 8 reserved processors, one run of each build in turn. The builds are
+[state 5](#states-of-the-code-between-070-and-100) and this change on top of it. Processor time, without the last
+seconds of each passage, where frames are checked one at a time:
 
 | Work | Before | After |
 | --- | ---: | ---: |
@@ -2671,23 +2742,23 @@ Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames,
 A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
 more frames than these 30.
 
-The search for the count then got cheaper
-([issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030)). The tally counts only pixels that
-have at least the runs a tally begins with, and keeps a list of the blocks that hold them. A window adds
-up its tiles from only those blocks, and it tries the count of the frame before first. Callgrind counted
-152 pictures of *Dominion* (1080p) from a passage with flashing on 2026-12-26, with all six rule sets
-and `--threads 24`, in millions of instructions, at 8a4dae20 (0.7.0) and at 348ab561:
+The search for the count then got cheaper ([issue
+1030](https://github.com/martinfrancois/seizurecheck/issues/1030)). The tally counts only pixels that have at least
+the runs a tally begins with, and keeps a list of the blocks that hold them. A window adds up its tiles from only
+those blocks, and it tries the count of the frame before first. Callgrind counted 152 pictures of *Dominion* (1080p)
+from a passage with flashing on 2026-12-26, with all six rule sets and `--threads 24`, in millions of instructions,
+at 8a4dae20 (0.7.0) and with [#1065](https://github.com/martinfrancois/seizurecheck/pull/1065) on top:
 
-| Work | 8a4dae20 | 348ab561 |
+| Work | 8a4dae20 | With [#1065](https://github.com/martinfrancois/seizurecheck/pull/1065) |
 | --- | ---: | ---: |
 | In the tally, splitting the pixels by their count | 1,364 | 173 |
 | The whole tally | 3,863 | 1,630 |
 | The whole run without the waiting threads' search for work | 116,330 | 114,023 |
 
-348ab561 also holds a second change: the bits of the strong transitions between turning points are
-copied only for frames that have enough of them for a scene change. It has no count of its own here. The
-search for work of threads that wait is left out, because it depends on how the threads happen to run. A
-passage without flashing gains less, since no tally runs in it.
+[#1065](https://github.com/martinfrancois/seizurecheck/pull/1065) also holds a second change: the bits of the strong
+transitions between turning points are copied only for frames that have enough of them for a scene change. It has no
+count of its own here. The search for work of threads that wait is left out, because it depends on how the threads
+happen to run. A passage without flashing gains less, since no tally runs in it.
 
 Two passages of 30 seconds were checked four times with each build, in turn. The median processor time
 went from 47.8 s to 46.9 s in the one with this flashing and from 74.0 s to 74.3 s in the other. Runs of
@@ -2699,15 +2770,14 @@ only on the bits in use. On the same 152 pictures of *Dominion* the tally went f
 instructions, with the same number of splits by count (502,899). In four one-minute passages, five runs of
 each build in turn under other load on 2026-12-26, its processor time went from 24.4 s to 17.1 s.
 
-In batches the tally counted something that was there already: the bit slices of the counter hold the
-count of every pixel, up to 63 runs, at the last frame of the batch. It now takes these counts over and
-steps them from frame to frame, and begins only where a pixel is over the limit. Ten one-minute passages
-of *Dominion* with all six rule sets, `--threads 8` and both reports, sampled every millisecond on
-2026-12-27 on 8 reserved processors, without the last seconds of each passage: the tally went from 12.7
-s to 7.6 s of processor time, out of 1,405 s for the whole check. The build before was 7ba44d08. The
-build after was not published. It held an earlier version of this change, before some of its steps were
-put into one function, and three others that don't touch the tally's code. Each passage ran once with
-each build, so the spread between runs isn't known.
+In batches the tally counted something that was there already: the bit slices of the counter hold the count of every
+pixel, up to 63 runs, at the last frame of the batch. It now takes these counts over and steps them from frame to
+frame, and begins only where a pixel is over the limit. Ten one-minute passages of *Dominion* with all six rule
+sets, `--threads 8` and both reports, sampled every millisecond on 2026-12-27 on 8 reserved processors, without the
+last seconds of each passage: the tally went from 12.7 s to 7.6 s of processor time, out of 1,405 s for the whole
+check. The build before was [state 5](#states-of-the-code-between-070-and-100). The build after was not published.
+It held an earlier version of this change, before some of its steps were put into one function, and three others
+that don't touch the tally's code. Each passage ran once with each build, so the spread between runs isn't known.
 
 ### Planes and small buffers that are used again
 
@@ -2745,11 +2815,12 @@ which holds [the cheaper look at a sample](#flashes-that-move) and hands the buf
 run beside both, and the last parallel step of the batch before can run beside taking the buffers, so a check
 may gain less than the figures below.
 
-Both were timed on 2026-12-27 in programs of 4dd7f5df and f433fd8c with clocks added, with all six rule sets
-and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in these
-figures. Twelve public clips ran, each on one of four hosted Linux runners and in the order before, after,
-after, before, twice. In them 2,176 frames were checked in batches. The figures are the mean time for all
-twelve clips:
+Both were timed on 2026-12-27 in programs of [state 9](#states-of-the-code-between-070-and-100) and of an earlier
+form of [#1190](https://github.com/martinfrancois/seizurecheck/pull/1190) on top of it, with clocks added, with all
+six rule sets and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in
+these figures. Twelve public clips ran, each on one of four hosted Linux runners and in the order before, after,
+after, before, twice. In them 2,176 frames were checked in batches. The figures are the mean time for all twelve
+clips:
 
 | Step | Before | After |
 | --- | ---: | ---: |
@@ -2912,9 +2983,11 @@ Callgrind on 2026-12-26, in millions:
 | Changes added up by cells for flashes that move, `Analyzer::track_whole_frame` | 0 | 2,359 | 0 | 2,521 |
 | Last place of a failure, `Counter::settle_the_last_place` | 0 | 391 | 0 | 858 |
 
-"Before this change" is c6f00089. The three parts are features that came after the baseline. Leaving out
-the map and the last place takes away 4,220 and 521 million on the first clip and 4,720 and 1,280 on the
-second, so together with the cells they are about 85% of the added work.
+"Before this change" is version 0.7.0 with [#1041](https://github.com/martinfrancois/seizurecheck/pull/1041) and
+[#1067](https://github.com/martinfrancois/seizurecheck/pull/1067). The
+three parts are features that came after the baseline. Leaving out the map and the last place takes away 4,220 and
+521 million on the first clip and 4,720 and 1,280 on the second, so together with the cells they are about 85% of
+the added work.
 
 What changed:
 
@@ -2981,13 +3054,13 @@ difference counts: the bound took 8 µs instead of 124 for a 1080p frame, the te
 to a fifth of the time, and the parts of all lines of a 1080p frame 0.12 to 0.19 ms instead of 1.3 to
 1.6.
 
-The whole program was measured the same day on hosted runners, with the release builds of 7ba44d08 and
-of this change, all six rule sets, JSON and HTML. The two excerpts of *Tears of Steel* have 192
-frames each, from 2:00 and from 7:00, scaled to 1920 by 1080. Film grain gives the search more edges
-to read, so they were measured again with grain from the `noise` filter of FFmpeg (`c0f=t+u`). The
-programs ran in the order before, after, after, before, each six times without grain and ten times
-with it. With `--memory 17GB` and 4 threads the full parallel pass runs, as on a computer with enough
-memory. Cachegrind counted the instructions of the first 36 frames in the same pass:
+The whole program was measured the same day on hosted runners, with the release builds of
+[state 5](#states-of-the-code-between-070-and-100) and of this change, all six rule sets, JSON and HTML. The two
+excerpts of *Tears of Steel* have 192 frames each, from 2:00 and from 7:00, scaled to 1920 by 1080. Film grain gives
+the search more edges to read, so they were measured again with grain from the `noise` filter of FFmpeg (`c0f=t+u`).
+The programs ran in the order before, after, after, before, each six times without grain and ten times with it. With
+`--memory 17GB` and 4 threads the full parallel pass runs, as on a computer with enough memory. Cachegrind counted
+the instructions of the first 36 frames in the same pass:
 
 | Full parallel pass | Grain | Processor seconds before | After | Difference | Instructions |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -3024,10 +3097,11 @@ loop now names its SSE2 instructions with the crate `wide`
 highest luminance of 16 pixels on the way. SSE2 has no minimum of 32-bit integers, so the loop takes that of
 floats whose bits have the same order. The loop alone takes 66 to 72% of the time it took before.
 
-Processor time of the whole check against 7ba44d08, on GitHub's Linux runners on 2026-12-27: clips of the
-[public reference media](https://github.com/martinfrancois/seizurecheck-reference-media), 4 threads, JSON and
-HTML reports on, 24 pairs of runs for each clip (22 for the last) after a warm-up, with the program that runs first changing from
-pair to pair. The change is the mean of the pairs with its standard error.
+Processor time of the whole check against [state 5](#states-of-the-code-between-070-and-100), on GitHub's Linux
+runners on 2026-12-27: clips of the [public reference
+media](https://github.com/martinfrancois/seizurecheck-reference-media), 4 threads, JSON and HTML reports on, 24
+pairs of runs for each clip (22 for the last) after a warm-up, with the program that runs first changing from pair
+to pair. The change is the mean of the pairs with its standard error.
 
 | Clip | Before | Change |
 | --- | ---: | ---: |
@@ -3062,10 +3136,11 @@ their luminance is measured where it is kept
 ([ADR 0683](adr/0683-the-last-frames-of-a-batch-stay-in-planes.md)).
 
 On ten one-minute passages of a feature film in HD the whole check took 1.67% ± 0.21 less processor time against
-4dd7f5dfa, and less on each of them (0.65% to 2.81%). The elapsed time fell by 0.91% ± 0.42, but rose on three
-passages, by up to 0.85%. These are means of the passages with their standard error, from four runs of each program
-for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a warm-up, on
-2026-12-27. The mean peak memory was 0.09% higher, and 1.43% (26 MiB) higher on the passage where it rose most.
+[state 9](#states-of-the-code-between-070-and-100), and less on each of them (0.65% to 2.81%). The elapsed time fell
+by 0.91% ± 0.42, but rose on three passages, by up to 0.85%. These are means of the passages with their standard
+error, from four runs of each program for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in
+changing order after a warm-up, on 2026-12-27. The mean peak memory was 0.09% higher, and 1.43% (26 MiB) higher on
+the passage where it rose most.
 
 These runs had `--memory 14GB`, which gives the [small parallel
 pass](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) with batches of 4 frames. The
@@ -3125,15 +3200,15 @@ The file flashes. Check it without playing it.
 On 2026-12-26 the images moved to the fast level of the `png` crate
 ([ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md)). Two passages of 30
 seconds from *Dominion*, 1080p H.264 at 25 frames per second, were checked with all six rule sets, an
-HTML report and `--threads 24 --memory 20GB`: 8a4dae20 (0.7.0) and 996258cd in turn, three times each,
+HTML report and `--threads 24 --memory 20GB`: 8a4dae20 (0.7.0) and this change in turn, three times each,
 both built with glibc and line tables on a machine with 24 threads.
 
 | Median of 3 | Passage A | Passage B |
 | --- | ---: | ---: |
 | Processor time, 8a4dae20 | 73.2 s | 112.4 s |
-| Processor time, 996258cd | 70.8 s | 108.3 s |
+| Processor time, this change | 70.8 s | 108.3 s |
 | HTML report, 8a4dae20 | 12,688,212 bytes | 36,767,496 bytes |
-| HTML report, 996258cd | 14,038,156 bytes | 38,422,300 bytes |
+| HTML report, this change | 14,038,156 bytes | 38,422,300 bytes |
 
 The load average was about 30, so elapsed times say nothing here. Most of the time beyond the
 analysis is the second count for the marks. A film has the same number of marks and far more pictures:
@@ -3167,13 +3242,12 @@ change yet.
 
 ### A rising red share from the code values
 
-On 8-bit video under BT.1886 the red check tells from the code values alone that the red share of a
-pixel lies above its lowest one so far
-([ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md)). On 2026-12-27 the programs
-of 7ba44d08a and b11d358b2, release builds with glibc and line tables, checked clips of the
-[real footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on one runner, in
-turn, ten times each, with `--threads 24 --memory 8GB` and both reports. Processor time is user and
-system time together. The share is the median of the ten pairs, with the lowest and the highest.
+On 8-bit video under BT.1886 the red check tells from the code values alone that the red share of a pixel lies above
+its lowest one so far ([ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md)). On 2026-12-27 the
+programs of [state 5](#states-of-the-code-between-070-and-100) without and with this change, release builds with
+glibc and line tables, checked clips of the [real footage](reference-set/real-footage.md) on GitHub's Linux runners,
+each clip on one runner, in turn, ten times each, with `--threads 24 --memory 8GB` and both reports. Processor time
+is user and system time together. The share is the median of the ten pairs, with the lowest and the highest.
 
 | Clip | Rule sets | Before | After | After as a share of before |
 | --- | --- | ---: | ---: | ---: |
@@ -3194,7 +3268,7 @@ The still picture shows no clear change there. Two rule sets take longer than al
 pictures, probably because only a check of all six analyses such frames in groups
 ([ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md)). The
 reports and exit codes of all runs were the same byte for byte, also with 1 and 4 threads.
-The final commit differs from b11d358b2 in tests and notes only.
+The final form of the change differs from the measured one in tests and notes only.
 
 ### Writing the pictures of the HTML report
 
@@ -3219,12 +3293,13 @@ Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 t
 10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
 memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
-On the evening of 2026-12-27 a trial build of edd7bd9c5 (musl, `mimalloc` 3.7.2) with the helpers checked the
-whole film with all six rule sets and 24 threads in 993 s, on a machine with little other work. Writing the
-report of 6.0 GB took about the last 7 s. In the first two of them the last look at the file ran beside it.
-After that the writer and the four helpers together kept about one processor busy, so they mostly waited. The
-helpers still took turns to read from the file of the pictures.
-[ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md) ends that.
+On the evening of 2026-12-27 a trial build (musl, `mimalloc` 3.7.2) of
+[state 7](#states-of-the-code-between-070-and-100) with most of the changes of state 9 and the helpers checked the
+whole film with all six rule sets and 24 threads in 993 s, on a machine with little other work. Writing the report
+of 6.0 GB took about the last 7 s. In the first two of them the last look at the file ran beside it. After that the
+writer and the four helpers together kept about one processor busy, so they mostly waited. The helpers still took
+turns to read from the file of the pictures. [ADR
+0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md) ends that.
 
 A throw-away test like the first one wrote a report of 5.8 GB with 24 threads that evening. It has 7,000
 made-up pictures, 3.85 GB in all, and shows 972 of them twice. The kinds took turns, in the opposite order in
@@ -3253,18 +3328,17 @@ checks.
 
 ### Rectangles near the limit of extended flashing
 
-A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
-the rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that
-the warning counts as near the limit. Of a frame that can only join the open warning it reads only the
-pixels outside of the rectangle that this warning has already, unless another reading needs them all. A
-group that can't read the counts of its earlier frames again measures the rectangle for more frames, and
-always the whole of it. The comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27
-release builds with glibc of 7ba44d08a and of an earlier version of this change, which reads the same
-pixels, checked clips of the [real footage](reference-set/real-footage.md) on GitHub's Linux runners, each
-clip on one runner, in turn, ten times each, with all six rule sets, `--threads 24 --memory 8GB` and both
-reports. Processor time is user and system time together, here the median of the ten runs. The share is
-the median of the ten pairs, with the lowest and the highest, so it can differ a little from the share of
-the two medians.
+A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured the
+rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that the warning
+counts as near the limit. Of a frame that can only join the open warning it reads only the pixels outside of the
+rectangle that this warning has already, unless another reading needs them all. A group that can't read the counts
+of its earlier frames again measures the rectangle for more frames, and always the whole of it. The comment at
+`ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27 release builds with glibc of
+[state 5](#states-of-the-code-between-070-and-100) and of an earlier version of this change, which reads the same
+pixels, checked clips of the [real footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on
+one runner, in turn, ten times each, with all six rule sets, `--threads 24 --memory 8GB` and both reports. Processor
+time is user and system time together, here the median of the ten runs. The share is the median of the ten pairs,
+with the lowest and the highest, so it can differ a little from the share of the two medians.
 
 | Clip | Before | After | After as a share of before |
 | --- | ---: | ---: | ---: |
@@ -3903,10 +3977,10 @@ future work does not repeat dead ends unless the listed assumptions change.
     runs.
 
 * **Counting the outer blocks of a rectangle back one by one.**
-  * *Tried:* On 7ba44d08a, which measured the rectangle in nearly every frame, a rectangle alone no
-    longer started the running counts of a group. The search went from the outside in and counted each
-    block it met back to its frame.
-  * *Measured outcome:* On 2026-12-27, against 7ba44d08a with 24 threads and all six rule sets, the medians
+  * *Tried:* On [state 5](#states-of-the-code-between-070-and-100), which measured the rectangle in nearly every
+    frame, a rectangle alone no longer started the running counts of a group. The search went from the outside in
+    and counted each block it met back to its frame.
+  * *Measured outcome:* On 2026-12-27, against that state with 24 threads and all six rule sets, the medians
     of twelve pairs were 99.8% to 102.1% of the processor time on the five clips of
     [the table for these rectangles](#rectangles-near-the-limit-of-extended-flashing), each played once, with
     the same reports.
@@ -4414,13 +4488,14 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* The search along a line is about a tenth of the program on the passages, so a tenth less
     there is only 1.0% of the whole. Why the passages show less than that is not known. The runs vary too
     much to rule out a small gain. The time of each function in the whole program was not sampled. The
-    timing program named the processor's instructions directly, and the code on the branch uses the crate
-    `wide`.
-  * *Revisit criteria:* When the search along a line takes a much larger share of the time, or with a
-    steadier measurement or samples by function that show at least 0.4% less processor time in the whole
-    program. The code with its proof and tests is on the branch `perf/filter-windows-by-brackets`, commit
-    e0aeddc8d. The measured program had the same code except for tests, comments and a check at compile
-    time. Its base was 9c2cf4e74.
+    timing program named the processor's instructions directly, and the code written for the program uses the
+    crate `wide`.
+  * *Revisit criteria:* When the search along a line takes a much larger share of the time, or with a steadier
+    measurement or samples by function that show at least 0.4% less processor time in the whole program. The tag
+    `research/window-brackets` preserves the code with its proof and tests. The measured program had the same code
+    except for tests, comments and a check at compile time. Its base was
+    [state 5](#states-of-the-code-between-070-and-100) with
+    [#1172](https://github.com/martinfrancois/seizurecheck/pull/1172) and the crate `wide`.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
@@ -5111,13 +5186,12 @@ future work does not repeat dead ends unless the listed assumptions change.
     `(threads / 3).clamp(4, 8)` (8 on 24 threads) to `(threads / 4).clamp(4, 6)` (6 on 24 threads)
     while keeping `max_burst = 1`, `flush_max_burst = 0`, `max_in_flight = 24`, and
     `MAX_LUM_Q_SPARES = 24`.
-  * *Measured outcome:* In warmed alternating A/B/C on the stripe-heavy 120-second *Dominion*
-    passage (all six rule sets, 24 threads, musl, base `9e96adfe8`), 6 steady workers saved only
-    `38 MiB` peak RSS over 8 steady workers (`3.39 GiB` vs `3.42 GiB`, both `-1.89 GiB` below the
-    `5.23 GiB` base), while regressing mean user time by `+28.4 s` (`823.7 s` vs `795.3 s` for 8
-    workers and `814.4 s` for base). On the 580-second passage, 8 steady workers cost only `+43 MiB`
-    peak RSS (`3.62 GiB` vs `3.57 GiB`) while cutting `-0.53 M` minor faults (`33.60 M` vs
-    `34.13 M`) and `-20.5 s` kernel time (`173.5 s` vs `194.0 s`).
+  * *Measured outcome:* In warmed alternating A/B/C on the stripe-heavy 120-second *Dominion* passage (all six rule
+    sets, 24 threads, musl, base [state 3](#states-of-the-code-between-070-and-100)), 6 steady workers saved only
+    `38 MiB` peak RSS over 8 steady workers (`3.39 GiB` vs `3.42 GiB`, both `-1.89 GiB` below the `5.23 GiB` base),
+    while regressing mean user time by `+28.4 s` (`823.7 s` vs `795.3 s` for 8 workers and `814.4 s` for base). On
+    the 580-second passage, 8 steady workers cost only `+43 MiB` peak RSS (`3.62 GiB` vs `3.57 GiB`) while cutting
+    `-0.53 M` minor faults (`33.60 M` vs `34.13 M`) and `-20.5 s` kernel time (`173.5 s` vs `194.0 s`).
   * *Root cause:* Under that trial's tight burst limits (`max_burst = 1`, `flush_max_burst = 0`,
     and disabled `caller_scratch` on large pools), the 2 extra steady workers added only ~40 MiB
     while preventing pattern queue starvation on dense stripe scenes. (On 24 threads today,

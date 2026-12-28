@@ -216,12 +216,13 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
 * Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
   `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
-* Good, because on the passages measured the replay stays within the memory of the small parallel
-  pass. With `--memory 4.1GB` the 580-second passage peaked at 4.82 GB with 3 workers (826b3e63f) and at
-  3.61 GB with 2 (41a89c512), all six rule sets, 24 threads, both reports. Both programs were built the
-  same way and wrote the same JSON and HTML reports, and each ran once. Stripes in four stretches of a
-  1080p video in 10-bit 4:4:4 peaked at 3.76 GB at most with 4.1 GB for all six rule sets, and at
-  1.36 GB at most with 1.6 GB for NHK/JBA, Ofcom, ITU-R BT.1702 or ISO 9241-391 alone.
+* Good, because on the passages measured the replay stays within the memory of the small parallel pass. With
+  `--memory 4.1GB` the 580-second passage peaked at 4.82 GB with 3 workers
+  ([state 7](../performance.md#states-of-the-code-between-070-and-100)) and at 3.61 GB with 2
+  ([state 8](../performance.md#states-of-the-code-between-070-and-100)), all six rule sets, 24 threads, both
+  reports. Both programs were built the same way and wrote the same JSON and HTML reports, and each ran once.
+  Stripes in four stretches of a 1080p video in 10-bit 4:4:4 peaked at 3.76 GB at most with 4.1 GB for all six
+  rule sets, and at 1.36 GB at most with 1.6 GB for NHK/JBA, Ofcom, ITU-R BT.1702 or ISO 9241-391 alone.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
   batches of 4 frames instead of up to 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on

@@ -79,14 +79,15 @@ ADR 0060.
 
 ### Confirmation
 
-On 2026-12-28, version 0.7.1 and 80623350, which has all changes named above, checked the same 1,445 test files of
-this repository. With the version number set aside:
+On 2026-12-28, version 0.7.1 and [state 11](../performance.md#states-of-the-code-between-070-and-100), which has
+all changes named above but still writes 4.0, checked the same 1,445 test files of this repository. With the
+version number set aside:
 
 * The new schema accepts all 655 reports of version 0.7.1.
-* The schema of 0.7.1 refuses 19 of the 640 reports of 80623350: 3 for `interlaced`, and 16 for the origin of the
+* The schema of 0.7.1 refuses 19 of the 640 reports of state 11: 3 for `interlaced`, and 16 for the origin of the
   field order.
-* No field that a report of 0.7.1 had is missing in the reports of 80623350.
-* Of the files, 611 have a report from both. 44 have one only from 0.7.1 and 29 only from 80623350, because
+* No field that a report of 0.7.1 had is missing in the reports of state 11.
+* Of the files, 611 have a report from both. 44 have one only from 0.7.1 and 29 only from state 11, because
   some files now get no verdict, and others now get one.
 
 Each file was checked with the default options, so without a time range and without a stated screen.

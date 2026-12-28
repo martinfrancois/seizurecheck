@@ -106,8 +106,7 @@ SEIZURECHECK_BROADCASTS=/path/to/recordings SEIZURECHECK_FOOTAGE=/path/to/footag
 gh workflow run ci.yml --ref <branch-or-tag-at-candidate> -f footage=all
 ```
 
-For 0.1.0 the macOS job refused the two 4K files for lack of memory. The
-[separate macOS comparison](https://github.com/martinfrancois/seizurecheck/blob/cbcd18e5a06e5fd3b5115933f923e390587e23c4/.github/workflows/macos-4k-comparison.yml)
+For 0.1.0 the macOS job refused the two 4K files for lack of memory. A separate macOS comparison
 checked out the candidate and matched both pinned results. Row P2 links those runs.
 The [current workflow](agents/local-ci.md#real-footage-on-every-platform) applies that budget
 to the two files during the ordinary footage check.

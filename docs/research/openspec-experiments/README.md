@@ -411,7 +411,7 @@ hour, with Opus agents, in throwaway checkouts, against thresholds written down 
   it, and a scenario name in each test gives that inside OpenSpec
   ([issue 551](https://github.com/martinfrancois/seizurecheck/issues/551)). The other 10
   requirements were not tried.
-- **AIUP, for problems 1 to 3.** `command-line` as of f637059d, the base of the review states below
+- **AIUP, for problems 1 to 3.** `command-line` as it was at the base of the review states below
   (43 requirements and 84 scenarios, against 50 and 104 on `main` now), became three use
   cases of about the same size, with every requirement, scenario, number and quoted string kept;
   AIUP's lint reported nothing. On four of the states of section 7 that hold 9 known defects, one

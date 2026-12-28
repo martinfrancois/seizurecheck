@@ -161,11 +161,11 @@ whose figures of 7 December 2026 it replaces, and
 [ADR 0380](0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md), whose budget
 of 9000 MB it raises.
 
-Peaks of the release build at e13161d4 on 24 December 2026, `--threads 4 --no-html --json`, 1920 by
-1080, on a machine shared with other work. Bytes per pixel are (peak less 160 MB) divided by the
-pixels of a frame. One pass is a run with `--memory-mb` between 1300 and 3700 at that size, "spare
-memory" a run without it. The clips and the stripes are those of ADR 0337. The flashing video is a real file of
-34 seconds and 24 frames per second that can't be shared.
+Peaks of a release build of 24 December 2026, made during the work on version 0.5.0, `--threads 4 --no-html
+--json`, 1920 by 1080, on a machine shared with other work. Bytes per pixel are (peak less 160 MB) divided by
+the pixels of a frame. One pass is a run with `--memory-mb` between 1300 and 3700 at that size, "spare memory" a
+run without it. The clips and the stripes are those of ADR 0337. The flashing video is a real file of 34 seconds
+and 24 frames per second that can't be shared.
 
 All six rule sets:
 

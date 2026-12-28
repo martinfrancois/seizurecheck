@@ -134,9 +134,10 @@ the same results:
 In an aborted run of seizurecheck itself a second request for the same block straight after the first was
 given, and the main arena held two freed pieces of 134 and 135 KB.
 
-**Time and peak memory.** One build of ba1607b98 with each of the settings in turn, seven rounds on a
-hosted machine for each clip, all six rule sets, 4 threads. The fast cuts are 1920x1080, the other two
-1280x534. Medians, processor time and peak resident memory; the reports were the same byte for byte:
+**Time and peak memory.** One build of [state 6](../performance.md#states-of-the-code-between-070-and-100) with
+each of the settings in turn, seven rounds on a hosted machine for each clip, all six rule sets, 4 threads. The
+fast cuts are 1920x1080, the other two 1280x534. Medians, processor time and peak resident memory; the reports
+were the same byte for byte:
 
 | Clip | 256 KiB | 256 KiB, `M_TOP_PAD` 256 KiB | 128 KiB |
 | --- | ---: | ---: | ---: |
@@ -144,12 +145,12 @@ hosted machine for each clip, all six rule sets, 4 threads. The fast cuts are 19
 | `big-buck-bunny-fast-cuts-1080p30.mp4` | 27.7 s, 1761 MiB | 27.7 s, 1763 MiB | 27.7 s, 1759 MiB |
 | `tears-of-steel-bridge-daylight.mov` | 9.6 s, 714 MiB | 9.6 s, 712 MiB | 9.6 s, 713 MiB |
 
-The memory savings went on after ba1607b98. So 256 and 128 KiB ran again on 14bdf7b13, eight rounds in
+The memory savings went on after state 6. So 256 and 128 KiB ran again on state 8, eight rounds in
 the same way. Street-pan took 12.6 s and 742 MiB with 256 KiB, and 12.6 s and 738 MiB with 128 KiB. The
 fast cuts took 28.4 s and 1833 MiB, and 28.4 s and 1817 MiB. Bridge-daylight took 9.7 s and 744 MiB, and
 9.7 s and 741 MiB. The page faults differed by less than 1%.
 
-On 24 threads the build of ba1607b98 ran twice with each setting on three one-minute passages of a feature film in
+On 24 threads the build of state 6 ran twice with each setting on three one-minute passages of a feature film in
 HD, in turn, on 16 reserved processors of an Intel Core Ultra 9 285. The six runs together took 1,435
 core-seconds with 256 KiB and 1,430 with 128 KiB, with a highest peak of 3.00 and 2.98 GiB and 3 to 6%
 more page faults with 128 KiB. The two runs of one setting differed by up to 13%, so this shows only that

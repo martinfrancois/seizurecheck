@@ -119,8 +119,9 @@ Every search starts with half of the lines.
 ## More Information
 
 Instructions of the whole command with all six rule sets on four threads, counted with Valgrind on a
-hosted Linux runner, in thousand millions. Without the change is 7ba44d08a, with it 0b24d86d8. The
-JSON reports of both are the same:
+hosted Linux runner, in thousand millions. Without the change is
+[state 5](../performance.md#states-of-the-code-between-070-and-100), with it the same code
+and an earlier form of this change. The JSON reports of both are the same:
 
 | Clip | Without | With | |
 | --- | ---: | ---: | ---: |

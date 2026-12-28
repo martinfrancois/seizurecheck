@@ -67,3 +67,9 @@ Restate a rule of a standard in your own words and cite the standard, its editio
   verified with the exact commands and results, what is out of scope, and what could not be run.
 - Decision records cite issues and pull requests as full Markdown links with text that says what
   they point to.
+- Name a commit only when it is on `main` or under a tag. Commits of open pull requests and of trials get
+  lost or replaced. Say in words what such a state had and lacked, and link the pull request that holds
+  the change. For figures measured before version 1.0.0,
+  [the table of states](../performance.md#states-of-the-code-between-070-and-100) has the names. The
+  evidence of a release candidate may name its commit where the page also names the tag with the same
+  files.
