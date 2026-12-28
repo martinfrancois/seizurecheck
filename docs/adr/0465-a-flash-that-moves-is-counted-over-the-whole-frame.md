@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-23
-decision-makers: ["martinfrancois approved that a moving flash fails", "implementing coding agent chose how it is counted"]
+decision-makers: ["martinfrancois approved that a moving flash fails", "implementing coding agent chose how it is counted", "martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -174,3 +174,5 @@ The verdict stays, and a warning says that an object may flash.
   unchanged and stay there.
 * What would reopen it: a text that says where successive flashes must lie, a Trace list with areas that share
   more than half, or harmless footage that the count fails.
+
+martinfrancois accepted this decision on 2026-12-28.

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-24
-decision-makers: ["implementing coding agent, for [issue 858](https://github.com/martinfrancois/seizurecheck/issues/858)"]
+decision-makers: ["implementing coding agent, for [issue 858](https://github.com/martinfrancois/seizurecheck/issues/858)", "martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -93,3 +93,5 @@ A warning in the way of [ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit
 
 * What would reopen it: footage known to be harmless that fails for a red flash that moves alone, or a text that says
   how red flashes on moving objects are judged.
+
+martinfrancois accepted this decision on 2026-12-28.

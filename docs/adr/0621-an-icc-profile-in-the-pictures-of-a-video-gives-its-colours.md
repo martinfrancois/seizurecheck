@@ -73,6 +73,10 @@ profile in the track.
 * Bad, because a JPEG picture whose embedded thumbnail holds another profile, or holds one alone, gets no verdict.
 * Bad, because a JPEG 2000 picture with a profile, and beside it a number or code points for readers that know no
   profile, gets no verdict. We know of no program that writes such a video.
+* Bad, because a JPEG 2000 video outside MXF that keeps R'G'B' or Y'CbCr with whole chroma and names its colours by a
+  profile alone still gets no verdict. A profile does not count as a statement of which of the two the samples are
+  ([ADR 0561](0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md)). R'G'B' is read where the file
+  states its matrix, as Matroska does.
 * Bad, because the number of a colour space in a JPEG 2000 picture (sRGB, sYCC or grey) and the code points of its
   colours are still not read as colour tags. FFmpeg's encoder writes one of the three into every JP2 picture, whatever
   its colours are, so the number does not say much.

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13", "martinfrancois accepted the balance limit of 1/4 on 2026-12-28"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -204,3 +204,5 @@ in the
 Correction of 2026-12-23: this record first said that the Luma paper publishes a blur over
 0.1 degree ([issue 434](https://github.com/martinfrancois/seizurecheck/issues/434)). That option lost
 because it dims the edge of every flashing area, whoever publishes it, so the decision stands.
+
+martinfrancois accepted on 2026-12-28 that the balance limit stays at 1/4.

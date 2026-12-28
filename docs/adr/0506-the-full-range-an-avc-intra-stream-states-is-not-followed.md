@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-24
-decision-makers: ["implementing coding agent, under martinfrancois's instruction to bring the milestones to version 1.0.0; martinfrancois has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's instruction to bring the milestones to version 1.0.0; martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -142,3 +142,5 @@ What was found on 2026-12-23, beside the evidence in ADR 0505:
   which has no class 200. The list of sample entries is `TAG_IS_AVCI` in FFmpeg's `libavformat/isom.h`.
 
 Look at this record again if AVC-Intra with a picture of the full range turns up.
+
+martinfrancois accepted this decision on 2026-12-28.

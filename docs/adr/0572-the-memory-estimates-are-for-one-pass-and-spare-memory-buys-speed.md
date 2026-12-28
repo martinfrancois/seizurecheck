@@ -120,7 +120,7 @@ One rule set alone needs at most 4.6 GB at 3840 by 2160 by the second estimate, 
 ### Confirmation
 
 The unit tests of `crates/seizurecheck-cli/src/memory.rs`, and in `run.rs` the tests
-`one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits` and
+`one_standard_uses_pattern_bounds_only_when_their_memory_fits` and
 `cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p`. A change that moves the
 memory of an analysis measures the clips below again, each with a `--memory-mb` below the start of
 the parallel pass and once without.

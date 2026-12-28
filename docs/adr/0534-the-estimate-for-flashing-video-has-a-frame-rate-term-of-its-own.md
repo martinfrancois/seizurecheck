@@ -83,7 +83,7 @@ from before the flash maps: with them, the clip of 4096 by 2160 pixels already n
 ### Confirmation
 
 The unit tests of `crates/seizurecheck-cli/src/memory.rs`, and in `run.rs` the tests
-`one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits` and
+`one_standard_uses_pattern_bounds_only_when_their_memory_fits` and
 `cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p`.
 
 ## Pros and Cons of the Options

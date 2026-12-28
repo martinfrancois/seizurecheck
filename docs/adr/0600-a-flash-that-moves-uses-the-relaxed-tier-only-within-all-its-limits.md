@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-24
-decision-makers: ["implementing coding agent, for [issue 859](https://github.com/martinfrancois/seizurecheck/issues/859)"]
+decision-makers: ["implementing coding agent, for [issue 859](https://github.com/martinfrancois/seizurecheck/issues/859)", "martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -134,3 +134,5 @@ A second count takes only transitions over 40 cd/m2 and allows six, beside the o
 
 * What would reopen it: a later edition of the guideline that says how objects that move are judged, or footage
   known to be harmless that fails for the strength or the duration of a moving flash alone.
+
+martinfrancois accepted this decision on 2026-12-28.

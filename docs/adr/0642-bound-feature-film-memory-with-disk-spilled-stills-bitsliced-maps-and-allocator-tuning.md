@@ -13,7 +13,8 @@ room for the pictures and the reports, the pictures go into memory, and all of t
 file.
 
 Narrowed by [ADR 0608](0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md): the flash
-maps read which runs start from the count and hold nothing for a pixel.
+maps read which runs start from the count and hold nothing for a pixel. `BandRuns`, `BitSlicedBlock` and
+the tests of their footprint in points 2 and 5 are gone with that memory.
 
 ## Context and Problem Statement
 

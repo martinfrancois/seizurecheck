@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-24
-decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13", "martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -177,3 +177,7 @@ The file is refused, as before.
 
 * Good, because nothing is converted.
 * Bad, because recordings that every player shows stay unchecked.
+
+## More Information
+
+martinfrancois accepted this decision on 2026-12-28.

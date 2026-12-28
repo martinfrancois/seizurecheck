@@ -111,12 +111,16 @@ only when both edges are paced, and the table of ADR 0165.
   counts one at a time. The memory estimates of
   [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) were
   measured with it.
-* Bad, because a video of fewer than 24 frames per second, or with variable frame times and few enough
-  frames a second for batches, can lose them at a failure or near one. That was at most 26 frames a
-  second, and is 44 at a width that is a multiple of 64 since
-  [ADR 0680](0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md). With all six
-  rule sets and such a width it does not get them back, so the rest of the video is counted one frame
-  at a time. How much slower that is has not been measured.
+* Bad, because a video at another rate than about 24 or 25 frames per second, such as 30, or with
+  variable frame times, can lose its batches at a failure or near one. Batches need a counting window of
+  at most 26 frames, or 44 at a width that is a multiple of 64 since
+  [ADR 0680](0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md), and are not formed
+  above about 30 frames per second. At such a width a video does not get them back with all six rule sets,
+  nor with the Ofcom rule set alone once a window had more than 26 frames. The rest of the video is then
+  counted one frame at a time.
+  [Issue 1084](https://github.com/martinfrancois/seizurecheck/issues/1084) and
+  [issue 1106](https://github.com/martinfrancois/seizurecheck/issues/1106) have measurements for all six
+  rule sets.
 
 ### Confirmation
 

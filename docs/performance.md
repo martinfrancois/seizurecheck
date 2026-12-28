@@ -774,7 +774,7 @@ first transition saves the rings of every stage that never sees a transition: al
 still picture and the red ones on a picture without red. Sharing counting stages saves the rings
 of ISO at 30 frames per second, and on PQ content those of NHK/JBA, and the time to write them.
 
-The largest parts of the memory now, at 30 frames per second, in bytes per pixel: 12 for the code
+The largest parts of the memory then, at 30 frames per second, in bytes per pixel: 12 for the code
 values of two frames, 10 per photometric model for the luminance and saturated-red flags of two
 frames, 1 per detection stage for the transitions and 4 more where a rule set measures strength,
 and, once a counting stage has seen a transition, 32 for its rings of seven places and each
@@ -1659,7 +1659,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28, 22 for 8-bit video |
 | Gradual red, per reading, once it records a transition | the number of the pixel's list of transitions, in a table that pixels with the same list share ([ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md)) | 4 and the table, 56 before, 88 before under NHK/JBA |
 | Gradual red, red share, at a pixel that the unbroken reading follows ([ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md)) | the pixel number, a colour, two frames and a direction; the number of the list again, for every pixel, while the readings differ | 20 at the followed pixels, and 4 |
-| Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
+| Counting, per stage, once it has seen a transition | the newest runs and the last transition: in bit slices where frames are analysed in groups and the width is a multiple of 64 ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)), otherwise 7 ring places, 11 for NHK/JBA, of 32 bits each | 10 in bit slices. Otherwise 34, or 50 for NHK/JBA, and on top of that 8 for Ofcom's leading edges and 4 for ITU-R and Ofcom once a pixel is over the count |
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
 | NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
@@ -1708,10 +1708,11 @@ out of that, and the warning for an uncounted pattern could start too late
 video holds more memory. Video with more detail kept its frames before and holds what it held.
 
 Figures of 2026-12-26 on GitHub's Linux runners with 4 processors and 16 GB, release builds without and with
-the change. The calm clips were drawn as H.264 without loss, in 8-bit 4:2:0 with BT.709 colours, 2.5 seconds
-each. *Shapes* are two rectangles and a disc, each in one grey, that move over a flat ground. *Wall* is light
-that moves slowly over a wall with one bright rectangle. The detailed clips are 2.5 seconds of Big Buck Bunny
-at the same size and rate, the fast cuts at 1920 by 1080 and the forest at 3840 by 2160.
+the change. The first table is of the code of version 0.7.1. The calm clips were drawn as H.264 without loss,
+in 8-bit 4:2:0 with BT.709 colours, 2.5 seconds each. *Shapes* are two rectangles and a disc, each in one
+grey, that move over a flat ground. *Wall* is light that moves slowly over a wall with one bright rectangle.
+The detailed clips are 2.5 seconds of Big Buck Bunny at the same size and rate, the fast cuts at 1920 by 1080
+and the forest at 3840 by 2160.
 
 The command was `seizurecheck --threads 4 --memory <limit> --rule-set ofcom --no-html --json out.json
 clip.mp4`, also with 24 threads and without `--rule-set ofcom`. `<limit>` was a little more than the memory from
@@ -1731,12 +1732,11 @@ which the full parallel pass starts. Medians of three peaks at 1920 by 1080, in 
 Under all six rule sets the peak hardly moves here, probably because another part of the analysis sets it. At 30
 frames per second it seems to come after the first second: there frames are no longer grouped, and none is kept.
 
-The next table comes from a trial state for version 1.0.0. It has the longer groups of
-[issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019), the small parallel pass of
-[issue 1063](https://github.com/martinfrancois/seizurecheck/issues/1063) and other changes that wait for that
-version. With the longer groups, video at 30 frames per second is grouped throughout, not only in its first
-second. Of the two parallel passes the small one holds less, so the kept frames show more. `<limit>` was a little
-more than the memory from which that pass starts:
+The next table is of a state on the way to version 1.0.0. It has the longer groups of [issue
+1019](https://github.com/martinfrancois/seizurecheck/issues/1019) and the small parallel pass of [issue
+1063](https://github.com/martinfrancois/seizurecheck/issues/1063). With the longer groups, video at 30 frames
+per second is grouped throughout, not only in its first second. Of the two parallel passes the small one holds
+less, so the kept frames show more. `<limit>` was a little more than the memory from which that pass starts:
 
 | Rule sets | Picture and frames per second | Threads | Shapes, before | After | Wall, before | After | Detailed clip, after |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1753,10 +1753,10 @@ more than the memory from which that pass starts:
 | all six | 3840 by 2160, 30 | 4 | 4.92 | 4.92 | 3.24 | 3.77 | 5.72 |
 | all six | 3840 by 2160, 30 | 24 | 5.00 | 5.00 | 3.20 | 3.77 | 6.09 |
 
-The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.51 GB
-under Ofcom and 4.04 GB under all six at 1920 by 1080, and from 5.55 and 15.67 GB at 3840 by 2160. The estimates
-for typical video are 0.87, 2.47, 2.98 and 9.41 GB, in the same order. In every run, in the full pass
-too, the calm clips stayed below these and below the detailed clip.
+The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.52 GB
+under Ofcom and 4.08 GB under all six at 1920 by 1080, and from 5.59 and 15.84 GB at 3840 by 2160. The estimates
+for typical video are 0.88, 2.51, 3.02 and 9.57 GB, in the same order, all of them with the flash maps that a JSON
+report brings. In every run, in the full pass too, the calm clips stayed below these and below the detailed clip.
 
 At 60 frames per second nothing changes, because frames are not grouped at that rate and none is read in part.
 Calm clips at 1920 by 1080 held as much as before.
@@ -2571,8 +2571,9 @@ per second with 1, 2, 4 and 24 threads.
 
 What stays: on a picture whose width is no multiple of 64
 ([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)), and with `--threads 1`, frames are still analysed
-alone. There the map of the flashes is the largest part of the difference
-([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)).
+alone. There the map of the flashes was the largest part of the difference when this was measured
+([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)). Since then the map reads which runs start
+from the count ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)).
 
 ### Pictures of the HTML report
 
@@ -2625,14 +2626,14 @@ both built with glibc and line tables on a machine with 24 threads.
 
 The load average was about 30, so elapsed times say nothing here. Most of the time beyond the
 analysis is the second count for the marks. A film has the same number of marks and far more pictures:
-by the time for one image, the 4,717 of the film report above take an estimated 430 to 630 s at the
-old level and about 20 s at the new one. No feature film was measured.
+by the time for one image or for one byte, the 4,717 of the film report above take an estimated 430 to
+630 s at the old level and about 20 s at the new one. No feature film was measured.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
 pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
 decoder and another analysis would raise the most memory held, and after it nothing is left that could
-run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, the
-last frame of that failure normally needs no reading of its own
+run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, with
+enough memory for the full parallel pass, the last frame of that failure normally needs no reading of its own
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
 read again.

@@ -267,8 +267,8 @@ jobs:
           fi
           cargo xtask real-footage "${program[@]}" ${SELECTION:+"$SELECTION"}
 
-      # macOS leaves this out: the program starts the scan on these clips only with about 4.5 GB of
-      # available memory, and that runner has 7 GB for everything.
+      # macOS leaves this out: the full parallel pass starts on these clips only with about 4.3 GB of
+      # available memory, and that runner has 7 GB for everything. The small pass was not tried.
       - name: Check the shared pattern scan on real footage
         if: runner.os == 'Windows' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
         shell: bash

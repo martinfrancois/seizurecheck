@@ -130,7 +130,7 @@ off when it writes neither an HTML nor a JSON report.
 
 - `crates/seizurecheck-core/tests/flash/flash_map.rs` has a flash in one corner, whose cells have
   the transitions while the rest are 0, red flashes, steps in one direction and videos without a map.
-- The unit tests of `crates/seizurecheck-core/src/flash/map.rs` compare each form of the count with
+- The unit tests in `crates/seizurecheck-core/src/flash/map/tests.rs` compare each form of the count with
   a count pixel by pixel, and the comparisons of `analysis/batch.rs` and `analysis/batch_all6.rs`
   with the analysis frame by frame include the map.
 - `the_squares_of_a_flash_map_stand_out_from_every_frame` in

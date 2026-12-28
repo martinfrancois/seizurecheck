@@ -575,8 +575,8 @@ whole frame, on the same luminance transitions, and in a count of its own on the
 - More changes in a row than the transition limit break the rule. The area is the smallest in the row.
 - Under NHK/JBA such a row of luminance changes can use the relaxed tier, as pixels can. It passes with the warning of the tier while it has at
   most ten changes, none of them too strong on more than a quarter of the frame, for no more than 2 seconds in a row and
-  with no red transition within the second in the cells of its changes. Pieces of a change that share no cell with the
-  change before or after it are left out of strength and red
+  with no red transition within the second in the cells of its changes. A piece of a change that lies neither on the
+  change before or after it nor in a cell beside it is left out of strength and red
   ([ADR 0600](../adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md)).
 
 A failure is left out where a failure of the count per pixel for flashes of the same kind covers it from its start to
@@ -1303,17 +1303,20 @@ What the code has of this today, and where it differs:
   the last transition and the run ring. The code keeps one frame more than the newest frame was
   compared with, because the time of the next frame is not known, keeps the R'G'B' code values in place
   of the chromaticity, and stores a run as its frame number shifted left by two, with a bit for
-  its direction and one for whether it started after a pause. At 30 frames per second that is 24
-  bytes per pixel for the code values, 20 per photometric model for luminance and the
-  saturated-red flag, or 24 on content with two red tests, which keeps a second flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
-  bytes and 4 for the last transition
+  its direction and one for whether it started after a pause
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
-  A counting stage that Ofcom's rule set uses keeps 8 bytes per pixel more for its close pairs
-  of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)),
+  While the counting window of one second has at most 26 frames, a counting stage packs its runs into
+  fewer bits, unless it merges runs or its leading edges need older ones
+  ([ADR 0571](../adr/0571-what-the-flash-stages-still-hold-per-pixel.md)). With a longer window it does so
+  only where frames are analysed in groups and the width is a multiple of 64
+  ([ADR 0680](../adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)).
+  [Performance](../performance.md#memory-per-pixel) lists what each stage holds per pixel at 30 frames per
+  second. Unpacked, a counting stage that Ofcom's rule set uses keeps 8 bytes per pixel more for its close
+  pairs of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)),
   and one of ITU-R or Ofcom 4 bytes per pixel once a pixel goes over the limit
   ([ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)).
-  The totals and the measured figures below come from builds before that change and before
+  The totals and the measured figures below come from builds before ADR 0165, ADR 0449 and ADR 0680, and before
   [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md),
   which keeps one frame more: 6 bytes per pixel for the code values and 5 per photometric model.
 - While a count is one below its cap or at it, a tally counts on past the rings, for the bands of rows

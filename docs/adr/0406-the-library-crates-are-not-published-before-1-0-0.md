@@ -67,7 +67,8 @@ release, as ADR 0357 says, so this record adds no new exception. ADR 0148 stays 
 
 ### Confirmation
 
-`Cargo.toml` keeps `publish = false` in `[workspace.package]`, and its comment names this record.
+`Cargo.toml` keeps `publish = false` in `[workspace.package]`, and its comment names
+[ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md), which narrows this record.
 `docs/README.md` links this record under "The program". `cargo xtask check-adr` and `ci/run`
 pass.
 

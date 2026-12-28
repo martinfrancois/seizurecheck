@@ -10,8 +10,9 @@
 //! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md` and
 //! `docs/adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md`. How the
 //! figures were measured:
-//! `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`. Why the
-//! viewing condition counts:
+//! `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md` and
+//! `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`. Why the viewing
+//! condition counts:
 //! `docs/adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md`.
 
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};

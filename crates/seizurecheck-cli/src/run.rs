@@ -58,7 +58,11 @@ pub struct CheckOptions {
     pub memory: Option<u64>,
     /// Whether the still frames and the marked pictures of an HTML report are kept. Without them
     /// the check is faster where failures would need a second pass over the file, and
-    /// [`Checked::html`] gives a report without pictures.
+    /// [`Checked::html`] gives a report without pictures. The still frames wait in an
+    /// unnamed temporary file until the [`Checked`] and its [`HtmlWriter`]s are dropped. They wait in
+    /// memory when there are few of them, no folder takes the file, or the disk has no room. When the
+    /// memory has no room either, the report has no still frames. The marked pictures always wait in
+    /// memory.
     pub pictures: bool,
     /// Whether the report shows where in the picture each rule set found flashing. Without the maps
     /// the check needs a little less time and memory. They change no verdict.
@@ -1538,9 +1542,6 @@ fn not_covered(
         .collect()
 }
 
-/// Whether an analysis of pictures of the file at `rate_factor` times its frame rate fits in the
-/// memory it may take. Without this, a picture too large for the machine ends the run with the
-/// system's kill or an aborted allocation, and no message that says why.
 #[cfg(test)]
 fn analyzer_for(
     check: &Check,
@@ -1935,6 +1936,9 @@ fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit 
     memory_fit_with(check, info, rate_factor, available)
 }
 
+/// Whether an analysis of pictures of the file at `rate_factor` times its frame rate fits in the
+/// memory it may take. Without this, a picture too large for the machine ends the run with the
+/// system's kill or an aborted allocation, and no message that says why.
 fn memory_fit_with(
     check: &Check,
     info: &VideoInfo,

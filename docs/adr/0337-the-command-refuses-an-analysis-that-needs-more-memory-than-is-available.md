@@ -21,6 +21,9 @@ Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limi
 Narrowed by [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
 second estimate has a frame-rate term of its own, and both estimates are higher.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): too
+little memory ends the run with code 3.
+
 ## Context and Problem Statement
 
 The analysis holds planes of the frame's size for as long as it runs. Under all six rule sets an
@@ -115,7 +118,7 @@ available memory alone.
 The tests `an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_starts`,
 `an_analysis_within_the_memory_allowed_gets_its_verdict`,
 `an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict` and
-`the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are` in
+`the_memory_allowed_is_a_size_with_its_unit` in
 `crates/seizurecheck-cli/tests/cli.rs`, and the unit tests of
 `crates/seizurecheck-cli/src/memory.rs`.
 A change that makes the analysis hold more or less memory per pixel measures the clips below

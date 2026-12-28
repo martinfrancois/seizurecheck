@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-25
-decision-makers: ["implementing coding agent; martinfrancois settled on 2026-12-03 that evidence decides whether content fails"]
+decision-makers: ["implementing coding agent; martinfrancois settled on 2026-12-03 that evidence decides whether content fails", "martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -85,7 +85,7 @@ two paths ADR 0291 let pass now fails.
 * WCAG 2.2 takes a flash as opposing changes between neighbouring peaks and valleys of a plot. It
   doesn't say what a reversal does that is too small to be a transition.
 * The NHK/JBA guideline names vivid red and defines neither a share nor a distance
-  ([ADR 0016](0016-nhk-jba-saturated-red-definition.md)).
+  ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)).
 
 ### What speaks against it
 
@@ -206,3 +206,7 @@ Measured on 25 and 26 December 2026 against the analysis of version 0.7.0:
 
 Look at this again when a text says how a small reversal is read, or when a real video passes that goes
 through more than two colours.
+
+martinfrancois accepted this decision on 2026-12-28. On 2026-12-27 martinfrancois had
+decided that [issue 1014](https://github.com/martinfrancois/seizurecheck/issues/1014) moves to the Research
+milestone.

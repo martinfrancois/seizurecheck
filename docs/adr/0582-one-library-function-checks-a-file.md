@@ -25,7 +25,9 @@ Where do these steps go, and what does a front end call?
 * Each rule that decides whether a file gets a verdict exists once.
 * A front end can't skip one of them by mistake.
 * The command stays as fast: it builds the reports while the file is read a last time.
-* The library writes nothing to the terminal and no file.
+* The library writes nothing to the terminal, and no file but an unnamed temporary one in which the
+  still frames of the HTML report wait
+  ([ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
 
 ## Considered Options
 

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-24
-decision-makers: ["implementing coding agent, under martinfrancois's instruction to bring the milestones to version 1.0.0; martinfrancois has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's instruction to bring the milestones to version 1.0.0; martinfrancois accepted this on 2026-12-28"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -148,3 +148,5 @@ What was found on 2026-12-23:
   1024 in MXF, and wrote the full range into the `colr` box of an MP4 copy.
 
 Look at this record again if a recording without parameter sets turns out to have the full range.
+
+martinfrancois accepted this decision on 2026-12-28.

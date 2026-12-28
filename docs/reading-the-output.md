@@ -34,7 +34,7 @@ What gives a run without a verdict:
 | Code | Cause | Examples |
 | --- | --- | --- |
 | 2 | Damage | A file damaged at any frame, such as a Matroska, AVI, MXF, NUT or fragmented MP4 recording that [stops inside a packet](#a-recording-that-stops-inside-a-packet) |
-| 2 | The format | A file that is not a video; a codec, pixel format or colour description seizurecheck has no reading for; an MPEG-1 or MPEG-2 video written in a layout seizurecheck does not read; an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one way; a video whose container states other colours than its stream; an AVC-Intra video whose container states the full range, where its stream has no parameter sets or states that range too; an AVC-Intra video without parameter sets whose stream has an alternative transfer characteristics message; a PNG stream whose pictures carry different colour chunks; a Motion JPEG stream with the comment of the narrow range in some pictures but not all; an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with every coded video sequence |
+| 2 | The format | A file that is not a video; a codec, pixel format or colour description seizurecheck has no reading for; an MPEG-1 or MPEG-2 video written in a layout seizurecheck does not read; an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one way, unless they state the same range and every other value in which they differ, and seizurecheck can convert between them ([ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md) names the exceptions); a video whose container states other colours than its stream; an AVC-Intra video whose container states the full range, where its stream has no parameter sets or states that range too; an AVC-Intra video without parameter sets whose stream has an alternative transfer characteristics message; a PNG stream whose pictures carry different colour chunks; a Motion JPEG stream with the comment of the narrow range in some pictures but not all; an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with every coded video sequence |
 | 2 | Too few pictures | A still image or a file with fewer than two frames |
 | 3 | The command | A mistake in the arguments; a time range the file does not have |
 | 3 | The path to the file | A file that does not exist or can't be read; a folder, a pipe or a device in place of a regular file |
@@ -657,8 +657,8 @@ than a tenth of the frame, and then they warn above that. Where the rule set alr
 luminance flashes in the same measurement, or warns of its relaxed tier, a warning that begins and
 ends within a second of those flashes is left out.
 
-A video without this warning can still hold such a flash: a smaller one, one that turns slowly
-to or from a saturated red, or small objects that move and flash against each other. That is why the case stays under
+A video without this warning can still hold such a flash: a smaller one, a red one whose luminance
+changes too little to count, or small objects that move and flash against each other. That is why the case stays under
 [what seizurecheck does not check](#what-a-verdict-means).
 [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) has the method and
 its numbers.
@@ -1231,7 +1231,8 @@ Neither estimate counts them, so the run can then need more than both.
 A ProRes file decodes on several threads only when their pictures fit beside the second estimate: up to
 0.4 GB at 1920 by 1080 and 1.4 GB at 3840 by 2160. For interlaced video that estimate counts the
 fields, at twice the frame rate. With less memory it decodes on one thread, which is
-slower ([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
+slower. It also does so where these pictures would leave too little memory for one of the faster ways above
+([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
 
 To hold seizurecheck to less, for example under the limit of a service or when several checks run
 side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or

@@ -138,9 +138,10 @@ the decoder's flag on each picture in them.
   `the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn` and
   `the_field_model_names_the_condition_a_container_file_does_not_show` in
   `crates/seizurecheck-decode/tests/decode/presentation.rs`.
-* `a_strobe_near_the_frame_rate_in_a_1080i25_mxf_or_mov_file_fails_in_its_fields`,
+* `a_strobe_near_the_frame_rate_in_a_1080i25_mxf_file_fails_in_its_fields`,
+  `a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields`,
   `the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet` and
-  `an_interlaced_file_fails_a_flash_between_its_fields_without_an_option` in
+  `an_interlaced_mpeg2_tff_mxf_fails_a_flash_between_its_fields_without_an_option` and the tests beside it in
   `crates/seizurecheck-cli/tests/cli.rs`.
 
 ## Pros and Cons of the Options

@@ -40,9 +40,9 @@ more than the larger report.
 
 ### Consequences
 
-* Good, because the film above needs an estimated 400 to 600 s less processor time, out of 22,289 s
-  for a check with all six rule sets. The film was not measured, and threads beside the analysis do
-  this work, so the check does not become shorter by as much.
+* Good, because the film above needs an estimated 400 to 600 s less processor time, out of the 22,289 s
+  that the musl archive of version 0.7.0 takes for a check with all six rule sets. The film was not
+  measured, and threads beside the analysis do this work, so the check does not become shorter by as much.
 * Bad, because the report of a film grows by some hundred megabytes, and so does the file in which
   its pictures wait.
 * Bad, because flat pictures grow more: a page of small text to twice the size, colour bars to more

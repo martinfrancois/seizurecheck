@@ -66,12 +66,13 @@ get a warning for it, and it still comes before the memory is taken.
   bytes per pixel, 95% of it. The full parallel pass starts at twice this estimate, and would start later
   for everyone.
 * A video with 65 frames per second or more has only such pairs, and gets the warning with its first two
-  frames. The figure for each frame per second above 60 was measured on such video. From 81 frames per second
-  on it is larger than the 265 bytes, so no warning comes that the start didn't give.
+  frames. The figure for each frame per second above 60 was measured on such video. Under all six rule sets it is
+  larger than the 265 bytes from 81 frames per second on, so no warning comes that the start didn't give.
 * The warning counts the pictures of several decoder threads. Those are there by then, while the warning
   at the start can leave them out: it comes only where the file then decodes on one thread
   ([ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
-* The fields of an interlaced file get no second warning of this kind, though their figures can differ.
+* The fields of an interlaced file get no second warning of this kind, though their figures can differ. Nor
+  does a further reading of a file whose picture shape or colours change partway.
 * The full parallel pass keeps its start under all six rule sets. Under one of the four whose estimate rises
   it still starts at twice the estimate, so later than before. On a stated screen that is so for all six too,
   because WCAG 2.3.1 and the Trace proposal count once more there for each other field.

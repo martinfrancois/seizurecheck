@@ -1890,10 +1890,10 @@ it.
 
 ### Requirement: A flash that moves is counted over the whole frame
 
-Besides the count of each pixel, every rule set SHALL count the changes of the whole frame. A change SHALL go on from
-an earlier one in the other direction within one second when more than half of the pixels of each lie in the cells of the other. A
-row of more such changes within one second than the transition limit SHALL be a failure with the smallest area of the
-row. This is an interpretation, recorded in ADR 0465.
+Every rule set SHALL also count the changes of the whole frame. A change SHALL go on from an earlier one in the other
+direction within one second when more than half of the pixels of each lie in the cells of the other. A row of more such
+changes within one second than the transition limit SHALL be a failure with the smallest area of the row, under a relaxed
+tier only as "A flash that moves is held against the relaxed tier" says. This is an interpretation, recorded in ADR 0465.
 
 #### Scenario: A flashing patch that moves
 

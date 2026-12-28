@@ -58,9 +58,10 @@ every pull request, and because the public footage hardly reaches this way of re
 * **What it asks for.** The hidden option `--count-frames-read-from-memory` writes to standard error
   how many frames the detailed reading took from memory, a frame it read twice counted twice. The
   test fails when that is none on 12 threads.
-* **12 threads.** The command keeps the latest frames from 8 threads on. With all six rule sets it
-  does so on 12 even when only its first estimate fits. The number is fixed, so every machine
-  checks the same way.
+* **12 threads.** In the full parallel pass the command can keep the latest frames from 8 threads on. With all
+  six rule sets it does so on 12 from the memory at which that pass starts. The small parallel pass of
+  [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) keeps none. The
+  number is fixed, so every machine checks the same way.
 * **Stated memory.** The test states `--memory`, because what a runner has free would otherwise decide which
   way the command takes.
 

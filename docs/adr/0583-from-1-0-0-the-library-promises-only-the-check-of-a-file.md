@@ -13,8 +13,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 [ADR 0032](0032-tool-version-and-analysis-version-per-standard.md) puts the library interface under the tool
 version, next to the command line and the JSON report.
 [ADR 0406](0406-the-library-crates-are-not-published-before-1-0-0.md) suspends that until 1.0.0 and asks for
-another look then. Nothing says which part of the library is meant, so from 1.0.0 it would be all of it: ten
-public modules of the core, among them single steps of the analysis, the decoder and every type of the report.
+another look then. Nothing says which part of the library is meant, so from 1.0.0 it would be all of it: every
+public module of the core, among them single steps of the analysis, the decoder and every type of the report.
 The core keeps many of its enums exhaustive on purpose
 ([ADR 0148](0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md)). A new kind of warning would
 then be an addition in the JSON report and a version 2.0.0 for the library.
@@ -60,7 +60,8 @@ items of `seizurecheck` that its documentation hides because only the command us
 notices and progress steps are for people and can change too.
 
 The crates stay unpublished, so `publish = false` stays. A program outside this repository depends on a tag of
-it.
+it. It sets `FFMPEG_DIR` to the pinned FFmpeg build itself, because this repository's Cargo configuration does
+not reach it.
 
 ### Consequences
 

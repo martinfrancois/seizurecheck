@@ -44,17 +44,21 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
   the results of a stretch only once every earlier stretch is measured. A long stretch waits for the
   end of the first pass, and by then the frames of the later stretches have left the memory.
 * The second reading stays for a frame that is still missing:
-  * on 4 to 7 threads, where the replay hands out only the first frame of a failure;
+  * on 4 to 7 threads, where the replay of the file hands out only the first frame of a failure;
   * where no replay runs, such as on fewer than 4 threads, in HDR and interlaced video, in a time
     range, and in a check with too little memory for the first pass over bounds;
+  * in the small parallel pass of
+    [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md), which keeps
+    no pictures for the report in memory;
+  * where a replay did not finish, because the whole file is then analysed again without one;
   * for a failure found only in the fields of an interlaced video;
   * when the frame left the memory just before its result came;
   * when the kept pictures take more room than they may.
 
 ### Consequences
 
-* Good, because a check on 8 threads or more whose pattern failures all come from the replay
-  normally doesn't read the file again for their still frames.
+* Good, because a check in the full parallel pass on 8 threads or more whose pattern failures all come from
+  the replay normally doesn't read the file again for their still frames.
 * Good, because in the film above the second reading fell from 8.1 to 2.5 s and from 69 to 18 s of
   processor time. The most memory held stayed at 8.2 GiB. That is
   [one undisturbed run of each build](../performance.md#full-dominion-before-version-100). Both allocated memory with

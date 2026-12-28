@@ -166,7 +166,7 @@ impl Rebuild {
             .collect()
     }
 
-    /// The number of frames: up to the end of the last sequence and [`TAIL_MS`] more.
+    /// The number of frames: up to the end of the last sequence and a second more.
     #[must_use]
     pub fn frame_count(&self) -> u64 {
         let end = self.sequences.iter().map(end_ms).max().unwrap_or(0);

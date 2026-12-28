@@ -566,7 +566,8 @@ impl ParallelAnalyzer {
                 1
             };
             analyzer.measure_part(MeasurementPass::FlashAndBounds);
-            // Stay within the two worker allowances reserved per rule by the CLI.
+            // At first no more than the two worker allowances reserved per rule by the CLI, which can
+            // ask for more below when it has memory to spare.
             analyzer.enable_async_pattern_bounds(default_workers.min(rules.len() * 2));
             analyzer.enable_pattern_replay(rules, viewing);
             let bytes = 6u64

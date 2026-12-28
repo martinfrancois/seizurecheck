@@ -336,8 +336,8 @@ That comparison gives a file one thread on the runners. The two files above 1920
 every processor, but one has 60 frames a second and the other 10 bits. One pattern scan can answer for
 ITU-R BT.1702-3 and NHK/JBA at once and leave out lines that have not changed, but the program uses
 it only for all six rule sets on four threads or more, with memory to spare, and for 8-bit SDR
-video, progressive, with colour and at most about 25 frames a second. So a second step on Linux and
-Windows runs
+video, progressive, with colour and at most about 25 frames a second, or about 30 where the width is a
+multiple of 64. So a second step on Linux and Windows runs
 
 ```sh
 cargo xtask real-footage --offline --shared-pattern-scan
@@ -347,8 +347,9 @@ It checks the clips that `[shared_pattern_scan]` in `docs/reference-set/real-foo
 one after the other on four threads, against the same pins, and fails when the scan did not run with
 lines it knew to be unchanged. No real clip gets as far as comparing the lines of the two rule sets,
 so a generated clip in `crates/seizurecheck-cli/tests/cli.rs` covers that step on every platform.
-The program starts this scan only with about 4.5 GB of available memory, though it uses less. macOS
-leaves the step out, as its runner has too little memory for it.
+The step was made for the full parallel pass, which starts on these clips from about 4.3 GB of available memory.
+macOS leaves the step out, as its runner has 7 GB for everything. Whether the small parallel pass, which needs
+less, passes the step too has not been tried.
 [ADR 0497](../adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md)
 
 On `macos-26`, `ci/macos-footage.sh` adds `--memory 11GB` for
