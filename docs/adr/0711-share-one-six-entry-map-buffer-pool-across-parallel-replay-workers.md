@@ -66,10 +66,10 @@ which previously gave each parallel replay worker its own 8-entry `MapBufferPool
    governed by its own capacity bound so one worker's batch end cannot evict warm maps that sibling
    workers are about to reuse. Sequential window replay (`replay.rs`) continues to call
    `run.analyzer.map_pool.trim(2)` explicitly.
-3. Six idle full-frame maps (`95` MiB at 1080p) plus six compact maps remain well sized for both
-   4-frame batches (three workers x two photometric models = six active map consumers per batch
-   wave) and 2-frame batches (the same three workers x two photometric models sharing warm buffers
-   across shorter batches without per-worker hoarding).
+3. The pool keeps at most six idle full-frame maps (`95` MiB at 1080p) and six compact maps. The size
+   comes from the measurements below, not from a count: more maps than that can be in use at once,
+   because every frame of a batch takes some. An empty pool allocates and a full one frees the
+   buffer, so no worker waits for a map.
 
 ### Consequences
 

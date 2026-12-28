@@ -2805,10 +2805,11 @@ fn replay_into_parts(
     Some(())
 }
 
-/// The frames a replay worker measures in one batch. A worker holds two batches, one being measured
-/// and one being put together, so this bounds the memory of the replay. Why 4:
-/// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
-const REPLAY_BATCH_FRAMES: usize = 4;
+/// The frames a replay worker measures in one batch. A worker never holds more than two batches, so
+/// this bounds the memory of the replay. Why 2:
+/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`, and why two batches:
+/// `docs/adr/0713-a-replay-worker-reads-on-while-it-measures.md`.
+const REPLAY_BATCH_FRAMES: usize = 2;
 
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from
 /// `pictures` starting at `start_n` (inclusive) through at most `max_end_n` (inclusive).
@@ -5586,6 +5587,22 @@ impl HalfPoolSlots {
     }
 }
 
+/// A batch that is being measured, or is measured and waits for the detectors.
+struct BatchAhead {
+    result: mpsc::Receiver<super::PrecomputedReplayBatch>,
+    frames: u64,
+    /// The frames of it that can become a picture of the report.
+    retained: Vec<(u32, Arc<Frame>)>,
+}
+
+/// Has a batch measured on the given pool and returns without waiting for it.
+type StartBatch<'a> = dyn Fn(
+        super::PreparedReplayBatch<'static>,
+        &Arc<Bands>,
+    ) -> mpsc::Receiver<super::PrecomputedReplayBatch>
+    + Sync
+    + 'a;
+
 /// Per-worker graduated thread-pool selector (`active >= 3 -> worker` or priority slot 0,
 /// `active == 2 -> half`, `active <= 1 -> shared`).
 struct WorkerBands<'a> {
@@ -5648,7 +5665,8 @@ impl<'a> WorkerBands<'a> {
     }
 
     /// Selects the active thread pool for the current `active_workers` count, releasing any
-    /// half-pool lease when upgrading to `shared` or returning to `worker`.
+    /// half-pool lease when upgrading to `shared` or returning to `worker`. A batch that is still
+    /// being measured then finishes on the pool it started on, beside the work on the new one.
     fn select(&self) -> (Arc<Bands>, usize) {
         let active = self.active_workers.load(Ordering::Acquire).max(1);
         if active <= 1 {
@@ -7082,7 +7100,7 @@ impl Analyzer {
                 let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
-                let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;
+                let mut ahead: Option<BatchAhead> = None;
                 let mut pending_pretrial: Vec<(u32, Option<Arc<Frame>>, u16)> = Vec::new();
                 let mut still_tracker = capture.map(|cap| {
                     ReplayStillTracker::new(&pattern_rule_specs, gate, timeline, frame_px, cap)
@@ -7634,7 +7652,8 @@ impl Analyzer {
                 };
 
                 let flush_pending = |pending_batch: &mut Vec<(u32, Frame, u16)>,
-                                     ready_batch: &mut Option<super::PrecomputedReplayBatch>,
+                                     ahead: &mut Option<BatchAhead>,
+                                     start: &StartBatch<'_>,
                                      is_last_batch: bool,
                                      fresh: &mut Analyzer,
                                      kept: &mut Vec<Replayed>,
@@ -7651,143 +7670,13 @@ impl Analyzer {
                         active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
-                    if pending_batch.is_empty() {
-                        if is_last_batch && let Some(prev_ready) = ready_batch.take() {
-                            return consume_ready(
-                                prev_ready,
-                                step_bands,
-                                fresh,
-                                kept,
-                                replayed,
-                                still_tracker,
-                                measured_end,
-                                needs_retry,
-                                still_skip_retry,
-                                failed,
-                                spare_cap,
-                            );
-                        }
-                        return true;
-                    }
                     let batch_has_deadline = first_entry_due.is_some_and(|(req, dl)| {
                         pending_batch
                             .iter()
                             .any(|&(num, _, _)| num + 1 == dl || num == req)
                     });
-                    if let Some(prev_ready) = ready_batch.take() {
-                        let prev_len = u64::try_from(prev_ready.meta.len()).unwrap_or(0);
-                        let mut retained: Vec<(u32, Arc<Frame>, u16)> = Vec::new();
-                        let entries: Vec<super::ReplayBatchEntry<'_>> = if still_tracker.is_some() {
-                            retained = pending_batch
-                                .drain(..)
-                                .map(|(num, frame, bits)| (num, Arc::new(frame), bits))
-                                .collect();
-                            retained
-                                .iter()
-                                .map(|(num, frame, bits)| {
-                                    let current = plan_waits_for(*num);
-                                    super::ReplayBatchEntry {
-                                        number: *num,
-                                        frame: super::BatchFrame::Borrowed(frame.as_ref()),
-                                        current,
-                                        needs_area: plan_waits_for(*num - 1),
-                                        presence_bits: *bits,
-                                        still_skip_mode: still_mode_for(*num, current),
-                                    }
-                                })
-                                .collect()
-                        } else {
-                            pending_batch
-                                .drain(..)
-                                .map(|(num, frame, bits)| {
-                                    let current = plan_waits_for(num);
-                                    super::ReplayBatchEntry {
-                                        number: num,
-                                        frame: super::BatchFrame::Owned(frame),
-                                        current,
-                                        needs_area: plan_waits_for(num - 1),
-                                        presence_bits: bits,
-                                        still_skip_mode: still_mode_for(num, current),
-                                    }
-                                })
-                                .collect()
-                        };
-                        let Ok(prepared_next) = fresh.prepare_replay_batch(
-                            entries,
-                            prev_len,
-                            allow_dual_split,
-                            Some(step_bands),
-                        ) else {
-                            fresh.recycle_precomputed_replay_batch(prev_ready, Some(spare_cap));
-                            *failed = true;
-                            return false;
-                        };
-                        // Overlap Phase 2 of batch B with Phase 1 of batch B+1 inside this worker's
-                        // selected `step_bands` pool (isolated when `my_worker_threads >= 3`,
-                        // shared on low-core runs).
-                        let (p2_ok, pre_next) = step_bands.join(
-                            || {
-                                consume_ready(
-                                    prev_ready,
-                                    step_bands,
-                                    fresh,
-                                    kept,
-                                    replayed,
-                                    still_tracker,
-                                    measured_end,
-                                    needs_retry,
-                                    still_skip_retry,
-                                    failed,
-                                    spare_cap,
-                                )
-                            },
-                            || {
-                                Analyzer::run_precompute_replay_batch(
-                                    prepared_next,
-                                    step_bands,
-                                    worker_scratch_pool,
-                                    max_worker_pool,
-                                    Some(verify),
-                                )
-                            },
-                        );
-                        if !p2_ok {
-                            fresh.recycle_precomputed_replay_batch(pre_next, Some(spare_cap));
-                            return false;
-                        }
-                        if !pre_next.verify_ok {
-                            fresh.recycle_precomputed_replay_batch(pre_next, Some(spare_cap));
-                            *failed = true;
-                            return false;
-                        }
-                        if let Some(tracker) = still_tracker.as_mut() {
-                            for (num, frame, _) in retained {
-                                if plan_waits_for(num) {
-                                    tracker.note_frame(num, frame);
-                                }
-                            }
-                        }
-                        if is_last_batch || !can_pipeline || batch_has_deadline {
-                            return consume_ready(
-                                pre_next,
-                                step_bands,
-                                fresh,
-                                kept,
-                                replayed,
-                                still_tracker,
-                                measured_end,
-                                needs_retry,
-                                still_skip_retry,
-                                failed,
-                                spare_cap,
-                            );
-                        }
-                        *ready_batch = Some(pre_next);
-                        return true;
-                    }
-                    if pending_batch.len() == 1
-                        && (is_last_batch || !can_pipeline || batch_has_deadline)
-                    {
+                    let take_over_all = is_last_batch || !can_pipeline || batch_has_deadline;
+                    if ahead.is_none() && pending_batch.len() == 1 && take_over_all {
                         let (num, frame, bits) = pending_batch.pop().expect("len == 1");
                         if !verify(u64::from(num - 1), &frame) {
                             *failed = true;
@@ -7858,162 +7747,175 @@ impl Analyzer {
                         }
                         return true;
                     }
-                    let mut retained: Vec<(u32, Arc<Frame>, u16)> = Vec::new();
-                    let entries: Vec<super::ReplayBatchEntry<'_>> = if still_tracker.is_some() {
-                        retained = pending_batch
-                            .drain(..)
-                            .map(|(num, frame, bits)| (num, Arc::new(frame), bits))
-                            .collect();
-                        retained
-                            .iter()
-                            .map(|(num, frame, bits)| {
-                                let current = plan_waits_for(*num);
-                                super::ReplayBatchEntry {
-                                    number: *num,
-                                    frame: super::BatchFrame::Borrowed(frame.as_ref()),
-                                    current,
-                                    needs_area: plan_waits_for(*num - 1),
-                                    presence_bits: *bits,
-                                    still_skip_mode: still_mode_for(*num, current),
-                                }
-                            })
-                            .collect()
-                    } else {
-                        pending_batch
+                    let mut new = None;
+                    if !pending_batch.is_empty() {
+                        let mut retained = Vec::new();
+                        let entries: Vec<super::ReplayBatchEntry<'static>> = pending_batch
                             .drain(..)
                             .map(|(num, frame, bits)| {
                                 let current = plan_waits_for(num);
+                                let frame = if still_tracker.is_some() && current {
+                                    let frame = Arc::new(frame);
+                                    retained.push((num, Arc::clone(&frame)));
+                                    super::BatchFrame::Shared(frame)
+                                } else {
+                                    super::BatchFrame::Owned(frame)
+                                };
                                 super::ReplayBatchEntry {
                                     number: num,
-                                    frame: super::BatchFrame::Owned(frame),
+                                    frame,
                                     current,
                                     needs_area: plan_waits_for(num - 1),
                                     presence_bits: bits,
                                     still_skip_mode: still_mode_for(num, current),
                                 }
                             })
-                            .collect()
-                    };
-                    let Ok(prepared) =
-                        fresh.prepare_replay_batch(entries, 0, allow_dual_split, Some(step_bands))
-                    else {
-                        *failed = true;
-                        return false;
-                    };
-                    let pre = Analyzer::run_precompute_replay_batch(
-                        prepared,
-                        step_bands,
-                        worker_scratch_pool,
-                        max_worker_pool,
-                        Some(verify),
-                    );
-                    if !pre.verify_ok {
-                        fresh.recycle_precomputed_replay_batch(pre, Some(spare_cap));
-                        *failed = true;
-                        return false;
+                            .collect();
+                        let frames = u64::try_from(entries.len()).unwrap_or(0);
+                        let before = ahead.as_ref().map_or(0, |batch| batch.frames);
+                        let Ok(prepared) = fresh.prepare_replay_batch(
+                            entries,
+                            before,
+                            allow_dual_split,
+                            Some(step_bands),
+                        ) else {
+                            *failed = true;
+                            return false;
+                        };
+                        new = Some((prepared, frames, retained));
                     }
-                    if let Some(tracker) = still_tracker.as_mut() {
-                        for (num, frame, _) in retained {
-                            if plan_waits_for(num) {
+                    let begin = |(prepared, frames, retained)| BatchAhead {
+                        result: start(prepared, &step_bands_arc),
+                        frames,
+                        retained,
+                    };
+                    loop {
+                        if new.is_none() && !take_over_all {
+                            return true;
+                        }
+                        let Some(batch) = ahead.take() else {
+                            *ahead = new.take().map(begin);
+                            if ahead.is_none() {
+                                return true;
+                            }
+                            continue;
+                        };
+                        // Usually it is measured by now, and the new one starts beside the detectors.
+                        // Otherwise the new one starts at once, so that no thread waits.
+                        let mut measured = batch.result.try_recv().ok();
+                        if measured.is_none() {
+                            *ahead = new.take().map(begin);
+                            measured = batch.result.recv().ok();
+                        }
+                        let Some(measured) = measured else {
+                            // Its thread panicked, and the scope passes that on.
+                            *failed = true;
+                            return false;
+                        };
+                        if !measured.verify_ok {
+                            fresh.recycle_precomputed_replay_batch(measured, Some(spare_cap));
+                            *failed = true;
+                            return false;
+                        }
+                        if let Some(tracker) = still_tracker.as_mut() {
+                            for (num, frame) in batch.retained {
                                 tracker.note_frame(num, frame);
                             }
                         }
-                    }
-                    if !is_last_batch && can_pipeline && !batch_has_deadline {
-                        *ready_batch = Some(pre);
-                        return true;
-                    }
-                    consume_ready(
-                        pre,
-                        step_bands,
-                        fresh,
-                        kept,
-                        replayed,
-                        still_tracker,
-                        measured_end,
-                        needs_retry,
-                        still_skip_retry,
-                        failed,
-                        spare_cap,
-                    )
-                };
-                let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
-                read_stretch(
-                    reader,
-                    u64::from(first - 1),
-                    u64::from(last - 1),
-                    first_ts,
-                    &need_frame,
-                    &mut |position, maybe_frame| {
-                        let Some(number) =
-                            position.checked_add(1).and_then(|n| u32::try_from(n).ok())
-                        else {
-                            failed = true;
-                            return false;
-                        };
-                        if number != expected || number == 0 || number > frames {
-                            failed = true;
+                        let (go_on, beside) = step_bands.join(
+                            || {
+                                consume_ready(
+                                    measured,
+                                    step_bands,
+                                    fresh,
+                                    kept,
+                                    replayed,
+                                    still_tracker,
+                                    measured_end,
+                                    needs_retry,
+                                    still_skip_retry,
+                                    failed,
+                                    spare_cap,
+                                )
+                            },
+                            || new.take().map(begin),
+                        );
+                        *ahead = ahead.take().or(beside);
+                        if !go_on {
                             return false;
                         }
-                        let bits = local_presence
-                            .get(&number)
-                            .copied()
-                            .unwrap_or_else(|| presence.get(number as usize).copied().unwrap_or(0));
-                        if maybe_frame.is_none() {
-                            // Pre-trial frame skipped by reader because every active stage had known presence.
-                            let Some(tfrom) = trial_from else {
+                    }
+                };
+                let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
+                let own_bands = Arc::clone(&worker_bands.worker);
+                own_bands.scope_in_place(|scope| {
+                    let start = |prepared: super::PreparedReplayBatch<'static>,
+                                 bands: &Arc<Bands>| {
+                        let (done, result) = mpsc::sync_channel(1);
+                        let bands = Arc::clone(bands);
+                        let measure = move || {
+                            // Nobody waits for it any more when the worker has stopped.
+                            let _ = done.send(Analyzer::run_precompute_replay_batch(
+                                prepared,
+                                &bands,
+                                worker_scratch_pool,
+                                max_worker_pool,
+                                Some(verify),
+                            ));
+                        };
+                        match scope {
+                            Some(scope) => scope.spawn(move |_| measure()),
+                            None => measure(),
+                        }
+                        result
+                    };
+                    read_stretch(
+                        reader,
+                        u64::from(first - 1),
+                        u64::from(last - 1),
+                        first_ts,
+                        &need_frame,
+                        &mut |position, maybe_frame| {
+                            let Some(number) =
+                                position.checked_add(1).and_then(|n| u32::try_from(n).ok())
+                            else {
                                 failed = true;
                                 return false;
                             };
-                            if number + 1 >= tfrom {
+                            if number != expected || number == 0 || number > frames {
                                 failed = true;
                                 return false;
                             }
-                            if number >= plan.from {
-                                for (i, stage) in fresh.patterns.iter().enumerate() {
-                                    if stage.detector.is_some() {
-                                        if safe_froms.is_some_and(|sf| {
-                                            number < sf.get(i).copied().unwrap_or(plan.from)
-                                        }) {
-                                            continue;
-                                        }
-                                        let code = if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
-                                        if code != 1 && code != 2 {
-                                            failed = true;
-                                            return false;
-                                        }
-                                    }
-                                }
-                                pending_pretrial.push((number, None, bits));
-                                if pending_pretrial.len() >= pretrial_cap
-                                    && !flush_pretrial(
-                                        &mut pending_pretrial,
-                                        &mut fresh,
-                                        local_presence,
-                                        &mut failed,
-                                    )
-                                {
+                            let bits = local_presence.get(&number).copied().unwrap_or_else(|| {
+                                presence.get(number as usize).copied().unwrap_or(0)
+                            });
+                            if maybe_frame.is_none() {
+                                // Pre-trial frame skipped by reader because every active stage had known presence.
+                                let Some(tfrom) = trial_from else {
+                                    failed = true;
+                                    return false;
+                                };
+                                if number + 1 >= tfrom {
+                                    failed = true;
                                     return false;
                                 }
-                            }
-                            expected += 1;
-                            return true;
-                        }
-                        let frame = maybe_frame.expect("checked Some above");
-                        if frame.timestamp() != timeline.timestamp(number)
-                            || frame.format() != &format
-                        {
-                            failed = true;
-                            return false;
-                        }
-                        if let Some(tfrom) = trial_from
-                            && number < tfrom
-                        {
-                            expected += 1;
-                            if number >= plan.from {
-                                let frame_arc = Arc::new(frame);
-                                pending_pretrial.push((number, Some(Arc::clone(&frame_arc)), bits));
-                                if number + 1 < tfrom {
+                                if number >= plan.from {
+                                    for (i, stage) in fresh.patterns.iter().enumerate() {
+                                        if stage.detector.is_some() {
+                                            if safe_froms.is_some_and(|sf| {
+                                                number < sf.get(i).copied().unwrap_or(plan.from)
+                                            }) {
+                                                continue;
+                                            }
+                                            let code =
+                                                if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
+                                            if code != 1 && code != 2 {
+                                                failed = true;
+                                                return false;
+                                            }
+                                        }
+                                    }
+                                    pending_pretrial.push((number, None, bits));
                                     if pending_pretrial.len() >= pretrial_cap
                                         && !flush_pretrial(
                                             &mut pending_pretrial,
@@ -8024,32 +7926,65 @@ impl Analyzer {
                                     {
                                         return false;
                                     }
-                                    return true;
                                 }
-                                if !flush_pretrial(
-                                    &mut pending_pretrial,
-                                    &mut fresh,
-                                    local_presence,
-                                    &mut failed,
-                                ) {
-                                    return false;
-                                }
-                                fresh.try_resync_pattern_peers();
-                                let current = plan_waits_for(number);
-                                let still_mode = still_mode_for(number, current);
-                                for (i, stage) in fresh.patterns.iter_mut().enumerate() {
-                                    if let Some(detector) = stage.detector.as_mut() {
-                                        detector.history_only = !current;
-                                        detector.known_empty_map =
-                                            !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
-                                        detector.set_still_skip_mode(still_mode);
+                                expected += 1;
+                                return true;
+                            }
+                            let frame = maybe_frame.expect("checked Some above");
+                            if frame.timestamp() != timeline.timestamp(number)
+                                || frame.format() != &format
+                            {
+                                failed = true;
+                                return false;
+                            }
+                            if let Some(tfrom) = trial_from
+                                && number < tfrom
+                            {
+                                expected += 1;
+                                if number >= plan.from {
+                                    let frame_arc = Arc::new(frame);
+                                    pending_pretrial.push((
+                                        number,
+                                        Some(Arc::clone(&frame_arc)),
+                                        bits,
+                                    ));
+                                    if number + 1 < tfrom {
+                                        if pending_pretrial.len() >= pretrial_cap
+                                            && !flush_pretrial(
+                                                &mut pending_pretrial,
+                                                &mut fresh,
+                                                local_presence,
+                                                &mut failed,
+                                            )
+                                        {
+                                            return false;
+                                        }
+                                        return true;
                                     }
-                                }
-                                if fresh.analyse_patterns(&frame_arc, None).is_err() {
-                                    failed = true;
-                                    return false;
-                                }
-                                if allow_still_skip
+                                    if !flush_pretrial(
+                                        &mut pending_pretrial,
+                                        &mut fresh,
+                                        local_presence,
+                                        &mut failed,
+                                    ) {
+                                        return false;
+                                    }
+                                    fresh.try_resync_pattern_peers();
+                                    let current = plan_waits_for(number);
+                                    let still_mode = still_mode_for(number, current);
+                                    for (i, stage) in fresh.patterns.iter_mut().enumerate() {
+                                        if let Some(detector) = stage.detector.as_mut() {
+                                            detector.history_only = !current;
+                                            detector.known_empty_map =
+                                                !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
+                                            detector.set_still_skip_mode(still_mode);
+                                        }
+                                    }
+                                    if fresh.analyse_patterns(&frame_arc, None).is_err() {
+                                        failed = true;
+                                        return false;
+                                    }
+                                    if allow_still_skip
                                     && fresh
                                         .patterns
                                         .iter()
@@ -8061,161 +7996,165 @@ impl Analyzer {
                                     still_skip_retry = true;
                                     return false;
                                 }
+                                    return true;
+                                }
+                                if !verify(position, &frame) {
+                                    failed = true;
+                                    return false;
+                                }
+                                if number + 1 < tfrom {
+                                    return true;
+                                }
+                                fresh.try_resync_pattern_peers();
+                                if fresh.analyse_patterns(&frame, None).is_err() {
+                                    failed = true;
+                                    return false;
+                                }
+                                return true;
+                            }
+                            if !pending_pretrial.is_empty()
+                                && !flush_pretrial(
+                                    &mut pending_pretrial,
+                                    &mut fresh,
+                                    local_presence,
+                                    &mut failed,
+                                )
+                            {
+                                return false;
+                            }
+                            if can_batch && number >= min_batch_measure {
+                                expected += 1;
+                                pending_batch.push((number, frame, bits));
+                                if pending_batch.len() >= batch_cap || number == last {
+                                    return flush_pending(
+                                        &mut pending_batch,
+                                        &mut ahead,
+                                        &start,
+                                        number == last,
+                                        &mut fresh,
+                                        &mut kept,
+                                        &mut replayed,
+                                        &mut still_tracker,
+                                        &mut measured_end,
+                                        &mut needs_retry,
+                                        &mut still_skip_retry,
+                                        &mut failed,
+                                    );
+                                }
                                 return true;
                             }
                             if !verify(position, &frame) {
                                 failed = true;
                                 return false;
                             }
-                            if number + 1 < tfrom {
-                                return true;
-                            }
-                            fresh.try_resync_pattern_peers();
-                            if fresh.analyse_patterns(&frame, None).is_err() {
-                                failed = true;
-                                return false;
-                            }
-                            return true;
-                        }
-                        if !pending_pretrial.is_empty()
-                            && !flush_pretrial(
-                                &mut pending_pretrial,
-                                &mut fresh,
-                                local_presence,
-                                &mut failed,
-                            )
-                        {
-                            return false;
-                        }
-                        if can_batch && number >= min_batch_measure {
-                            expected += 1;
-                            pending_batch.push((number, frame, bits));
-                            if pending_batch.len() >= batch_cap || number == last {
-                                return flush_pending(
-                                    &mut pending_batch,
-                                    &mut ready_batch,
-                                    number == last,
-                                    &mut fresh,
-                                    &mut kept,
-                                    &mut replayed,
-                                    &mut still_tracker,
-                                    &mut measured_end,
-                                    &mut needs_retry,
-                                    &mut still_skip_retry,
-                                    &mut failed,
-                                );
-                            }
-                            return true;
-                        }
-                        if !verify(position, &frame) {
-                            failed = true;
-                            return false;
-                        }
-                        let needs_area = plan_waits_for(number - 1);
-                        let current = plan_waits_for(number);
-                        let still_mode = still_mode_for(number, current);
-                        for (i, stage) in fresh.patterns.iter_mut().enumerate() {
-                            if let Some(detector) = stage.detector.as_mut() {
-                                detector.history_only = !current;
-                                detector.known_empty_map =
-                                    !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
-                                detector.set_still_skip_mode(still_mode);
-                            }
-                        }
-                        expected += 1;
-                        let measures = number >= plan.from;
-                        if measures && !needs_area {
-                            for stage in &mut fresh.patterns {
+                            let needs_area = plan_waits_for(number - 1);
+                            let current = plan_waits_for(number);
+                            let still_mode = still_mode_for(number, current);
+                            for (i, stage) in fresh.patterns.iter_mut().enumerate() {
                                 if let Some(detector) = stage.detector.as_mut() {
-                                    detector.skip_area();
+                                    detector.history_only = !current;
+                                    detector.known_empty_map =
+                                        !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
+                                    detector.set_still_skip_mode(still_mode);
                                 }
                             }
-                        }
-                        if fresh
-                            .analyse_patterns(&frame, measures.then_some(&mut kept))
-                            .is_err()
-                        {
-                            failed = true;
-                            return false;
-                        }
-                        if let Some((requested, deadline)) = first_entry_due
-                            && (number + 1 == deadline || number == requested)
-                        {
-                            let valid = fresh
-                                .patterns
-                                .iter()
-                                .filter_map(|s| s.detector.as_ref())
-                                .all(|d| d.history_settled_before(deadline));
-                            if !valid {
-                                needs_retry = true;
-                                return false;
+                            expected += 1;
+                            let measures = number >= plan.from;
+                            if measures && !needs_area {
+                                for stage in &mut fresh.patterns {
+                                    if let Some(detector) = stage.detector.as_mut() {
+                                        detector.skip_area();
+                                    }
+                                }
                             }
-                        }
-                        if allow_still_skip
-                            && fresh
-                                .patterns
-                                .iter()
-                                .filter_map(|s| s.detector.as_ref())
-                                .any(crate::pattern::PatternDetector::stillness_skip_ambiguous)
-                        {
-                            still_skip_retry = true;
-                            return false;
-                        }
-                        if number == last && number == frames {
-                            if fresh.end_patterns(ledger_stated, &mut kept).is_err() {
+                            if fresh
+                                .analyse_patterns(&frame, measures.then_some(&mut kept))
+                                .is_err()
+                            {
                                 failed = true;
                                 return false;
                             }
-                            measured_end = fresh.timeline.as_ref().map(Timeline::end_of_newest);
-                        }
-                        if let Some(tracker) = still_tracker.as_mut()
-                            && plan_waits_for(number)
-                        {
-                            tracker.note_frame(number, Arc::new(frame));
-                        }
-                        for item in std::mem::take(&mut kept) {
-                            if let Some(measured) = item.number()
-                                && plan_waits_for(measured)
+                            if let Some((requested, deadline)) = first_entry_due
+                                && (number + 1 == deadline || number == requested)
                             {
-                                if let Some(tracker) = still_tracker.as_mut() {
-                                    tracker.observe(measured, &item);
+                                let valid = fresh
+                                    .patterns
+                                    .iter()
+                                    .filter_map(|s| s.detector.as_ref())
+                                    .all(|d| d.history_settled_before(deadline));
+                                if !valid {
+                                    needs_retry = true;
+                                    return false;
                                 }
-                                replayed.push((measured, item));
                             }
-                        }
-                        true
-                    },
-                );
-                if !failed && !needs_retry && !still_skip_retry && !pending_pretrial.is_empty() {
-                    let _ = flush_pretrial(
-                        &mut pending_pretrial,
-                        &mut fresh,
-                        local_presence,
-                        &mut failed,
+                            if allow_still_skip
+                                && fresh
+                                    .patterns
+                                    .iter()
+                                    .filter_map(|s| s.detector.as_ref())
+                                    .any(crate::pattern::PatternDetector::stillness_skip_ambiguous)
+                            {
+                                still_skip_retry = true;
+                                return false;
+                            }
+                            if number == last && number == frames {
+                                if fresh.end_patterns(ledger_stated, &mut kept).is_err() {
+                                    failed = true;
+                                    return false;
+                                }
+                                measured_end = fresh.timeline.as_ref().map(Timeline::end_of_newest);
+                            }
+                            if let Some(tracker) = still_tracker.as_mut()
+                                && plan_waits_for(number)
+                            {
+                                tracker.note_frame(number, Arc::new(frame));
+                            }
+                            for item in std::mem::take(&mut kept) {
+                                if let Some(measured) = item.number()
+                                    && plan_waits_for(measured)
+                                {
+                                    if let Some(tracker) = still_tracker.as_mut() {
+                                        tracker.observe(measured, &item);
+                                    }
+                                    replayed.push((measured, item));
+                                }
+                            }
+                            true
+                        },
                     );
-                }
-                if !failed
-                    && !needs_retry
-                    && !still_skip_retry
-                    && (!pending_batch.is_empty() || ready_batch.is_some())
-                {
-                    flush_pending(
-                        &mut pending_batch,
-                        &mut ready_batch,
-                        true,
-                        &mut fresh,
-                        &mut kept,
-                        &mut replayed,
-                        &mut still_tracker,
-                        &mut measured_end,
-                        &mut needs_retry,
-                        &mut still_skip_retry,
-                        &mut failed,
-                    );
-                }
+                    if !failed && !needs_retry && !still_skip_retry && !pending_pretrial.is_empty()
+                    {
+                        let _ = flush_pretrial(
+                            &mut pending_pretrial,
+                            &mut fresh,
+                            local_presence,
+                            &mut failed,
+                        );
+                    }
+                    if !failed
+                        && !needs_retry
+                        && !still_skip_retry
+                        && (!pending_batch.is_empty() || ahead.is_some())
+                    {
+                        flush_pending(
+                            &mut pending_batch,
+                            &mut ahead,
+                            &start,
+                            true,
+                            &mut fresh,
+                            &mut kept,
+                            &mut replayed,
+                            &mut still_tracker,
+                            &mut measured_end,
+                            &mut needs_retry,
+                            &mut still_skip_retry,
+                            &mut failed,
+                        );
+                    }
+                });
                 let final_spare_cap = batch_cap;
-                if let Some(unused_ready) = ready_batch.take() {
-                    fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
+                if let Some(Ok(unused)) = ahead.take().map(|batch| batch.result.recv()) {
+                    fresh.recycle_precomputed_replay_batch(unused, Some(final_spare_cap));
                 }
                 fresh.trim_replay_spares(final_spare_cap);
                 let scratches: Vec<_> = fresh
@@ -8325,7 +8264,7 @@ impl Analyzer {
                     // Declare `_active_guard` BEFORE `_priority_guard` and `worker_bands` so the
                     // worker's isolated Rayon sub-pool AND any claimed half-pool lease drop BEFORE
                     // `priority_worker_active` clears and BEFORE `active_workers` decrements,
-                    // guaranteeing zero OS-thread oversubscription across all pool transitions.
+                    // so a worker that ends leaves no running threads to those that get larger pools.
                     let _active_guard = ActiveWorkerGuard(active_workers);
                     let mut reader = make_reader();
                     if rendezvous.wait().is_none() {
@@ -8724,7 +8663,9 @@ mod tests {
     use crate::analysis::parallel::ReplayWindow;
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-    use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+    use crate::frame::{
+        BitDepth, FieldOrder, Frame, FrameFormat, Pixels, PlanePool, TimeBase, Timestamp,
+    };
     use crate::pattern::{Band, DetectorKey, Timeline};
     use crate::rule_set::{ITU_R_BT1702_3, Interval, RuleSet};
     use crate::viewing_condition::ViewingCondition;
@@ -11155,6 +11096,57 @@ mod tests {
             ledger.presence.fill(0);
         }
         parallel
+    }
+
+    /// Every frame a worker collects for a batch takes memory for its planes, its brightness and its
+    /// maps, so the size of a batch decides the memory of the replay.
+    #[test]
+    fn a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames() {
+        let frames: Vec<Frame> = (0..120_i64)
+            .map(|pts| {
+                let shift = usize::try_from((pts % 6) * 2).expect("shift");
+                let stripes = (10..62).contains(&pts);
+                let level = |x: usize, _| match ((x + shift) / 4).is_multiple_of(2) {
+                    _ if !stripes => 40,
+                    true => 24,
+                    false => 220,
+                };
+                make_yuv8_test_frame(128, 64, pts, level, 128, 128)
+            })
+            .collect();
+        let mut direct = Analyzer::new(&all_six(), ViewingCondition::Default, *frames[0].format())
+            .expect("direct");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+
+        let mut parallel = replay_of_one_stretch(&frames);
+        let read = AtomicUsize::new(0);
+        let most_kept = AtomicUsize::new(0);
+        let handled = parallel.replay_parallel(
+            None,
+            2,
+            || (),
+            |(), first, last, _first_ts, _need_frame, emit| {
+                let pool = PlanePool::new();
+                for pos in first..=last {
+                    let frame = frames[usize::try_from(pos).expect("pos")].clone();
+                    read.fetch_add(1, Ordering::Relaxed);
+                    if !emit(pos, Some(frame.returning_to(&pool))) {
+                        break;
+                    }
+                    most_kept.fetch_max(pool.frames_out(), Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(handled);
+        assert!(read.into_inner() > 50, "the stripes are replayed");
+        // Two are being measured, and one waits for the next one.
+        let most_kept = most_kept.into_inner();
+        assert!((2..=3).contains(&most_kept), "{most_kept} frames held");
+        let got = parallel.finish(None).expect("finish").expect("resolved");
+        assert_eq!(got, expected);
     }
 
     #[test]

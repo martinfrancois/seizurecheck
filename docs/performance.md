@@ -388,9 +388,9 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 tightens Pass-1 and parallel replay bounds. An intermediate build lowered the peak of the whole 1080p
 *Dominion* film from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON
 and HTML reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is
-not known because other programs ran beside it. The film has not been measured with today's limits. That
-build replayed on 2 workers with batches of 6 frames, where the replay now has
-[3 workers and batches of 4](#workers-and-batches-of-the-replay) and holds more. The Pass-1 and full-film
+not known because other programs ran beside it. That build replayed on 2 workers with batches of 6
+frames. The replay now has [3 workers and batches of 2](#workers-and-batches-of-the-replay), and a table
+there has the film with them, measured with a trial build. The Pass-1 and full-film
 peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and
 burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
@@ -452,7 +452,10 @@ show the loss.
 ##### Workers and batches of the replay
 
 After the full parallel pass the replay runs on 3 workers from 18 threads on, after the small one always
-on 2, and each measures batches of 4 frames. Seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
+on 2, and each measures batches of 2 frames
+([ADR 0710](adr/0710-the-replay-measures-two-frames-at-a-time.md)). Batches had 4 frames until 2026-12-28.
+
+The size of 4 came from seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
 16 reserved processors, both reports, `--memory 20GB`, two rounds in opposite order. Measured
 2026-12-27 with a trial build (musl, mimalloc 3.7.2) that also holds other speed changes planned for
 1.0.0. Only the two numbers differ between the programs. All 14 checks ended with exit code `1` and
@@ -501,6 +504,60 @@ same trial build, all six rule sets and both reports on 24 threads: the replay t
 8 + 8 + 8, and the peak was 5,248 and 5,152 MiB. Two runs with 8 + 8 + 8 and four other speed changes took
 83.7 s and 85.6 s, so 2 s are little more than the spread between runs. One run of each therefore does not
 prove a gain on the film.
+
+Batches of 2, 3 and 4 frames with three workers, measured 2026-12-28 on GitHub's runners with 4 processors: two
+made-up videos of 106 seconds with four open stretches, 24 program threads, all six rule sets, both reports, a trial
+build (musl, mimalloc 3.7.2) that reads the size from the environment. All checks of a video gave the same reports. The
+order was not alternated, and the figures say nothing about the time on 24 processors, which follows below:
+
+| Video | Batch | Highest peak RSS of the replay | Replay |
+| --- | ---: | ---: | ---: |
+| Moving test picture | 4 | 2,238 / 2,235 MiB | 43.2 / 43.2 s |
+| | 3 | 2,225 / 2,202 MiB | 45.0 / 46.0 s |
+| | **2** | 2,002 MiB | 45.2 s |
+| Still background | 4 | 1,618 / 1,640 MiB | 29.4 / 29.2 s |
+| | 3 | 1,623 / 1,625 MiB | 31.6 / 32.0 s |
+| | **2** | 1,251 MiB | 30.4 s |
+
+With 4 decoded frames waiting for each worker instead of 8, the peak stayed the same (2,233 against 2,231 MiB, 1,641
+against 1,635 MiB). The replay took 44.2 against 43.0 s and 34.8 against 35.4 s, one check each.
+
+The same on the 580-second passage above, 24 threads, all six rule sets, both reports, `--memory 32GB`, one check each on
+2026-12-28 with another trial build (musl, mimalloc 3.7.2) that holds more of the changes planned for 1.0.0. All
+three checks ended with exit code `1` and wrote the same two reports. Other programs ran beside them, with a load of 53
+to 74 at the start and end of the checks, so the elapsed times are left out. The peak RSS is the kernel's own figure. The
+peaks of the two parts were read about five times a second and can be too low. In the third check 538 MiB went to the swap
+file, so all its peaks may be too low:
+
+| Batch | Peak RSS | Peak of the first pass | Peak of the replay | Processor time | Minor faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4,755 MiB | 4,014 MiB | 4,721 MiB | 2,435 s | 27.1 M |
+| **2** | 4,125 MiB | 4,065 MiB | 4,124 MiB | 2,456 s | 21.7 M |
+| 2, 4 decoded frames waiting instead of 8 | 4,166 MiB | 4,011 MiB | 4,063 MiB | 2,434 s | 22.2 M |
+
+With batches of 2 the replay of the whole film took 99.2 s, and only 11.7 threads were busy, because a worker started
+nothing new until its threads had measured one batch and its detectors had taken over the other. Since
+[ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md) it reads on instead. Measured on 2026-12-28 with
+trial builds (musl, mimalloc 3.7.2) that hold the other changes planned for 1.0.0 and take the number of batches at once
+from the environment: 24 threads, all six rule sets, both reports, `--memory 32GB`, almost nothing else running, one check
+each. All checks of a video ended with exit code `1` and wrote the same two reports. The peaks of the replay were read
+about five times a second on the passage and once a second on the film. The 580-second passage:
+
+| Batch | Batches at once | Replay | Threads busy | Peak of the replay | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 2, waiting for both | 35.1 s | 11.5 | 3,583 MiB | 3,632 MiB |
+| **2** | **2, reading on** | 29.8 s | 15.1 | 3,899 MiB | 3,967 MiB |
+| 2 | 3 | 30.8 s | 14.6 | 3,923 MiB | 4,013 MiB |
+| 2 | 4 | 30.8 s | 14.6 | 4,375 MiB | 4,463 MiB |
+| 1 | 3 | 31.9 s | 13.1 | 3,706 MiB | 3,785 MiB |
+| 1 | 4 | 30.6 s | 14.4 | 3,772 MiB | 3,860 MiB |
+
+The whole film:
+
+| Batch | Batches at once | Replay | Peak of the replay | Peak RSS | Whole check |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 2, waiting for both | 99.2 s | 3,851 MiB | 4,007 MiB | 965.0 s |
+| **2** | **2, reading on** | 85.7 s | 3,894 MiB | 4,052 MiB | 960.4 s |
 
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
@@ -4624,7 +4681,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep unified Rayon pools, and give one stretch more threads only when it
     dominates.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-    caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
+    caps replay at 3 workers to save memory, with 4-frame batches then and 2-frame batches today. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
     With rule sets of both photometric models, such as all six, 8-bit SDR video and 3 workers on 24 to
     30 threads the pools are equal, so that each has at least 8 threads.
@@ -4874,11 +4931,13 @@ future work does not repeat dead ends unless the listed assumptions change.
     `+320k` voluntary context switches and `+590k` minor page faults as workers dropped and
     reallocated scratch sets.
   * *Root cause:* Under all six rule sets, the replay batch pool must keep a scratch set for each
-    frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here, and
-    12 with the 3 workers and batches of 4 frames of today. A frame can split into more jobs than
-    one. A smaller cap churns multi-megabyte scratch allocations on every batch.
+    frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here. The
+    3 workers of today usually measure 6 frames at the same time in batches of 2. With two photometric
+    models a frame can split into two jobs, so up to 12. For a moment a worker can measure two batches
+    ([ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md)), so twice as many. Sets above
+    the cap are freed after use. A smaller cap churns multi-megabyte scratch allocations on every batch.
   * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
-    (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
+    (`max_worker_pool = 12` for 3 workers with batches of 2 frames under two photometric models).
 
 * **Lowering `History::MAX_SPARES` to 8 or 12.**
   * *Tried:* Reduced `History::MAX_SPARES` in `crates/seizurecheck-core/src/flash/history.rs` from
@@ -4998,7 +5057,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Always chunk `compact_recent_range` to `MAX_BOUND_SCRATCHES`.
 
 * **Raising multi-worker 1080p replay `current_batch_cap` from 6 to 8.**
-  * *Tried:* Raised `current_batch_cap` in `replay_parallel` (now `REPLAY_BATCH_FRAMES`, 4) from 6 to 8
+  * *Tried:* Raised `current_batch_cap` in `replay_parallel` (now `REPLAY_BATCH_FRAMES`, 2) from 6 to 8
     after restoring per-worker `MapBufferPool` to see if wider batches reduced replay user time.
   * *Measured outcome:* Raised replay peak RSS on the 580-second *Dominion* passage by `+930 MiB`
     (`3.36 -> 4.27 GiB`) while delivering worse user time (`2,745.9 s` at `batch_cap = 8` vs

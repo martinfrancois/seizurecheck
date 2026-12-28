@@ -344,7 +344,7 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 const SMALL_PASS_PER_PIXEL: u64 = 145;
 
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
-/// concurrently (two replay batches of 4 frames, so the memory of the replay stays bounded).
+/// concurrently (few, so that the memory of the replay stays bounded).
 const REPLAY_FRAMES_AHEAD: usize = 8;
 
 /// How the decoder reads the file, the same in both passes.
@@ -1805,7 +1805,7 @@ fn left_beside_the_decoders(
 /// The threads that decode the main pass: the `offered` ones, or one when the memory is too small for
 /// the pictures that several hold beside the estimate for video that flashes over the whole frame,
 /// with the fields of interlaced video counted. Also one when the pictures would take the memory
-/// that a `parallel` pass needs to run, or to run with its long queues.
+/// that a `parallel` pass needs to run, or to run with its longer queue.
 fn decoder_threads(
     check: &Check,
     info: &VideoInfo,

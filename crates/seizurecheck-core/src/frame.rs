@@ -480,6 +480,12 @@ impl PlanePool {
         Self::default()
     }
 
+    /// The frames not dropped yet whose planes come back here. Clones of the pool count too.
+    #[cfg(test)]
+    pub(crate) fn frames_out(&self) -> usize {
+        Arc::strong_count(&self.buffers) - 1
+    }
+
     /// Drops all cached plane buffers so idle Pass-1 frames do not stay resident across replay.
     pub fn clear(&self) {
         let mut guard = self

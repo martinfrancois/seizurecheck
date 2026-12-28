@@ -88,6 +88,7 @@ pub use result::{
 enum BatchFrame<'a> {
     Borrowed(&'a Frame),
     Owned(Frame),
+    Shared(Arc<Frame>),
 }
 
 impl BatchFrame<'_> {
@@ -95,6 +96,7 @@ impl BatchFrame<'_> {
         match self {
             Self::Borrowed(frame) => frame,
             Self::Owned(frame) => frame,
+            Self::Shared(frame) => frame,
         }
     }
 }
@@ -3246,7 +3248,7 @@ impl Analyzer {
     }
 
     /// Runs stateless Phase-1 YCbCr->RGB photometry + `precompute_group_rm_q` across `bands`.
-    /// Safe to execute concurrently with Phase 2 of the previous batch via `bands.join`.
+    /// It needs nothing of the analyzer, so it may run beside both phases of the previous batch.
     #[expect(
         clippy::too_many_lines,
         reason = "handles fused dual-photo (with optional split) and general multi-photo Phase 1"

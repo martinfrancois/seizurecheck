@@ -381,6 +381,18 @@ impl Bands {
         }
     }
 
+    /// Calls `op` on the calling thread with a scope whose spawned work runs on the pool and ends
+    /// before this returns, or with `None` when there is no pool.
+    pub(crate) fn scope_in_place<'scope, R>(
+        &self,
+        op: impl FnOnce(Option<&rayon::Scope<'scope>>) -> R,
+    ) -> R {
+        match &self.pool {
+            None => op(None),
+            Some(pool) => pool.in_place_scope(|scope| op(Some(scope))),
+        }
+    }
+
     /// Runs `left` and `right` concurrently on the pool when multi-threaded,
     /// or sequentially on the calling thread when single-threaded.
     pub(crate) fn join<A, B, RA, RB>(&self, left: A, right: B) -> (RA, RB)
