@@ -345,6 +345,9 @@ pub struct Analyzer {
     /// Set once Pass-1 buffers have been released so offering further frames returns
     /// [`AnalysisError::Pass1BuffersReleased`] instead of silently recounting on emptied state.
     pub(super) pass1_released: bool,
+    /// Set once end-of-stream flash counting (`count_runs(true)`) has run, so finishing pending
+    /// Pass-1 stages early before replay skips a duplicate flush inside `finish_with`.
+    pub(super) pass1_flashes_finished: bool,
     offered_end: Option<Timestamp>,
     format: FrameFormat,
     frame: FrameSize,
@@ -2659,14 +2662,47 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 4)
     }
 
+    /// Finishes pending Pass-1 flash counting stages (`SynchronyGate`) before releasing Pass-1
+    /// buffers so their run rings, gate frames, spares, and kept twin or stand-in stages can be
+    /// reclaimed before pattern replay starts.
+    ///
+    /// Deferred when a rule with whole-frame red cohorts reads a pending stage while
+    /// `lazy_red_share` is still unsettled; `replay_stretches_parallel` re-runs release once
+    /// deferred red-share settles.
+    fn flush_pending_flashes_for_release(&mut self) {
+        if self.frames == 0 || self.pass1_flashes_finished {
+            return;
+        }
+        let counting_for = self.countings_for();
+        let lazy_unresolved = self
+            .lazy_red_share
+            .as_deref()
+            .is_some_and(|l| !l.is_settled())
+            || self
+                .lazy_red_share_extra
+                .as_deref()
+                .is_some_and(|l| !l.is_settled());
+        let pending_needs_lazy = lazy_unresolved
+            && self.rules.iter().any(|rule| {
+                rule.window.is_none()
+                    && !rule.kinds[1].cohorts.is_empty()
+                    && rule
+                        .kinds
+                        .iter()
+                        .any(|k| self.countings[counting_for[k.counting]].is_pending_for_end())
+            });
+        if !pending_needs_lazy {
+            self.count_runs(true);
+            self.pass1_flashes_finished = true;
+        }
+    }
+
     /// Releases dead Pass-1 flash, detection, counting, tier, and batch buffers before
     /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
     /// does not peak on top of dead Pass-1 flash state.
     pub(super) fn release_pass1_flash_only(&mut self) {
         self.pass1_released = true;
-        for history in &mut self.tier_red {
-            history.release();
-        }
+        self.flush_pending_flashes_for_release();
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {
             if stage.is_pending_for_end() {
@@ -2677,6 +2713,11 @@ impl Analyzer {
                 if let Some(stand_in) = stage.stand_in {
                     keep_counting[stand_in] = true;
                 }
+            }
+        }
+        if keep_counting.iter().all(|&keep| !keep) {
+            for history in &mut self.tier_red {
+                history.release();
             }
         }
         let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
@@ -2748,9 +2789,8 @@ impl Analyzer {
     )]
     pub(super) fn release_pass1_buffers(&mut self) {
         self.pass1_released = true;
-        for history in &mut self.tier_red {
-            history.release();
-        }
+        self.flush_pending_flashes_for_release();
+        self.map_pool.trim(0);
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {
             if stage.is_pending_for_end() {
@@ -2761,6 +2801,11 @@ impl Analyzer {
                 if let Some(stand_in) = stage.stand_in {
                     keep_counting[stand_in] = true;
                 }
+            }
+        }
+        if keep_counting.iter().all(|&keep| !keep) {
+            for history in &mut self.tier_red {
+                history.release();
             }
         }
         let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());

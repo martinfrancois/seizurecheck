@@ -2104,6 +2104,13 @@ impl<T: Copy> SynchronyGate<T> {
         core::mem::take(&mut self.retired_packed)
     }
 
+    /// Releases all frame and spare buffers once Pass-1 flash counting has finished.
+    pub(crate) fn release_pass1_buffers(&mut self) {
+        self.frames = VecDeque::new();
+        self.spare = Vec::new();
+        self.retired_packed = Vec::new();
+    }
+
     /// The payload of the oldest frame still to decide.
     pub(crate) fn oldest_undecided(&self) -> Option<T> {
         self.frames.iter().find(|f| !f.decided).map(|f| f.payload)
@@ -3895,5 +3902,38 @@ mod tests {
             );
         }
         drain_sync_scratch_pool();
+    }
+
+    #[test]
+    fn synchrony_gate_release_pass1_buffers_clears_frames_and_spares() {
+        let frame = FrameSize {
+            width: 64,
+            height: 32,
+        };
+        let window = Window::whole(32, 16);
+        let limit = AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::OrMore,
+        };
+        let bands = Bands::new(frame.width);
+        let mut gate = SynchronyGate::new(window, limit);
+        let dense = vec![Some(Direction::Rising); frame.width * frame.height];
+        let counts = [dense.len(), 0];
+        gate.push(1, 1, 1_u32, &dense, true, Some(counts), &bands);
+        gate.push(2, 1, 2_u32, &dense, true, Some(counts), &bands);
+        let mut scratch = Scratch::default();
+        let mut admitted = Vec::new();
+        let _ = gate.next_decided(true, frame, &mut scratch, &mut admitted, &bands);
+        let has_buffers =
+            !gate.frames.is_empty() || !gate.spare.is_empty() || !gate.retired_packed.is_empty();
+        assert!(has_buffers);
+
+        gate.release_pass1_buffers();
+        assert_eq!(gate.frames.capacity(), 0);
+        assert_eq!(gate.spare.capacity(), 0);
+        assert_eq!(gate.retired_packed.capacity(), 0);
+        assert!(!gate.has_undecided());
     }
 }

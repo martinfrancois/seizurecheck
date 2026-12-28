@@ -3531,7 +3531,16 @@ mod tests {
                         },
                     )
                     .unwrap();
-                if !release {
+                if release {
+                    assert!(
+                        !parallel
+                            .primary_mut()
+                            .countings
+                            .iter()
+                            .any(crate::analysis::CountingStage::is_pending_for_end),
+                        "threads={threads}: release_flash_on_feed_end must flush pending counting stages"
+                    );
+                } else {
                     assert!(
                         parallel
                             .primary_mut()
@@ -3573,6 +3582,204 @@ mod tests {
                     );
                 } else {
                     positions_without_release = Some(positions);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies early Pass-1 flash flush parity on last-frame luminance and red failures with a timestamp gap across rule sets, thread counts, replay modes, and stated end times"
+    )]
+    fn early_flash_flush_matches_single_pass_with_last_frame_failures_and_gap() {
+        use crate::analysis::Verdict;
+        use crate::rule_set::{FlashKind, RULE_SETS, TRACE_2024};
+
+        let format = *pictures(true)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        // Rapid alternating luminance and saturated-red flashes around a timestamp gap right
+        // before the end, ending on the very last frame.
+        let timestamps: [i64; 32] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 48, 49, 50, 51, 52, 53,
+            54, 55, 56, 57, 62, 63, 64, 65,
+        ];
+        let build_frames = |with_stripes: bool| -> Vec<Frame> {
+            timestamps
+                .iter()
+                .enumerate()
+                .map(|(idx, &pts)| {
+                    let shift = (idx % 4) * 2;
+                    let flash_hi = idx.is_multiple_of(2);
+                    let rgb: Vec<u16> = (0..128 * 64)
+                        .flat_map(|i| {
+                            let x = i % 128;
+                            let y = i / 128;
+                            if with_stripes && y < 24 {
+                                let v = if ((x + shift) / 4).is_multiple_of(2) {
+                                    255
+                                } else {
+                                    0
+                                };
+                                [v, v, v]
+                            } else if y < 44 {
+                                let v = if flash_hi { 255 } else { 0 };
+                                [v, v, v]
+                            } else if flash_hi {
+                                [255, 0, 0]
+                            } else {
+                                [0, 0, 0]
+                            }
+                        })
+                        .collect();
+                    Frame::new(format, Timestamp { pts, time_base }, Pixels::PackedRgb(rgb))
+                        .unwrap()
+                })
+                .collect()
+        };
+
+        let plain_frames = build_frames(false);
+        let striped_frames = build_frames(true);
+        let last_frame = u64::try_from(timestamps.len() - 1).unwrap();
+        let last_pts = timestamps[timestamps.len() - 1];
+        let stated_end = Timestamp {
+            pts: last_pts + 10,
+            time_base,
+        };
+
+        let selections: &[(&str, &[RuleSet])] = &[
+            ("trace", &[TRACE_2024]),
+            ("trace+ofcom", &[TRACE_2024, OFCOM_ANNEX_1]),
+            ("wcag", &[WCAG_2_3_1]),
+            ("ofcom", &[OFCOM_ANNEX_1]),
+            ("all6", &RULE_SETS),
+        ];
+
+        for (label, rules) in selections {
+            for (with_stripes, frames) in [(false, &plain_frames), (true, &striped_frames)] {
+                for stated in [None, Some(stated_end)] {
+                    let mut single =
+                        Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+                    for frame in frames {
+                        single.push(frame).unwrap();
+                    }
+                    let expected = match stated {
+                        Some(end) => single.finish_at(end).unwrap(),
+                        None => single.finish().unwrap(),
+                    };
+
+                    if *label == "all6" && stated.is_none() {
+                        assert!(
+                            expected.results.iter().all(|r| r.verdict == Verdict::Fail),
+                            "with_stripes={with_stripes}: expected all six rule sets to fail"
+                        );
+                        assert!(
+                            expected.results.iter().any(|r| {
+                                r.failures.iter().any(|f| {
+                                    f.kind == FlashKind::Luminance && f.end.frame == last_frame
+                                })
+                            }),
+                            "with_stripes={with_stripes}: expected luminance failure ending on last frame"
+                        );
+                        assert!(
+                            expected.results.iter().any(|r| {
+                                r.failures
+                                    .iter()
+                                    .any(|f| f.kind == FlashKind::Red && f.end.frame == last_frame)
+                            }),
+                            "with_stripes={with_stripes}: expected red failure ending on last frame"
+                        );
+                    }
+
+                    for (threads, use_bounds) in [
+                        (1_usize, false),
+                        (1, true),
+                        (4, false),
+                        (4, true),
+                        (24, true),
+                    ] {
+                        let mut parallel = ParallelAnalyzer::new(
+                            rules,
+                            ViewingCondition::Default,
+                            format,
+                            NonZeroUsize::new(threads).unwrap(),
+                            use_bounds,
+                            0,
+                        )
+                        .unwrap();
+                        parallel.release_flash_on_feed_end();
+                        parallel
+                            .feed(|offer| {
+                                for (i, frame) in frames.iter().enumerate() {
+                                    let next = frames.get(i + 1).map(Frame::timestamp);
+                                    assert_eq!(
+                                        offer(frame.clone(), next).unwrap(),
+                                        Offered::Analysed
+                                    );
+                                }
+                            })
+                            .unwrap();
+                        if parallel.uses_bounds_pass() {
+                            assert!(
+                                !parallel
+                                    .primary_mut()
+                                    .countings
+                                    .iter()
+                                    .any(crate::analysis::CountingStage::is_pending_for_end),
+                                "{label} stripes={with_stripes} threads={threads}: pending stage left after feed end"
+                            );
+                        } else if use_bounds {
+                            parallel.primary_mut().release_pass1_flash_only();
+                            assert!(
+                                !parallel
+                                    .primary_mut()
+                                    .countings
+                                    .iter()
+                                    .any(crate::analysis::CountingStage::is_pending_for_end),
+                                "{label} stripes={with_stripes} threads={threads}: pending stage left after release_pass1_flash_only"
+                            );
+                        }
+                        if with_stripes && parallel.uses_bounds_pass() {
+                            parallel.allow_retry();
+                            let handled = parallel.replay_parallel(
+                                stated,
+                                2,
+                                || (),
+                                |(), first, last, _ts, need, emit| {
+                                    for pos in first..=last {
+                                        if need(pos) {
+                                            let f = frames[usize::try_from(pos).unwrap()].clone();
+                                            if !emit(pos, Some(f)) {
+                                                break;
+                                            }
+                                        } else if !emit(pos, None) {
+                                            break;
+                                        }
+                                    }
+                                },
+                            );
+                            if !handled {
+                                for (first, last) in parallel.replay_stretches(stated) {
+                                    for pos in first..=last {
+                                        parallel
+                                            .replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                                    }
+                                }
+                            }
+                        } else if parallel.uses_bounds_pass() {
+                            let _ = parallel.release_pass1_buffers_if_ready();
+                            for (first, last) in parallel.replay_stretches(stated) {
+                                for pos in first..=last {
+                                    parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                                }
+                            }
+                        }
+                        let actual = parallel.finish(stated).unwrap().expect("resolved");
+                        assert_eq!(
+                            actual, expected,
+                            "{label} stripes={with_stripes} stated={stated:?} threads={threads} bounds={use_bounds}: mismatch vs single pass"
+                        );
+                    }
                 }
             }
         }

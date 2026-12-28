@@ -15,6 +15,11 @@ Narrowed by [ADR 0711](0711-share-one-six-entry-map-buffer-pool-across-parallel-
 parallel replay workers share one 6-entry `MapBufferPool` without mid-batch trimming instead of
 keeping one 8-entry pool per worker.
 
+Narrowed by [ADR 0712](0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md):
+pending Pass-1 `SynchronyGate` flash counting stages finish before replay so their gate buffers,
+run rings and kept twin or stand-in stages, together with `in_cells`, Pass-1 `map_pool` and
+`options.plane_pool`, are released before parallel replay workers start.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)

@@ -312,6 +312,9 @@ impl CountingStage {
         self.twin_detached = Vec::new();
         self.twin_band_synced = Vec::new();
         self.run_tally = RunTally::default();
+        if let Admitter::SynchronyGate(gate) = &mut self.admitter {
+            gate.release_pass1_buffers();
+        }
         self.counter.release_pass1_buffers();
     }
 

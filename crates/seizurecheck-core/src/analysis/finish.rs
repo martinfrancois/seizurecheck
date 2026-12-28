@@ -258,7 +258,10 @@ impl Analyzer {
         }
         let end = self.end_last_frame(stated)?;
         self.gate.found_a_frame()?;
-        self.count_runs(true);
+        if !self.pass1_flashes_finished {
+            self.count_runs(true);
+            self.pass1_flashes_finished = true;
+        }
         let counting_for = self.countings_for();
         let frame_pixels = frame_pixels(self.frame);
         let timeline = self.timeline.as_ref();

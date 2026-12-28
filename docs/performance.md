@@ -528,6 +528,23 @@ on the other five `20GB` runs and on both `4.1GB` candidate runs; one `4.1GB` ba
 and `-278.2` MiB max at `20GB`, while minor faults rose by only `+0.43 M` (`+1.23%`) and CPU work
 changed by `+21.6 +/- 19.0` core-s (`+0.96% +/- 0.84%` SE; pairs `+57.3`, `+15.0`, `-7.5` core-s).
 
+##### Flushing pending Pass-1 flash counts before replay
+
+Finishing pending `SynchronyGate` flash counts (`count_runs(true)`) at Pass-1 release and freeing
+their gate buffers, run rings and kept twin or stand-in stages, together with `in_cells`, Pass-1
+`map_pool` and decoder `plane_pool`, before parallel replay starts
+([ADR 0712](adr/0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md))
+removes dead Pass-1 flash state from the replay peak. On the 580-second *Dominion* passage (all
+six rule sets, 24 threads, both reports, `--memory 32GB`, combined musl + mimalloc 3.7.2 trial
+build with 3 replay workers, 2-frame batches and a shared 6-entry `MapBufferPool`, one check each
+beside concurrent background load on 2026-12-28 so elapsed times are omitted; both checks exited
+`1` with `0` KiB swap and byte-identical JSON and HTML reports):
+
+| Variant | Peak RSS (`VmHWM`) | Peak of Pass 1 | Peak of the replay | Processor time | Minor faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flush deferred to `finish_with` | 4,124.8 MiB | 4,065 MiB | 4,124 MiB | 2,455.6 core-s | 21.74 M |
+| **Flush at Pass-1 release** | **4,003.0 MiB** | 3,985 MiB | **3,904 MiB** | 2,318.2 core-s | 22.25 M |
+
 #### Full Dominion before version 1.0.0
 
 **These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed

@@ -931,6 +931,7 @@ fn check_using(
     }
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
+        options.plane_pool.clear();
         memory::reclaim_heap();
     }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
@@ -1141,6 +1142,7 @@ fn check_using(
                 }
             };
         if analyzer.release_pass1_buffers_if_ready() {
+            options.plane_pool.clear();
             memory::reclaim_heap();
         }
         if let Some(picture_capture) = pictures.capture_handle() {
@@ -1165,6 +1167,7 @@ fn check_using(
     if !replay_handled_parallel {
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {
+            options.plane_pool.clear();
             memory::reclaim_heap();
         }
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
