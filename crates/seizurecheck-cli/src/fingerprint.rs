@@ -202,6 +202,20 @@ pub(super) fn unchanged(path: &Path, input: &Input) -> Result<(), NoVerdict> {
     look_again(path, &input.before, input.threads, &AtomicBool::new(false))
 }
 
+/// Runs what `last_reads` holds, once.
+fn read_for_the_last_time<F: FnOnce(&AtomicBool)>(
+    last_reads: &Mutex<Option<F>>,
+    stop: &AtomicBool,
+) {
+    let last_reads = last_reads
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(last_reads) = last_reads {
+        last_reads(stop);
+    }
+}
+
 /// [`look_again`] in the background, once every read of the input file is over, beside the still
 /// frames that are kept already and the writing of the reports.
 pub(super) struct PendingUnchanged {
@@ -212,13 +226,32 @@ pub(super) struct PendingUnchanged {
 
 impl PendingUnchanged {
     pub(super) fn start(path: &Path, input: &Input) -> Self {
+        Self::start_after(path, input, |_| ())
+    }
+
+    /// The same once `last_reads` is over, which still reads the input file. It gets a flag that asks
+    /// it to give up.
+    pub(super) fn start_after(
+        path: &Path,
+        input: &Input,
+        last_reads: impl FnOnce(&AtomicBool) + Send + 'static,
+    ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let (before, threads) = (input.before.clone(), input.threads);
         let (theirs, stop) = (path.to_path_buf(), Arc::clone(&cancel));
+        // A thread that can't start drops its work, and then this one does it.
+        let last_reads = Arc::new(Mutex::new(Some(last_reads)));
+        let of_the_thread = Arc::clone(&last_reads);
         let handle = thread::Builder::new()
-            .spawn(move || look_again(&theirs, &before, threads, &stop))
+            .spawn(move || {
+                read_for_the_last_time(&of_the_thread, &stop);
+                look_again(&theirs, &before, threads, &stop)
+            })
             .ok();
-        let sync_result = handle.is_none().then(|| unchanged(path, input));
+        let sync_result = handle.is_none().then(|| {
+            read_for_the_last_time(&last_reads, &cancel);
+            unchanged(path, input)
+        });
         Self {
             cancel,
             handle,
@@ -582,6 +615,39 @@ mod tests {
         for cancel in cancels {
             assert!(cancel.load(Ordering::Relaxed));
         }
+    }
+
+    #[test]
+    fn a_change_during_the_last_reads_is_noticed_at_the_last_look() {
+        let path = written("a_change_during_the_last_reads", &bytes(LENGTH));
+        let input = Input::read(&path, THREADS, None).expect("read");
+        PendingUnchanged::start_after(&path, &input, |_| ())
+            .finish()
+            .expect("unchanged");
+        let theirs = path.clone();
+        let pending = PendingUnchanged::start_after(&path, &input, move |_| {
+            // A last look that did not wait would be over by then.
+            thread::sleep(std::time::Duration::from_millis(200));
+            fs::write(theirs, bytes(LENGTH - 1)).expect("written");
+        });
+        assert_changed(pending.finish(), "a byte less");
+    }
+
+    #[test]
+    fn last_reads_that_nobody_waits_for_are_asked_to_give_up() {
+        let path = written("last_reads_nobody_waits_for", &bytes(LENGTH));
+        let input = Input::read(&path, THREADS, None).expect("read");
+        let (gave_up, given_up) = mpsc::channel();
+        let pending = PendingUnchanged::start_after(&path, &input, move |stop| {
+            while !stop.load(Ordering::Relaxed) {
+                thread::yield_now();
+            }
+            gave_up.send(()).expect("the test looks at it");
+        });
+        drop(pending);
+        given_up
+            .try_recv()
+            .expect("dropping it waits for the last reads");
     }
 
     #[test]

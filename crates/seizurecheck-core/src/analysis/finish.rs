@@ -15,6 +15,7 @@ use crate::viewing_condition::{Screen, ViewingCondition, Window};
 
 use super::counting::CountingStage;
 use super::join::{self, Joining};
+use super::marking::FlashFailures;
 use super::result::{
     Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, FrameTime,
     LargestFlashArea, Limit, RuleSetResult, Verdict, Warning, WarningKind,
@@ -193,7 +194,63 @@ impl RedDetectionStage {
     }
 }
 
+impl RuleState {
+    /// What this state adds to the one before it, when it joins that.
+    fn joining(&self) -> Joining {
+        // The second red test orders the counts whatever its
+        // field, and comes last of the states of each field.
+        match self.red_test {
+            RedTest::Bt709 => Joining::RedTests,
+            RedTest::Own if self.other_field => Joining::Fields,
+            RedTest::Own => Joining::LuminanceReadings,
+        }
+    }
+}
+
 impl Analyzer {
+    /// The failures of each rule set's limits on flashes that the frames so far have shown, in the
+    /// order of the states. Frames that wait for later ones and the areas of red that a replay works
+    /// out can still change them.
+    pub(super) fn flash_failures_so_far(&self) -> Vec<FlashFailures> {
+        let mut states: Vec<&RuleState> = self
+            .rules
+            .iter()
+            .filter(|rule| rule.gives_the_result(&self.photometries))
+            .collect();
+        states.sort_by_key(|rule| rule.selection);
+        let mut found: Vec<(RuleSet, Numbers, Vec<Span>)> = Vec::new();
+        for rule in states {
+            let [luminance, red] = rule.kinds.each_ref().map(|state| &state.spans);
+            let mut failures: Vec<Span> = core::iter::once(luminance)
+                .chain(rule.tier.iter().flat_map(TierState::spans_so_far))
+                .chain([red])
+                .chain(rule.scene.iter().map(|scene| &scene.spans))
+                .chain(
+                    rule.moving_counts
+                        .iter()
+                        .flatten()
+                        .map(|moving| &moving.spans),
+                )
+                .flat_map(|spans| spans.clone().into_spans(self.boxes))
+                .collect();
+            failures.sort_by_key(|span| span.failure.start.frame);
+            match found.last_mut() {
+                Some((.., before)) if rule.joins_the_state_before => {
+                    *before = join::failures(core::mem::take(before), failures, rule.joining());
+                }
+                _ => found.push((rule.rule_set, rule.numbers, failures)),
+            }
+        }
+        found
+            .into_iter()
+            .map(|(rule_set, numbers, failures)| FlashFailures {
+                rule_set,
+                numbers,
+                failures: failures_reported_once(failures).0,
+            })
+            .collect()
+    }
+
     /// Ends the video and gives the result per rule set. The last frame
     /// lasts as long as the time between the last two frames, or, once a
     /// frame after a time range's margin ended the analysis, until the end of
@@ -295,6 +352,7 @@ impl Analyzer {
                 .limits
                 .and_then(|limits| limits.end_of_range())
                 .map(|end| end.pts);
+            let joining = rule.joining();
             let (transition_counts, held_at_the_last_frame) = rule.finish_counts(end, range_end);
             let stages = || {
                 rule.kinds
@@ -398,13 +456,6 @@ impl Analyzer {
                 // give the result or neither does.
                 Some(before) if rule.joins_the_state_before => {
                     debug_assert_eq!(before.rule_set.id, state.rule_set.id);
-                    // The second red test orders the counts whatever its
-                    // field, and comes last of the states of each field.
-                    let joining = match rule.red_test {
-                        RedTest::Bt709 => Joining::RedTests,
-                        RedTest::Own if rule.other_field => Joining::Fields,
-                        RedTest::Own => Joining::LuminanceReadings,
-                    };
                     if rule.other_field
                         && let Some(window) = state.window
                         && before.window != Some(window)

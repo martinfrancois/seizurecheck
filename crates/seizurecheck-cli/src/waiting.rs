@@ -224,6 +224,14 @@ impl WaitingPictures {
         self.state().in_memory
     }
 
+    /// Makes the file if none was asked for yet, and says whether the pictures wait in one. Only those
+    /// that don't are limited by [`Self::may_take`].
+    pub(super) fn wait_in_a_file(&self) -> bool {
+        let mut state = self.state_to_change();
+        state.use_a_file();
+        state.file.is_some()
+    }
+
     /// Whether the pictures wait outside the memory.
     pub(super) fn take_no_memory(&self) -> bool {
         let state = self.state();
@@ -881,7 +889,27 @@ pub(super) mod tests {
             let pictures = WaitingPictures::beside(Some("/dev/shm".into()));
             pictures.use_a_file();
             assert!(pictures.has_a_file() && !pictures.take_no_memory());
+            // No limit in memory holds for them, so the marked pixels can be counted beside the report.
+            assert!(pictures.wait_in_a_file());
         }
+    }
+
+    /// The marked pixels are counted beside the report only when the pictures don't need what the count
+    /// takes of the limit in memory.
+    #[test]
+    fn pictures_that_left_a_full_disk_do_not_wait_in_a_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let few = WaitingPictures::beside(Some(folder.path().to_path_buf()));
+        assert!(!few.has_a_file());
+        assert!(few.wait_in_a_file() && few.has_a_file());
+
+        let (pictures, _) = on_a_disk(35, true);
+        let kept = keep(&pictures, 0..3);
+        assert!(pictures.wait_in_a_file());
+        let more = keep(&pictures, 3..4);
+        assert!(!pictures.wait_in_a_file());
+        assert_unchanged(&kept);
+        drop(more);
     }
 
     /// Few pictures wait in memory without a file, until that has no room for them.

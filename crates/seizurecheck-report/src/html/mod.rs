@@ -14,7 +14,7 @@ mod palette;
 mod view;
 
 pub use map::MapFrame;
-pub use marks::{Mark, MarkedPicture, NotMarked, TwoAreas};
+pub use marks::{Mark, MarkPicture, MarkedPicture, NotMarked, TwoAreas};
 pub(crate) use view::{outside_the_time_range, repository_url};
 
 use std::collections::{HashMap, HashSet};
@@ -706,10 +706,9 @@ impl Report {
             if !known {
                 return Err(ReportError::StillForUnknownFailure { rule_set, failure });
             }
-            if let Ok(marked) = &mark.picture
-                && marked
-                    .outline
-                    .is_some_and(|outline| !fits(outline, marked.width, marked.height))
+            // One that is still missing is looked at when it is written.
+            if let Some(Ok(marked)) = mark.picture.get()
+                && !marked.holds_its_outline()
             {
                 return Err(ReportError::OutlineOutsideStill { rule_set, failure });
             }

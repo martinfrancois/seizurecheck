@@ -630,7 +630,7 @@ The program:
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
   ADR 0356, ADR 0413, ADR 0503, ADR 0520 and ADR 0521
 - [ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md): the blocks of the file are
-  hashed before the analysis and its fingerprint is taken beside it; narrows ADR 0107
+  hashed before the analysis and its fingerprint is taken beside it; narrows ADR 0107, narrowed by ADR 0675
 - [ADR 0521](adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): exit
   code 2 for a refused file and 3 for a run that could not finish
 - [ADR 0551](adr/0551-the-self-test-runs-the-program-on-encoded-reference-clips.md): the self-test
@@ -649,7 +649,7 @@ The program:
   `--no-html` turns it off, narrowed by ADR 0362, ADR 0521 and ADR 0606
 - [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
   the HTML report go from the disk into memory when a write fails, so they take no room from the reports,
-  narrowed by ADR 0603 and ADR 0674
+  narrowed by ADR 0603, ADR 0674 and ADR 0675
 - [ADR 0606](adr/0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): an HTML report nobody
   asked for that takes the room of the summary is removed, and the rest of the summary is written
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
@@ -664,9 +664,13 @@ The program:
   search for stripes reads every line at once where the frame before needed them
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
-  frames before it, or says why it does not, narrowed by ADR 0676
+  frames before it, or says why it does not, narrowed by ADR 0675
+  and ADR 0676
 - [ADR 0676](adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md): the pixels of a second
   count up to 2% from the check are marked, and the caption gives both counts
+- [ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md): each worker of the
+  replay that has ended leaves room to count one stretch of the marked pixels, and the HTML report is
+  written meanwhile; narrows ADR 0503, ADR 0511 and ADR 0605
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
   narrows ADR 0572, narrowed by ADR 0576 and ADR 0608

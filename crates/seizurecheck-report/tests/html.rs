@@ -2,14 +2,17 @@
 
 mod support;
 
+use std::io::{self, Write};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::sync::mpsc;
+use std::thread;
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered,
-    NotCoveredId, NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult,
-    SolidAngle, StartLeftOut, Still, Time, TwoAreas, UnstatedLength, Verdict, ViewingCondition,
-    WarningKind, WindowSize,
+    Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkPicture, MarkedPicture,
+    NotCovered, NotCoveredId, NotMarked, Number, PhotometricModel, Report, ReportError,
+    RuleSetResult, SolidAngle, StartLeftOut, Still, StillData, Time, TwoAreas, UnstatedLength,
+    Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, frame_pixels, input,
@@ -48,7 +51,7 @@ fn marks() -> Vec<Mark> {
     let mark = |rule_set: &str, failure, picture| Mark {
         rule_set: rule_set.to_owned(),
         failure,
-        picture,
+        picture: MarkPicture::from(picture),
     };
     vec![
         mark("wcag-2-3-1", 0, Ok(marked_picture())),
@@ -77,6 +80,12 @@ fn marked_picture() -> MarkedPicture {
         frame_pixels: NonZeroU64::new(1920 * 1080).expect("not 0"),
         transitions: 7,
     }
+}
+
+fn marked_picture_with_its_outline_outside() -> MarkedPicture {
+    let mut marked = marked_picture();
+    marked.outline.as_mut().expect("an outline").x = 40;
+    marked
 }
 
 /// The frame the example's flash maps are drawn over.
@@ -518,7 +527,7 @@ fn a_marked_picture_from_a_count_that_differs_gives_both_counts() {
         let mark = Mark {
             rule_set: "wcag-2-3-1".to_owned(),
             failure: 0,
-            picture: Ok(marked),
+            picture: Ok(marked).into(),
         };
         let html = example()
             .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
@@ -554,6 +563,104 @@ fn a_marked_picture_from_a_count_that_differs_gives_both_counts() {
         "a second count 220,000. The white pixels are all 226,000 that the second count found in \
          its two ways of counting, 10.8% of the frame, each with at least 7"
     ));
+}
+
+/// The writer of the example with `marks`, on two threads.
+fn writer_with(marks: &[Mark]) -> impl Fn(&mut dyn Write) -> io::Result<()> + Send + Sync {
+    let stills = stills();
+    let stills = stills.iter().map(|still| {
+        (
+            still.rule_set.as_str(),
+            still.failure,
+            still.time,
+            still.image.width,
+            still.image.height,
+            still.outline,
+            StillData::from_validated_uri(still.image.encode_validated_png_data_uri()),
+        )
+    });
+    let two = NonZeroUsize::new(2).expect("not 0");
+    example()
+        .html_writer_with_still_data(stills, marks, Some(&map_frame()), two)
+        .expect("the stills and the marks match failures")
+}
+
+#[test]
+fn marks_that_come_while_the_report_is_written_change_no_byte() {
+    let early = html();
+    let late: Vec<Mark> = marks()
+        .into_iter()
+        .map(|mark| Mark {
+            picture: MarkPicture::default(),
+            ..mark
+        })
+        .collect();
+    let write = writer_with(&late);
+    let (begun, begins) = mpsc::channel();
+    let written = thread::scope(|scope| {
+        let written = scope.spawn(|| {
+            let mut html = FirstByte {
+                bytes: Vec::new(),
+                begun: Some(begun),
+            };
+            write(&mut html).expect("a vector takes every byte");
+            html.bytes
+        });
+        begins.recv().expect("the writer begins without the marks");
+        assert!(!written.is_finished(), "the writer waits for the marks");
+        // The last one first: no order is promised.
+        for (late, early) in late.iter().zip(marks()).rev() {
+            late.picture.set(early.picture.wait().clone());
+        }
+        written.join().expect("the writer ends")
+    });
+    assert!(written == early.as_bytes(), "late marks changed the report");
+
+    // After a full disk the report is written again.
+    let mut again = Vec::new();
+    write(&mut again).expect("a vector takes every byte");
+    assert!(again == early.as_bytes(), "the second report differs");
+}
+
+/// Holds what is written and says when that begins.
+struct FirstByte {
+    bytes: Vec<u8>,
+    begun: Option<mpsc::Sender<()>>,
+}
+
+impl Write for FirstByte {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.bytes.extend_from_slice(bytes);
+        if let Some(begun) = self.begun.take() {
+            begun.send(()).expect("the test waits for it");
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn only_the_first_picture_of_a_mark_counts() {
+    let picture = MarkPicture::default();
+    assert_eq!(picture.get(), None);
+    let clone = picture.clone();
+    clone.set(Err(NotMarked::Pattern));
+    picture.set(Ok(marked_picture()));
+    assert_eq!(picture.get(), Some(&Err(NotMarked::Pattern)));
+    assert_eq!(picture.wait(), &Err(NotMarked::Pattern));
+}
+
+#[test]
+fn a_late_mark_with_an_outline_outside_its_picture_ends_the_report_with_an_error() {
+    let mut late = marks().remove(0);
+    late.picture = MarkPicture::default();
+    let write = writer_with(std::slice::from_ref(&late));
+    late.picture
+        .set(Ok(marked_picture_with_its_outline_outside()));
+    write(&mut Vec::new()).expect_err("no report");
 }
 
 #[test]
@@ -605,7 +712,7 @@ fn a_failure_without_a_marked_picture_says_why() {
         let mark = Mark {
             rule_set: "wcag-2-3-1".to_owned(),
             failure: 0,
-            picture: Err(reason),
+            picture: Err(reason).into(),
         };
         let html = example()
             .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
@@ -637,9 +744,7 @@ fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_i
         }
     );
     let mut outside = marks().remove(0);
-    if let Ok(marked) = &mut outside.picture {
-        marked.outline.as_mut().expect("an outline").x = 40;
-    }
+    outside.picture = Ok(marked_picture_with_its_outline_outside()).into();
     assert_eq!(
         refused(outside),
         ReportError::OutlineOutsideStill {

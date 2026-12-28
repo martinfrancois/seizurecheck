@@ -3,8 +3,9 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::OnceLock;
 
 use askama::Template;
 
@@ -14,7 +15,7 @@ use super::ahead::Picture;
 use super::brief;
 use super::format;
 use super::map::{self, MapFrame, MapView};
-use super::marks::{self, Mark};
+use super::marks::{self, Mark, MarkPicture};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
@@ -179,8 +180,50 @@ struct FailureView {
     /// What the failure relies on besides what its rule set relies on for every failure.
     relies_on: Option<String>,
     stills: Vec<StillView>,
-    /// Why no picture marks the pixels over the limit.
-    not_marked: Option<String>,
+    mark: Option<MarkView>,
+}
+
+/// What the page says of the pixels over the limit of one failure, which can come after the page was
+/// made.
+struct MarkView {
+    failure: Failure,
+    picture: MarkPicture,
+    /// The marked picture as the page shows it, once it was asked for.
+    still: OnceLock<StillView>,
+}
+
+impl MarkView {
+    /// Waits for the marked picture. `None` when there is none. An error when it came after the
+    /// report was accepted and its outline is outside it.
+    fn still(&self) -> Result<Option<&StillView>, fmt::Error> {
+        let Ok(marked) = self.picture.wait() else {
+            return Ok(None);
+        };
+        if !marked.holds_its_outline() {
+            return Err(fmt::Error);
+        }
+        let view = || marks::view(marked, &self.failure);
+        Ok(Some(self.still.get_or_init(view)))
+    }
+}
+
+impl FailureView {
+    /// The still frames and the marked picture in the order of the page. Waits for the marked one.
+    fn pictures(&self) -> Result<Vec<&StillView>, fmt::Error> {
+        let mut pictures: Vec<&StillView> = self.stills.iter().collect();
+        let marked = self.mark.as_ref().map(MarkView::still).transpose()?;
+        if let Some(marked) = marked.flatten() {
+            // Beside the still of the same frame, which comes first.
+            pictures.insert(pictures.len().min(1), marked);
+        }
+        Ok(pictures)
+    }
+
+    /// Why no picture marks the pixels over the limit. Waits for the marked picture.
+    fn not_marked(&self) -> Option<String> {
+        let reason = self.mark.as_ref()?.picture.wait().as_ref().err()?;
+        Some(reason.in_words())
+    }
 }
 
 pub(super) struct StillView {
@@ -286,7 +329,8 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 }
 
 impl Page {
-    /// The pictures in the order the template prints them.
+    /// The still frames in the order the template prints them. The marked pictures are not among
+    /// them: each is encoded already.
     pub(super) fn pictures(&self) -> impl Iterator<Item = &Picture> {
         self.rule_sets
             .iter()
@@ -1305,23 +1349,20 @@ fn failure_view(
                 .map(|interpretation| in_this_report(&interpretation.title))
         })
         .collect();
-    let mut stills: Vec<StillView> = stills_by_failure
+    let stills = stills_by_failure
         .get(&(rule_set.id.as_str(), index))
         .map_or_default(|list| {
             list.iter()
                 .map(|encoded| still_view(encoded, failure))
                 .collect()
         });
-    let mut not_marked = None;
-    match marks
+    let mark = marks
         .get(&(rule_set.id.as_str(), index))
-        .map(|mark| &mark.picture)
-    {
-        // Beside the still of the same frame, which comes first.
-        Some(Ok(marked)) => stills.insert(stills.len().min(1), marks::view(marked, failure)),
-        Some(Err(reason)) => not_marked = Some(reason.in_words()),
-        None => {}
-    }
+        .map(|mark| MarkView {
+            failure: failure.clone(),
+            picture: mark.picture.clone(),
+            still: OnceLock::new(),
+        });
     FailureView {
         heading: format!(
             "{}, {} to {}{}",
@@ -1350,7 +1391,7 @@ fn failure_view(
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills,
-        not_marked,
+        mark,
     }
 }
 

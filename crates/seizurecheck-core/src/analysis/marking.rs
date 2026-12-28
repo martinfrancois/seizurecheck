@@ -29,7 +29,36 @@ pub struct ToMark {
     pub failure: Failure,
 }
 
+/// The failures of a rule set's limits on flashes, with what a [`ToMark`] needs beside each.
+#[derive(Clone, Debug)]
+pub struct FlashFailures {
+    /// The rule set.
+    pub rule_set: RuleSet,
+    /// The rule set's numbers its verdict is measured with.
+    pub numbers: Numbers,
+    /// The failures in the order they begin.
+    pub failures: Vec<Failure>,
+}
+
 impl ToMark {
+    /// Whether a [`Marker`] gives the same pixels for `other` as for this failure, in the same
+    /// frames and beside the same other failures. It reads nothing else of a failure.
+    #[must_use]
+    pub fn counts_as(&self, other: &Self) -> bool {
+        let read = |failure: &Failure| {
+            (
+                failure.start,
+                failure.at_start,
+                failure.kind,
+                failure.limit,
+                failure.synchronized_red,
+            )
+        };
+        self.rule_set == other.rule_set
+            && self.numbers == other.numbers
+            && read(&self.failure) == read(&other.failure)
+    }
+
     /// Whether the limit of `failure` counts each pixel on its own at the
     /// first frame, so that the pixels over it can be marked. Scene changes
     /// are counted over the whole picture, a flash that moves is counted over

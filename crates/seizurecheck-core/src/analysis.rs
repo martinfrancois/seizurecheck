@@ -43,7 +43,7 @@ mod finish;
 mod join;
 mod lazy_red_share;
 mod marking;
-pub use marking::{MarkedPixels, Marker, SecondCount, ToMark};
+pub use marking::{FlashFailures, MarkedPixels, Marker, SecondCount, ToMark};
 mod parallel;
 pub use parallel::{ParallelAnalyzer, ParallelOptions};
 mod pattern_async;

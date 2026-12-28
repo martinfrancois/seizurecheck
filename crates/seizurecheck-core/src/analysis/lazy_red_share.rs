@@ -12103,6 +12103,29 @@ mod tests {
         (got, stretches, retries_all)
     }
 
+    /// Whether the failures for flashes in `frames` are known before the replay.
+    fn knows_the_failures_before_the_replay(frames: &[Frame]) -> bool {
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(4).expect("threads"),
+            true,
+            1 << 20,
+        )
+        .expect("parallel");
+        parallel
+            .feed(|offer| {
+                for (i, f) in frames.iter().enumerate() {
+                    let next = frames.get(i + 1).map(Frame::timestamp);
+                    assert_eq!(offer(f.clone(), next).unwrap(), Offered::Analysed);
+                }
+            })
+            .expect("feed");
+        parallel.allow_retry();
+        parallel.flash_failures_before_the_replay().is_some()
+    }
+
     /// Runs `ParallelAnalyzer` through `replay_parallel` (`workers = 2`, `threads = 8`) with
     /// `window.budget = 0`.
     fn run_parallel_readers(rules: &[RuleSet], frames: &[Frame]) -> Analysis {
@@ -12422,6 +12445,17 @@ mod tests {
         assert!(
             ofcom_red_cnts > 0,
             "gradual multi-channel ramp must trigger Ofcom RedShare transition_counts"
+        );
+        assert!(
+            !knows_the_failures_before_the_replay(&frames_cnt),
+            "the replay reads frames for the ramp"
+        );
+        let same_red: Vec<Frame> = (0..255)
+            .map(|pts| make_rgb_frame(64, 32, pts, 25, |_, _| [220, 200, 200]))
+            .collect();
+        assert!(
+            knows_the_failures_before_the_replay(&same_red),
+            "no red changes"
         );
         let (got_cnt, _, retries_cnt) = run_parallel_seq_retry(&RULE_SETS, &frames_cnt, 4);
         assert!(

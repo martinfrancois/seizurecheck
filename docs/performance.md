@@ -3140,10 +3140,16 @@ by the time for one image or for one byte, the 4,717 of the film report above ta
 630 s at the old level and about 20 s at the new one. No feature film was measured.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
-pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
-decoder and another analysis would raise the most memory held, and after it nothing is left that could
-run at the same time. Counting beside the replay was tried and raised the peak by up to 26%, see the
-[rejected attempts](#unsuccessful-and-rejected-optimizations). Where the detailed replay finds a pattern failure on 8 threads or more, with
+pictures took 5.2 s and 55 s of processor time after the replay in the build of the table with all steps
+above, and about 6 s in the build right before the next change. Now a stretch of it starts each
+time a worker of the replay has ended, in the place of that worker
+([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On six made-up
+videos of 54 s that and the report beside the count saved 0.5% of the time of the whole check with 8 threads, with the
+same peak memory.
+Counting beside the whole replay was tried and raised the peak by up to 26%, see the
+[rejected attempts](#unsuccessful-and-rejected-optimizations).
+
+Where the detailed replay finds a pattern failure on 8 threads or more, with
 enough memory for the full parallel pass, the last frame of that failure normally needs no reading of its own
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
@@ -3236,6 +3242,13 @@ not timed with the pictures in memory. At the end of a check most of them are pr
 check of a film probably gains less. That is not measured. Starting to write the report to the disk early,
 with four helpers that read at the same time, showed no clear gain: 17.6 s instead of 8.7 s in the first
 round, and 6.3, 4.3 and 8.2 s instead of 9.5, 4.4 and 8.7 s in the others.
+
+With `--threads` 4 or more the report is written while the marked pixels are still counted
+([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On 2026-12-28 a trial build
+with this and the early count of the marked pixels checked the whole film with all six rule sets and 24 threads in
+952.6 s. The same program without both took 960.4 s, one check each on a machine with little other work. From the end
+of the replay to the end of the check it was 5.7 s instead of 10.9 s. The rest of the difference is spread between two
+checks.
 
 ### Rectangles near the limit of extended flashing
 
@@ -3459,9 +3472,11 @@ future work does not repeat dead ends unless the listed assumptions change.
     stretch would start its own threads and decoder, the memory estimate would have to cover up to
     three of them, and one that couldn't start would have to be counted again alone.
   * *Revisit criteria:* If the second count can read several frames in one batch as the first one
-    does, or can start while the first one still runs.
+    does. Stretches at once are used since
+    [ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md), but only where
+    the replay had as many workers: their memory is free by then.
 
-* **Counting the marked pixels beside the replay instead of after it.**
+* **Counting the marked pixels beside the whole replay instead of after it.**
   * *Tried:* The second count of the frames before a failure started together with the replay of
     the patterns, on a thread, a decoder and an analysis of its own. Its result was used when the
     failures to mark were still the same at the end. It started only after the full parallel pass,
@@ -3484,13 +3499,22 @@ future work does not repeat dead ends unless the listed assumptions change.
       | Test pattern | -0.9% | -0.7% |
       | Clips `big-buck-bunny-fast-cuts-1080p30`, `bird-720p` and `fence-line-prairie` | -0.8% | +2.7% |
       | Clips `sintel-cave-dark`, `tears-of-steel-bridge-daylight` and `arctic-ice-graphics-50fps` | -0.8% | +2.2% |
+    * With the first pass's flash counts finished before the replay and batches of two frames, the
+      same limits were tried again on the four videos: 0.55% less time, met, and 1.75% more peak RSS
+      on the mean (standard error 0.51%), missed. Striped groups had 5.0% more. In 3 of its 24 pairs
+      the peak was 18% to 32% higher.
+    * One check of a 580 s passage of that film on 24 threads took 9.4 s less with the early count
+      than one without. About 4.6 s of it came from the count. The other part was in the first pass,
+      which this change does not touch, so it was spread between two checks.
   * *Root cause:* The count holds the buffers of another analysis. When the first pass holds the
     most memory, that does not show. When the replay does, the count comes on top of the peak.
     Where the 2.1% of processor time come from is open. The instructions rule out work done twice,
     at least on the small videos. A lower clock and shared cores with more busy threads would fit,
     but that was not measured.
   * *Revisit criteria:* A count that holds much less, or a sure way to know before the replay that
-    the count can't raise the peak.
+    the count can't raise the peak. Waiting for the end of a worker is such a way for the last
+    seconds of the replay, and is used
+    ([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)).
 
 ### Y'CbCr conversion and photometry
 
@@ -3888,6 +3912,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     for the rectangle in many of their frames.
   * *Revisit criteria:* Only where few frames of a group need a rectangle. The trial was not repeated since
     only frames near the limit need one.
+
+* **Following the samples of the moving-flash warning beside the next batch.**
+  * *Tried:* The commit of a batch follows the lit area of its frames on one thread while the others wait. In
+    the trial that work ran in another `bands.join` around Phase 1b of the batch and Phase 1 of the next.
+  * *Measured outcome:* The commits of three one-minute passages of a film took 0.64 s in all instead of
+    0.87 s. The whole check of ten passages took +0.93% time (standard error 0.63%) and +1.03% processor time
+    (0.46%), on 16 threads with 4 runs of each program. Reports and peaks stayed the same.
+  * *Root cause:* Not known. The gain could be 0.3% at most, and one more join in the longest step of the first
+    pass can cost as much.
+  * *Revisit criteria:* When the commit holds more serial work that can move along with it. Time the whole
+    check first.
 
 ### Red flash and lazy red share
 

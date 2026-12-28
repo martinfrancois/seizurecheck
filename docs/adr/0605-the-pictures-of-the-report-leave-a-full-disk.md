@@ -17,6 +17,9 @@ the analysis, the oldest pictures are dropped until the others fit in memory, an
 After the analysis they can go back to the disk, and the file gets shorter when a report or a picture
 finds no room and others were dropped before.
 
+Narrowed by [ADR 0675](0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md): pictures
+move into memory only when the count of the marked pixels is over, because it holds memory too.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)

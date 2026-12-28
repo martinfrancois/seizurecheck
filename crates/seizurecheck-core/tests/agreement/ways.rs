@@ -10,7 +10,8 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use seizurecheck_core::analysis::{
-    Analysis, Analyzer, AnalyzerOptions, ParallelAnalyzer, ParallelOptions, RuleSetResult, Verdict,
+    Analysis, Analyzer, AnalyzerOptions, FlashFailures, ParallelAnalyzer, ParallelOptions,
+    RuleSetResult, ToMark, Verdict,
 };
 use seizurecheck_core::frame::{Frame, Timestamp};
 use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
@@ -23,11 +24,14 @@ pub struct Compared {
     pub fails: [bool; RULE_SETS.len()],
     /// The ways whose result differs from the reference, with the first place it does.
     pub differences: Vec<String>,
+    /// How many failures for flashes were known before the patterns were read again.
+    pub known_ahead: u64,
 }
 
 /// Compares every way of analysing `frames`. The batches come in `ranges`.
 pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
     let mut compared = Compared::default();
+    let mut known_ahead = 0;
     let mut references = Vec::new();
     for (rule_set, fails) in RULE_SETS.iter().zip(&mut compared.fails) {
         match caught(|| one_at_a_time(&[*rule_set], frames, 1)) {
@@ -61,7 +65,7 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
     check("together, one frame at a time", all, &references);
     let all = caught(|| in_batches(&RULE_SETS, frames, ranges));
     check("together, in batches", all, &references);
-    let all = caught(|| as_the_command(&RULE_SETS, frames));
+    let all = caught(|| as_the_command(&RULE_SETS, frames, &mut known_ahead));
     check("together, as the command", all, &references);
     let all = caught(|| as_the_command_with_less_memory(&RULE_SETS, frames));
     check(
@@ -73,7 +77,7 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
         let alone = caught(|| in_batches(&[*rule_set], frames, ranges));
         check("alone, in batches", alone, std::slice::from_ref(reference));
         if rule_set.pattern.is_some() {
-            let alone = caught(|| as_the_command(&[*rule_set], frames));
+            let alone = caught(|| as_the_command(&[*rule_set], frames, &mut known_ahead));
             check(
                 "alone, as the command",
                 alone,
@@ -89,6 +93,7 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
             );
         }
     }
+    compared.known_ahead = known_ahead;
     compared
 }
 
@@ -185,8 +190,8 @@ fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) 
 
 /// The analysis with all that the command turns on when it has the memory: recent frames kept
 /// for the patterns, more pattern workers, buffers given back early and stretches read again
-/// side by side.
-fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
+/// side by side. Adds to `known_ahead` the failures for flashes known before that.
+fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64) -> Analysis {
     let format = frames[0].format();
     let pixels = usize::try_from(format.width * format.height).expect("a small picture");
     let options = ParallelOptions {
@@ -198,7 +203,8 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
     feed(&mut analyzer, frames, 0..frames.len());
     analyzer.replay_recent(None, |_, _| {});
     analyzer.allow_retry();
-    analyzer.release_pass1_buffers_if_ready();
+    let released = analyzer.release_pass1_buffers_if_ready();
+    let ahead = analyzer.flash_failures_before_the_replay();
     let read = |(): &mut (),
                 first: u64,
                 last: u64,
@@ -214,9 +220,56 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
     };
     if analyzer.replay_parallel(None, 2, || (), read) {
         let analysis = analyzer.finish(None).expect("frames");
-        return analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
+        let analysis = analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
+        assert!(
+            released,
+            "a replay side by side begins with the buffers given back"
+        );
+        if let Some(ahead) = ahead {
+            *known_ahead += assert_known_ahead(&ahead, &analysis);
+        }
+        return analysis;
     }
     replay_and_finish(analyzer, rule_sets, frames)
+}
+
+/// The command counts the pixels of a failure before the analysis ends when it knows the failure
+/// already. Once the buffers of the first pass are given back, these are all the failures of the result,
+/// in the same order. Gives how many there are.
+fn assert_known_ahead(ahead: &[FlashFailures], analysis: &Analysis) -> u64 {
+    assert_eq!(ahead.len(), analysis.results.len());
+    let mut known = 0;
+    for (ahead, result) in ahead.iter().zip(&analysis.results) {
+        let to_mark = |failure: &_| ToMark {
+            rule_set: result.rule_set,
+            numbers: result.numbers,
+            failure: *failure,
+        };
+        assert_eq!(
+            (ahead.rule_set, ahead.numbers),
+            (result.rule_set, result.numbers)
+        );
+        let mut found = ahead
+            .failures
+            .iter()
+            .filter(|failure| ToMark::counts_each_pixel(failure));
+        let wanted = result
+            .failures
+            .iter()
+            .filter(|failure| ToMark::counts_each_pixel(failure));
+        for failure in wanted {
+            let found = found.next().map(&to_mark);
+            assert!(
+                found.is_some_and(|found| found.counts_as(&to_mark(failure))),
+                "{}: {failure:?} is not known ahead, but {found:?}",
+                result.rule_set.short_name
+            );
+            known += 1;
+        }
+        let more = found.next();
+        assert!(more.is_none(), "{}: {more:?}", result.rule_set.short_name);
+    }
+    known
 }
 
 /// The analysis as the command runs it when the memory is not enough for all of that: small

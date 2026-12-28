@@ -127,6 +127,11 @@ fn a_full_disk_costs_neither_the_verdict_nor_a_report_that_fits() {
         html: read(&directory, "r.html"),
         json: read(&directory, "r.json"),
     };
+    // Four threads count the marked pixels while the report is written.
+    assert!(
+        String::from_utf8_lossy(&expected.html).contains("in white: "),
+        "no marked picture"
+    );
     let (html, json) = (expected.html.len(), expected.json.len());
     // Rounding up to whole blocks takes a little more than the bytes of the reports.
     let both = html + json + (64 << 10);

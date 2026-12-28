@@ -181,9 +181,10 @@ dl.about dd { margin: 0; }
 </ul>
 <p class="rests-on">{{ failure.lenient }}</p>
 {% if let Some(relies_on) = failure.relies_on %}<p class="relies-on">{{ relies_on }}</p>{% endif %}
-{% if !failure.stills.is_empty() %}
+{% let pictures = failure.pictures()? %}
+{%- if !pictures.is_empty() %}
 <div class="stills">
-{% for still in failure.stills %}
+{% for still in pictures %}
 <figure>
 <svg viewBox="0 0 {{ still.width }} {{ still.height }}" role="img" aria-label="{{ still.caption }}">
 <image href="{{ still.data_uri|safe }}" x="0" y="0" width="{{ still.width }}" height="{{ still.height }}"/>
@@ -195,7 +196,7 @@ dl.about dd { margin: 0; }
 {% endfor %}
 </div>
 {% endif %}
-{%- if let Some(not_marked) = failure.not_marked %}
+{%- if let Some(not_marked) = failure.not_marked() %}
 <p class="note">{{ not_marked }}</p>
 {% endif %}
 </article>

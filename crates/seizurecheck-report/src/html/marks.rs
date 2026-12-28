@@ -3,6 +3,7 @@
 //! `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md`.
 
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::{Arc, OnceLock};
 
 use super::ahead::Picture;
 use super::format;
@@ -19,7 +20,40 @@ pub struct Mark {
     /// The failure's position in the rule set's list of failures, from 0.
     pub failure: usize,
     /// The marked picture, or why there is none.
-    pub picture: Result<MarkedPicture, NotMarked>,
+    pub picture: MarkPicture,
+}
+
+/// A marked picture or why there is none, which can still be missing when the writing of the report
+/// starts. Every clone gives the same one. Why:
+/// `docs/adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkPicture(Arc<OnceLock<Result<MarkedPicture, NotMarked>>>);
+
+impl From<Result<MarkedPicture, NotMarked>> for MarkPicture {
+    fn from(picture: Result<MarkedPicture, NotMarked>) -> Self {
+        Self(Arc::new(OnceLock::from(picture)))
+    }
+}
+
+impl MarkPicture {
+    /// Gives the picture or the reason. Only the first call counts. Whoever makes a report with an
+    /// empty one has to call this at some point, because the writer waits for it.
+    pub fn set(&self, picture: Result<MarkedPicture, NotMarked>) {
+        // The first one may be in the report already.
+        let _ = self.0.set(picture);
+    }
+
+    /// The picture or the reason, when it is there.
+    #[must_use]
+    pub fn get(&self) -> Option<&Result<MarkedPicture, NotMarked>> {
+        self.0.get()
+    }
+
+    /// Waits for the picture or the reason.
+    #[must_use]
+    pub fn wait(&self) -> &Result<MarkedPicture, NotMarked> {
+        self.0.wait()
+    }
 }
 
 /// The first frame of a failure with the pixels over the limit marked.
@@ -42,6 +76,13 @@ pub struct MarkedPicture {
     pub frame_pixels: NonZeroU64,
     /// The fewest transitions a marked pixel saw within the second up to the frame.
     pub transitions: u32,
+}
+
+impl MarkedPicture {
+    pub(super) fn holds_its_outline(&self) -> bool {
+        self.outline
+            .is_none_or(|outline| super::fits(outline, self.width, self.height))
+    }
 }
 
 /// The flash area at the first frame of a failure in the check and in the second count that the

@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -417,12 +417,11 @@ fn a_panic_of_the_progress_reaches_the_caller() {
     assert_panic_reaches_the_caller(path, Panics::AtFrameOf("analysing"));
 }
 
-/// The grey frames are all the same, so the replay has to read from the first frame through the
-/// second burst of stripes in one stretch. The gap between the bursts is longer than the 200 frames
-/// from which a worker tries to skip it. That worker calls the progress while the other one waits.
-#[test]
-fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
-    let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
+/// Writes a video whose two bursts of stripes are further apart than the analysis keeps frames, with
+/// the pictures `first` ahead of them. The grey frames are all the same, so the replay has to read
+/// through the second burst in one stretch. The gap between the bursts is longer than the 200 frames
+/// from which a worker tries to skip it.
+fn stripes_far_apart(path: &Path, first: &[Picture]) {
     let still = Picture::filled(128, 64, GREY);
     let stripes: Vec<Picture> = (0..6)
         .map(|step| {
@@ -436,14 +435,110 @@ fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
     let pictures: Vec<&Picture> = (0..950)
         .map(|frame| match frame {
             300..355 | 875..930 => &stripes[frame % 6],
-            _ => &still,
+            _ => first.get(frame).unwrap_or(&still),
         })
         .collect();
-    write_apng(&path, 24, pictures.into_iter());
+    write_apng(path, 24, pictures.into_iter());
+}
+
+/// One worker calls the progress while the other one waits.
+#[test]
+fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
+    let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
+    stripes_far_apart(&path, &[]);
 
     let replay = "parallel replay including retries";
     assert_panic_reaches_the_caller(path.clone(), Panics::AtPass(replay));
     assert_panic_reaches_the_caller(path, Panics::AtFrameOf(replay));
+}
+
+/// The frames read by a pass that counts the marked pixels after the analysis.
+#[derive(Default)]
+struct CountedAfterwards {
+    counting: AtomicBool,
+    frames: AtomicU64,
+}
+
+impl Progress for CountedAfterwards {
+    fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
+        let counting = stage == "counting the marked pixels";
+        self.counting.store(counting, Ordering::Relaxed);
+    }
+
+    fn frame(&self) {
+        let counting = u64::from(self.counting.load(Ordering::Relaxed));
+        self.frames.fetch_add(counting, Ordering::Relaxed);
+    }
+}
+
+/// The JSON and HTML reports of the video at `path`, how many frames were counted for its marked pixels
+/// before the report was written, and how many while it was.
+fn both_reports(path: &Path, threads: usize, memory: u64) -> ((String, String), u64, u64) {
+    let mut options = CheckOptions::default();
+    options.threads = NonZeroUsize::new(threads).expect("at least one thread");
+    options.memory = Some(memory);
+    let (path, (sender, ended)) = (path.to_owned(), mpsc::channel());
+
+    thread::spawn(move || {
+        let counted = CountedAfterwards::default();
+        let (reports, beside) = check_with(&path, &options, &counted, |checked| {
+            let mut html = Vec::new();
+            checked.html().expect("a report")(&mut html).expect("it is written");
+            let html = String::from_utf8(html).expect("text");
+            let reports = (checked.report.to_json(), html);
+            (reports, checked.frames_counted_beside_the_report())
+        })
+        .expect("a verdict");
+        let _ = sender.send((reports, counted.frames.into_inner(), beside));
+    });
+
+    ended
+        .recv_timeout(Duration::from_secs(300))
+        .expect("the check ends with a report")
+}
+
+/// The first 300 frames in grey with three flashes. They are so far apart that the frames before
+/// each are counted on their own. All of them come before the stripes: a flash between the two bursts
+/// would let the replay start there, and the frames from there on are few enough to be still in memory.
+fn three_flashes() -> Vec<Picture> {
+    let mut pictures = vec![Picture::filled(128, 64, GREY); 300];
+    // Each of another size, so that a picture at the place of another one shows.
+    for (at, width) in [(10, 128), (110, 112), (210, 96)] {
+        let flash = [BLACK, WHITE]
+            .map(|flash| Picture::filled(128, 64, GREY).with_rectangle((0, 0, width, 64), flash));
+        for (index, picture) in pictures[at..at + 12].iter_mut().enumerate() {
+            picture.clone_from(&flash[index % 2]);
+        }
+    }
+    pictures
+}
+
+const ENOUGH: u64 = 4_000_000_000;
+
+/// With 8 threads or more a part of the video is read again for its stripes. The count then starts when
+/// a worker is done with that. On one thread it starts after the analysis, and the report is written
+/// when it is over. On four it runs while the report is written.
+#[test]
+fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
+    let path = scratch("library-marks-when-a-worker-has-ended").join("flashes-and-stripes.apng");
+    stripes_far_apart(&path, &three_flashes());
+
+    let (alone, before, beside) = both_reports(&path, 1, ENOUGH);
+    let marked = alone.1.matches("in white: ").count();
+    assert!(marked >= 3, "{marked} marked pictures");
+    assert!(before > 0);
+    assert_eq!(beside, 0);
+    for (threads, memory) in [(4, ENOUGH), (8, ENOUGH), (24, ENOUGH), (8, 300_000_000)] {
+        let (other, before, beside) = both_reports(&path, threads, memory);
+        let run = format!("{threads} threads, {memory} bytes");
+        assert!(alone == other, "{run}: another report");
+        assert_eq!(before, 0, "{run}: the report waited for frames");
+        assert_eq!(
+            beside > 0,
+            threads == 4,
+            "{run}: {beside} frames afterwards"
+        );
+    }
 }
 
 #[test]

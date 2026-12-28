@@ -27,7 +27,7 @@ mod not_covered;
 
 pub use error::ReportError;
 pub use html::{
-    MapFrame, Mark, MarkedPicture, NotMarked, PngSource, Still, StillData, StillImage,
+    MapFrame, Mark, MarkPicture, MarkedPicture, NotMarked, PngSource, Still, StillData, StillImage,
     TRANSITIONS_MAKE_FLASHES, TwoAreas, ValidatedPngDataUri, verdict_counts_in_words,
 };
 pub use model::{

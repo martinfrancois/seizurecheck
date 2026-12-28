@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The analysis starts beside the first fingerprint
 
+Narrowed by [ADR 0675](0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md): with 4 threads
+or more the marked pixels can still be counted while the HTML report is written. The last fingerprint
+then starts when that count is over.
+
 ## Context and Problem Statement
 
 A check reads the whole file for its SHA3-256 fingerprint, then reads it for the analysis, and

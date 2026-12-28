@@ -883,6 +883,16 @@ impl TierState {
         self.denied_by_red.track(gate.pass(denied));
     }
 
+    /// The spans of the tier's failures so far, in the order [`Self::into_spans`] gives them.
+    pub(super) fn spans_so_far(&self) -> [&Spans; 4] {
+        [
+            &self.denied_by_red,
+            &self.flashes,
+            &self.strength,
+            &self.duration,
+        ]
+    }
+
     /// The spans of the tier's failures, in the order of its limits, its
     /// warnings and the frames of its uses that broke a limit, once every
     /// frame is tracked.

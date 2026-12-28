@@ -214,7 +214,7 @@ pub(super) fn union(one: Option<Reach>, other: Option<Reach>) -> Option<Reach> {
 
 /// The failures of one limit: the unbroken spans of frames in which it is
 /// broken.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Spans {
     /// The failure that includes the newest judged frame.
     pub(super) open: Option<Span>,

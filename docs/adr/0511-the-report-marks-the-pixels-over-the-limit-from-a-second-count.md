@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report marks the pixels over the limit from a second count
 
+Narrowed by [ADR 0675](0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md): when a parallel replay
+reads stretches again for the patterns, the second count starts as soon as one of its workers has ended.
+
 Narrowed by [ADR 0676](0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md): the marks are also used
 when the flash area of the second count is up to 2% from the one of the check, and the share of failures without
 marks given here is too low for longer footage.

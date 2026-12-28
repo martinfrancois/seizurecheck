@@ -4,18 +4,20 @@
 use core::num::{NonZeroU64, NonZeroUsize};
 
 use seizurecheck_core::analysis::{
-    Analysis, Failure, FrameArea, Limit, Marker, SecondCount, ToMark,
+    Analysis, Failure, FrameArea, Limit, Marker, ParallelAnalyzer, ParallelOptions, SecondCount,
+    ToMark,
 };
+use seizurecheck_core::colour::{ColourDescription, Primaries};
 use seizurecheck_core::frame::Frame;
 use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSetId,
 };
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::ViewingCondition;
-use seizurecheck_testgen::VideoDefinition;
+use seizurecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::support::{
-    BLACK, RED, WHITE, analyse, colour_of, grey, layered, mask, rendered, toggling,
+    BLACK, GREY, RED, WHITE, analyse, colour_of, grey, layered, mask, rendered, toggling,
 };
 
 /// A ring and a bar, so that neither the failure's rectangle nor its window
@@ -417,6 +419,118 @@ fn area_from_the_start(frames: &[Frame], wanted: &ToMark) -> FrameArea {
         panic!("a count of all frames is that of the analysis: {wanted:?}");
     };
     all.area()
+}
+
+/// The failures to mark in `definition`, which have to be known from its frames alone, before the
+/// analysis reads any pattern again and ends.
+fn known_before_the_end(definition: &VideoDefinition, colour: ColourDescription) -> Vec<ToMark> {
+    let frames: Vec<Frame> = rendered(definition, colour).collect();
+    let mut analyzer = ParallelAnalyzer::with_options(
+        &RULE_SETS,
+        ViewingCondition::Default,
+        *frames[0].format(),
+        ParallelOptions::default(),
+    )
+    .expect("content the rule sets measure");
+    analyzer
+        .feed(|offer| {
+            for (index, frame) in frames.iter().enumerate() {
+                let next = frames.get(index + 1).map(Frame::timestamp);
+                offer(frame.clone(), next).expect("frames in order");
+            }
+        })
+        .expect("a feed");
+    let known = analyzer
+        .flash_failures_before_the_replay()
+        .expect("no red waits for a replay");
+    let analysis = analyzer.finish(None).expect("frames").expect("no pattern");
+    let wanted = to_mark(&analysis);
+    let known: Vec<ToMark> = known
+        .iter()
+        .flat_map(|found| {
+            found.failures.iter().map(|&failure| ToMark {
+                rule_set: found.rule_set,
+                numbers: found.numbers,
+                failure,
+            })
+        })
+        .filter(|known| ToMark::counts_each_pixel(&known.failure))
+        .collect();
+    assert_eq!(known.len(), wanted.len());
+    for (known, wanted) in known.iter().zip(&wanted) {
+        assert!(known.counts_as(wanted), "{known:?} is not {wanted:?}");
+    }
+    wanted
+}
+
+/// This red of Display P3 is a saturated red in BT.709 primaries only, so just the second of the two
+/// red tests finds the failure of each rule set.
+#[test]
+fn a_failure_that_only_the_second_red_test_finds_is_known_before_the_end() {
+    let changes: Vec<usize> = (10..20).collect();
+    let colour = ColourDescription {
+        primaries: Primaries::P3D65,
+        ..colour_of(ColourEncoding::Srgb)
+    };
+    let known = known_before_the_end(&shape([140, 60, 60], &changes, 60), colour);
+    let red = known
+        .iter()
+        .filter(|known| known.failure.kind == FlashKind::Red);
+    assert_eq!(red.count(), RULE_SETS.len());
+}
+
+/// The grey is as bright as the red, so the first flashes are red ones only. Where a rule set counts
+/// them as a synchronized red flash, no pixel of them is marked.
+#[test]
+fn a_red_failure_before_a_luminance_one_is_known_first_before_the_end() {
+    let definition = layered(
+        (30, 1),
+        vec![
+            (
+                mask(192, 108, |x, y| !flashes(x, y)),
+                toggling(BLACK, WHITE, &(80..90).collect::<Vec<_>>(), 140),
+            ),
+            (
+                mask(192, 108, flashes),
+                toggling(GREY, RED, &(10..20).collect::<Vec<_>>(), 140),
+            ),
+        ],
+    );
+    let known = known_before_the_end(&definition, colour_of(definition.colour_encoding));
+    let red_first = RULE_SETS.iter().any(|rule_set| {
+        let kinds: Vec<FlashKind> = known
+            .iter()
+            .filter(|known| known.rule_set.id == rule_set.id)
+            .map(|known| known.failure.kind)
+            .collect();
+        kinds == [FlashKind::Red, FlashKind::Luminance]
+    });
+    assert!(red_first, "{known:?}");
+}
+
+#[test]
+fn a_failure_of_the_relaxed_tier_is_known_before_the_end() {
+    // The clips of `each_limit_of_the_relaxed_tier_marks_its_own_pixels`, without the start.
+    for (step, lasts) in [(2, false), (4, true)] {
+        let changes: Vec<usize> = (10..130).step_by(step).collect();
+        let changes = if lasts { &changes[..] } else { &changes[..20] };
+        let definition = layered(
+            (30, 1),
+            vec![(
+                mask(192, 108, flashes),
+                toggling(grey(108), grey(142), changes, 180),
+            )],
+        );
+        let known = known_before_the_end(&definition, colour_of(definition.colour_encoding));
+        assert!(
+            known.iter().any(|known| match known.failure.limit {
+                Limit::RelaxedFlashes => !lasts,
+                Limit::RelaxedDuration { .. } => lasts,
+                _ => false,
+            }),
+            "every {step} frames: {known:?}"
+        );
+    }
 }
 
 #[test]

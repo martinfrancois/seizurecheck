@@ -20,9 +20,10 @@ use seizurecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, TRACE
 use stripes::{Rest, Rested};
 
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
-/// set fails.
-fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
+/// set fails. Gives how many failures for flashes were known before the patterns were read again.
+fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) -> u64 {
     let next = AtomicU64::new(seeds.start);
+    let known_ahead = AtomicU64::new(0);
     let fails = Mutex::new([0_u32; RULE_SETS.len()]);
     let wrong = Mutex::new(Vec::new());
     thread::scope(|scope| {
@@ -35,6 +36,7 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                     }
                     let clip = clip(seed);
                     let compared = ways::compare(&clip.frames, &clip.ranges);
+                    known_ahead.fetch_add(compared.known_ahead, Ordering::Relaxed);
                     for (sum, &fail) in fails.lock().expect("fails").iter_mut().zip(&compared.fails)
                     {
                         *sum += u32::from(fail);
@@ -58,6 +60,7 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
         "{} of {clips} clips differ: {wrong:#?}",
         wrong.len()
     );
+    known_ahead.into_inner()
 }
 
 /// One known fault never showed here: balanced transitions that a batch counts from an
@@ -65,7 +68,8 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
 /// `src/analysis/batch_all6.rs` has clips that show it.
 #[test]
 fn every_way_gives_the_same_results_on_random_scenes() {
-    check(1..61, 4, |seed| scenes::clip(seed, 200));
+    let known_ahead = check(1..61, 4, |seed| scenes::clip(seed, 200));
+    assert!(known_ahead > 0, "no clip fails for flashes");
 }
 
 /// Bright still stripes are a pattern for NHK/JBA only. Its detector once took over the note

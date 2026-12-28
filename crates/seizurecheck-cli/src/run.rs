@@ -7,7 +7,7 @@
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -119,6 +119,8 @@ pub struct Checked {
     most_memory: Option<u64>,
     shared_pattern_scans: SharedPatternScans,
     frames_read_from_memory: u64,
+    /// See [`marks::LateCount::frames`].
+    frames_counted_beside_the_report: Arc<AtomicU64>,
     /// How many threads may write the HTML report.
     threads: NonZeroUsize,
 }
@@ -190,12 +192,30 @@ impl Checked {
         self.frames_read_from_memory
     }
 
+    /// How many frames were counted a second time while a report could be written already, and not by
+    /// a count that was begun before the analysis ended. The report does not have it either.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn frames_counted_beside_the_report(&self) -> u64 {
+        self.wait_for_the_marks();
+        self.frames_counted_beside_the_report
+            .load(Ordering::Relaxed)
+    }
+
+    fn wait_for_the_marks(&self) {
+        for mark in &self.marks {
+            let _ = mark.picture.wait();
+        }
+    }
+
     /// Moves the still frames from the disk into memory, for a report that could not be written, and
     /// says whether that gave room back. When the memory has no room for them, they stay where they
     /// are. Ask for [`Self::html`] again afterwards.
     #[doc(hidden)]
     #[must_use]
     pub fn move_pictures_into_memory(&self) -> bool {
+        // What they are counted with takes memory too.
+        self.wait_for_the_marks();
         self.waiting
             .move_into_memory(memory::left(self.most_memory))
     }
@@ -205,6 +225,7 @@ impl Checked {
     #[doc(hidden)]
     #[must_use]
     pub fn take_pictures_off_the_disk(&self) -> bool {
+        self.wait_for_the_marks();
         self.waiting.leave_the_disk(memory::left(self.most_memory))
     }
 
@@ -346,6 +367,11 @@ const SMALL_PASS_PER_PIXEL: u64 = 145;
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
 /// concurrently (few, so that the memory of the replay stays bounded).
 const REPLAY_FRAMES_AHEAD: usize = 8;
+
+/// From how many threads on the HTML report is written while the marked pixels are still counted. With
+/// fewer, the count alone keeps them busy. Why:
+/// `docs/adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md`.
+const WRITE_BESIDE_THE_MARKS: usize = 4;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
@@ -540,7 +566,7 @@ fn replay_frames(stretches: &[(u64, u64)]) -> Option<u64> {
 /// Chooses how many FFmpeg decoder threads a parallel replay worker opens with:
 /// `8` when running solo, `4` when sharing the machine with sibling replay workers,
 /// always clamped to `max_replay_decode` (preserving single-threaded / `--threads 1` mode).
-fn replay_decode_threads(active_readers: usize, max_replay_decode: usize) -> usize {
+pub(super) fn replay_decode_threads(active_readers: usize, max_replay_decode: usize) -> usize {
     let target = match active_readers.max(1) {
         1 => 8,
         _ => 4,
@@ -795,6 +821,7 @@ fn check_using(
     };
     progress.pass(stage, expected_frames(&info, limited), 65);
     let start = first.timestamp();
+    let format = *first.format();
     let mut listener = Listener {
         path,
         progress,
@@ -938,9 +965,21 @@ fn check_using(
     });
     let frames_read_from_memory = analyzer.frames_read_from_memory();
     analyzer.allow_retry();
-    let replay_handled_parallel = if let Some(workers) =
-        replay_workers(&analyzer, check.threads.get())
-    {
+    let one_display =
+        displays::other_displays(format.colour.transfer, info.png_gamma_tag).is_empty();
+    let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
+    let sizes_change =
+        notes.enlarged_frames.is_some() || notes.pixels_made_square.is_some() || notes.crop_changes;
+    // Whether every reading after the analysis opens the file as the analysis did.
+    let one_reading = colours.is_none()
+        && !sizes_change
+        && !is_interlaced
+        && one_display
+        && other_reading.is_none();
+    let mut marks_ahead = None;
+    let workers_ended = Arc::<marks::Ended>::default();
+    let replay_workers = replay_workers(&analyzer, check.threads.get()).and_then(NonZeroUsize::new);
+    let replay_handled_parallel = if let Some(workers) = replay_workers {
         type StretchReq = (
             u64,
             u64,
@@ -952,6 +991,7 @@ fn check_using(
             req_tx: Option<mpsc::Sender<StretchReq>>,
             handle: Option<thread::JoinHandle<()>>,
             live_readers: Arc<AtomicUsize>,
+            ended: Arc<marks::Ended>,
         }
         impl Drop for AsyncStretchReader {
             fn drop(&mut self) {
@@ -960,6 +1000,8 @@ fn check_using(
                 if let Some(handle) = self.handle.take() {
                     let _ = handle.join();
                 }
+                // A worker drops its reader after its threads and its analysis.
+                self.ended.one_more();
             }
         }
         let base_worker_options = options.clone();
@@ -1101,6 +1143,7 @@ fn check_using(
                 req_tx: Some(req_tx),
                 handle: Some(handle),
                 live_readers: Arc::clone(&live_readers),
+                ended: Arc::clone(&workers_ended),
             }
         };
         let replay_started = std::sync::Once::new();
@@ -1143,11 +1186,28 @@ fn check_using(
         if analyzer.release_pass1_buffers_if_ready() {
             options.plane_pool.clear();
             memory::reclaim_heap();
+            // The replay drops its reader for areas of red before the first worker starts. That would be
+            // taken for a worker that has ended, but then no failure is known.
+            if check.pictures
+                && one_reading
+                && let Some(found) = analyzer.flash_failures_before_the_replay()
+            {
+                let source = marks::Source {
+                    path,
+                    options: &options,
+                    first: file_read.clock.first,
+                    threads: check.threads,
+                    at_once: workers,
+                    format,
+                    viewing_condition: check.viewing_condition,
+                };
+                marks_ahead = marks::CountAhead::start(&source, &found, &workers_ended);
+            }
         }
         if let Some(picture_capture) = pictures.capture_handle() {
             analyzer.replay_parallel_with_pictures(
                 file_read.last_frame_ends,
-                workers,
+                workers.get(),
                 make_reader,
                 read_stretch,
                 |pos, frame| picture_capture.capture_arc(pos, frame),
@@ -1155,7 +1215,7 @@ fn check_using(
         } else {
             analyzer.replay_parallel(
                 file_read.last_frame_ends,
-                workers,
+                workers.get(),
                 make_reader,
                 read_stretch,
             )
@@ -1163,7 +1223,11 @@ fn check_using(
     } else {
         false
     };
-    if !replay_handled_parallel {
+    if replay_handled_parallel {
+        workers_ended.all();
+    } else {
+        // This replay holds its memory until its end, so nothing is counted beside it.
+        marks_ahead = None;
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {
             options.plane_pool.clear();
@@ -1207,7 +1271,7 @@ fn check_using(
         .finish(analyzer)
         .map_err(|error| NoVerdict::analysis(path, &error))?
     else {
-        drop(pictures);
+        drop((pictures, marks_ahead));
         drop((options, other_reading));
         progress.step("restarting full analysis", 0);
         return check_using(
@@ -1226,9 +1290,7 @@ fn check_using(
     // the headers of a part. The replay above may do so: it compares each frame with the one analysed before.
     let options = Options {
         colours: colours.as_ref().map(|_| analysis.format.colour),
-        sizes_change: notes.enlarged_frames.is_some()
-            || notes.pixels_made_square.is_some()
-            || notes.crop_changes,
+        sizes_change,
         ..options.clone()
     };
     if let Some(parts) = &colours {
@@ -1243,7 +1305,6 @@ fn check_using(
     // why a PNG that states a gamma is measured on the sRGB curve too:
     // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
     let stated_transfer = analysis.format.colour.transfer;
-    let one_display = displays::other_displays(stated_transfer, info.png_gamma_tag).is_empty();
     let found = colours::Found::in_reading(&analysis, colours.as_ref());
     let two_kinds_of_frame = other_reading.is_some();
     let main_entries = on_every_display(
@@ -1266,20 +1327,27 @@ fn check_using(
             .map_err(NoVerdict::run)?;
         again.push((other, before));
     }
-    let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
     let waiting = pictures.waiting().clone();
     let mut pictures = Some(pictures);
     let mut preloaded_stills = None;
     let mut wants_stills = false;
-    // What the report says of the pixels over the limit, counted once the analysis has freed its
-    // memory and before the file is checked for changes.
+    // What the report says of the pixels over the limit, counted before the file is checked for
+    // changes.
     let marks_source = marks::Source {
         path,
         options: &options,
         first: file_read.clock.first,
         threads: check.threads,
+        // The still frames leave room only for a count that runs beside the report. The others count
+        // one stretch after the other.
+        at_once: replay_workers
+            .filter(|_| replay_handled_parallel && !is_interlaced && again.is_empty())
+            .unwrap_or(NonZeroUsize::MIN),
+        format: analysis.format,
+        viewing_condition: analysis.viewing_condition,
     };
     let mut marks = Vec::new();
+    let mut frames_counted_beside_the_report = Arc::default();
     let mut early_unchanged: Option<PendingUnchanged> = None;
 
     // Why an interlaced file is measured twice:
@@ -1311,14 +1379,29 @@ fn check_using(
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
             let plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
-            let no_more_reads =
-                pics.finish_and_check_all(&wanted) && !plan.reads_the_file() && again.is_empty();
+            let has_every_still = pics.finish_and_check_all(&wanted);
+            // Later readings count in the same file, and the last look at it waits for one count. Still
+            // frames in memory get all that is left of it, as with few threads.
+            let beside_the_report = plan.reads_the_file()
+                && again.is_empty()
+                && check.threads.get() >= WRITE_BESIDE_THE_MARKS
+                && waiting.wait_in_a_file();
+            // A count begun before has no failure left to mark then, or would hold memory that the still
+            // frames need. It ends before their room is measured.
+            if !beside_the_report && marks_ahead.take().is_some() {
+                options.plane_pool.clear();
+            }
+            let no_more_reads = has_every_still && !plan.reads_the_file() && again.is_empty();
             if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
             progress.step("reading still frames", 93);
             // The analysis is over, so the pictures may take what memory is left.
-            let left = memory::left(check.most_memory);
+            let mut left = memory::left(check.most_memory);
+            if beside_the_report {
+                // For a disk that gets full while the missing ones are read.
+                left = left.map(|left| left.saturating_sub(marks_source.bytes_to_count()));
+            }
             waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
             let mut stills = stills::read_encoded_with_cache(
                 path,
@@ -1329,7 +1412,15 @@ fn check_using(
                 pics,
                 check.threads,
             )?;
-            marks = plan.carry_out(&marks_source, &analysis, progress);
+            if beside_the_report {
+                let (later, count) = plan.beside_the_report(marks_ahead.take());
+                marks = later;
+                frames_counted_beside_the_report = count.frames();
+                let count = count.into_work(&marks_source);
+                early_unchanged = Some(PendingUnchanged::start_after(path, input, count));
+            } else {
+                marks = plan.carry_out(&marks_source, progress);
+            }
             let (read_again, any_wanted) =
                 stills_read_again(&again, &marks_source, &waiting, progress)?;
             wants_stills |= any_wanted;
@@ -1341,7 +1432,7 @@ fn check_using(
                 progress,
             ));
             preloaded_stills = Some(stills);
-            if !no_more_reads {
+            if !no_more_reads && !beside_the_report {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
         } else {
@@ -1459,11 +1550,8 @@ fn check_using(
                 )?);
             }
         }
-        marks = marks::plan(&analysis, &main_entries, &none_before, one_display).carry_out(
-            &marks_source,
-            &analysis,
-            progress,
-        );
+        marks = marks::plan(&analysis, &main_entries, &none_before, one_display)
+            .carry_out(&marks_source, progress);
         marks.extend(marks_read_again(
             &again,
             &marks_source,
@@ -1497,7 +1585,7 @@ fn check_using(
         }),
         (None, None) => None,
     };
-    // Every read of the input file is complete.
+    // Only a count beside the report still reads the input file, and the last look then waits for it.
     let unchanged = early_unchanged.unwrap_or_else(|| PendingUnchanged::start(path, input));
     let notices = notices(&info, empty_frame_slots, unstated_length)
         .into_iter()
@@ -1519,6 +1607,7 @@ fn check_using(
         most_memory: check.most_memory,
         shared_pattern_scans,
         frames_read_from_memory,
+        frames_counted_beside_the_report,
         threads: check.threads,
     };
     Ok((checked, unchanged))
@@ -1763,7 +1852,8 @@ fn replay_workers(analyzer: &ParallelAnalyzer, threads: usize) -> Option<usize> 
 /// threads whose main pass decodes on `decode_threads`, one picture for each decoder thread: in
 /// the main pass, in the readers of the parallel replay, or in the readers of the missing stills.
 /// These come one after the other. The replay is counted as after the full pass: after the small
-/// one it can have one reader fewer.
+/// one it can have one reader fewer. The count of the marked pixels has another decoder beside the
+/// replay for each worker that has ended, with as many threads as one of several readers.
 fn pictures_in_decoding(threads: usize, decode_threads: usize) -> usize {
     if decode_threads <= 1 {
         return 0;
@@ -3182,14 +3272,13 @@ fn marks_read_again(
     for (other, before) in again {
         let source = marks::Source {
             options: &other.options,
+            format: other.analysis.format,
+            viewing_condition: other.analysis.viewing_condition,
             ..*source
         };
         marks.extend(
-            marks::plan(&other.analysis, &other.entries, before, one_display).carry_out(
-                &source,
-                &other.analysis,
-                progress,
-            ),
+            marks::plan(&other.analysis, &other.entries, before, one_display)
+                .carry_out(&source, progress),
         );
     }
     marks
