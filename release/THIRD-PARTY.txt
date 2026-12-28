@@ -2669,7 +2669,7 @@ Used by:
   dyn-clone 1.0.20, https://github.com/dtolnay/dyn-clone
   fdeflate 0.3.7, https://github.com/image-rs/fdeflate
   itoa 1.0.19, https://github.com/dtolnay/itoa
-  libc 0.2.191, https://github.com/rust-lang/libc
+  libc 0.2.192, https://github.com/rust-lang/libc
   miniz_oxide 0.8.9, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
   objc2-core-foundation 0.3.2, https://github.com/madsmtm/objc2
   objc2-io-kit 0.3.2, https://github.com/madsmtm/objc2
