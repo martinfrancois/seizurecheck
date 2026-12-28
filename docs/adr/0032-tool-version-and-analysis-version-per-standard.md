@@ -20,8 +20,8 @@ version is 1 at the first release and goes up from there. Until that release it 
 change that alters results updates the pinned digests and the recorded results only. A number
 that a record written before the restart names counts no released version.
 
-Narrowed by [ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): of the library
-interface, the tool version covers the check of a file and reading its report.
+Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the tool version
+covers the command line, the exit codes and the JSON format, and no library interface.
 
 ## Context and Problem Statement
 

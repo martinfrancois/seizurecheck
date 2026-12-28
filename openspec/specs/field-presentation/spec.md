@@ -8,8 +8,8 @@ by analysis, reports and still replay.
 
 ### Requirement: Explicit same-field presentation
 
-The library SHALL provide one `spatial-bob-repeat` presentation adapter, as the
-interpretation recorded in ADR0264. Stored pictures SHALL stay the library's default.
+seizurecheck SHALL provide one `spatial-bob-repeat` presentation adapter, as the
+interpretation recorded in ADR0264. Stored pictures SHALL stay the default.
 The adapter SHALL preserve full width, full height, colour values and sample aspect ratio.
 It SHALL retain every selected field row and fill missing rows by repeating the preceding
 row of that field, using the following row only at the top boundary. It MUST NOT blend fields or claim to recover an unknown display.

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md)
 date: 2026-12-24
 decision-makers: ["coding agent that coordinates the milestones to version 1.0.0 for martinfrancois; he has yet to confirm it"]
 consulted: [interface review for issue 728, implementing coding agent]
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # From 1.0.0 the library promises only the check of a file
+
+Superseded by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): version 1.0.0
+promises the command line, the exit codes and the JSON report, and no Rust interface.
 
 ## Context and Problem Statement
 

@@ -4,7 +4,7 @@
 schema: seizurecheck
 
 context: |
-  seizurecheck is a Rust command-line tool and library. It gives a pass or fail for
+  seizurecheck is a command-line tool written in Rust. It gives a pass or fail for
   one video file against each published photosensitive epilepsy standard, with
   a report that says where, when and why. It never calls a video "safe" and
   gives no overall verdict.

@@ -22,8 +22,8 @@ license = "Apache-2.0"
 repository = "https://github.com/martinfrancois/seizurecheck"
 keywords = ["seizure", "epilepsy", "photosensitivity", "accessibility", "video-analysis"]
 categories = ["accessibility", "multimedia::video"]
-# Nothing is published to a registry. What the library promises from 1.0.0 is in
-# docs/adr/0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md
+# Nothing is published to a registry: the crates are internal parts of the command. See
+# docs/adr/0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md
 publish = false
 
 [workspace.lints.rust]

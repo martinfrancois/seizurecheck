@@ -1281,7 +1281,7 @@
           "const": "mp4_sample_table"
         },
         {
-          "description": "Explicit contract supplied by a library caller.",
+          "description": "The code that ran the analysis stated it, and not the file. The command never writes this value.",
           "type": "string",
           "const": "caller_declared"
         }

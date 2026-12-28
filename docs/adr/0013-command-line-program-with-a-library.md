@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A command-line program with a reusable library inside
 
+Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the library inside is an
+internal part of the command. A program of its own, such as a desktop front end, starts the command.
+
 ## Context and Problem Statement
 
 The Trace Center names creators, social platforms and streaming services as the users of an open

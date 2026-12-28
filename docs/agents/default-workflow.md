@@ -373,7 +373,9 @@ release notes.
 
 The rule covers earlier states of seizurecheck only. Formats, codecs, containers and standards of
 other tools are the product's job. From version 1.0.0 on, the usual care for released software
-applies. [ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)
+applies, and a changed verdict alone takes no `!`: it raises the analysis version of its standard
+([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)).
+[ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)
 has the decision, and
 [ADR 0357](../adr/0357-breaking-changes-stay-allowed-until-1-0-0.md) extends it to version 1.0.0.
 

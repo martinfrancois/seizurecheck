@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The library is called seizurecheck, and the command names its own options
 
+Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the library is internal to the
+command, and its name and messages are no promise to other programs.
+
 ## Context and Problem Statement
 
 [ADR 0582](0582-one-library-function-checks-a-file.md) puts the check of a file into a library in the package of

@@ -616,10 +616,11 @@ release. It is separate from every analysis version and from the report's schema
 _Avoid_: App version, product version
 
 **Breaking change**:
-A change after which a command, a script that reads the JSON report, a check of the exit code or a
-program that checks a file through the library and reads its report, any of which worked with the last
-release, fails or reads a value whose meaning changed. The rest of the library can change in any
-release. Until version 1.0.0 a breaking change raises the minor part of the tool version.
+A change after which a command, a script that reads the JSON report or a check of the exit code, any of
+which worked with the last release, fails or reads a value whose meaning changed. Until version 1.0.0 a
+breaking change raises the minor part of the tool version, and a changed verdict is marked as one too.
+From version 1.0.0 on, a changed verdict is not a breaking change. It raises the analysis version of its
+standard.
 _Avoid_: Incompatible change, API break
 
 **Release archive**:

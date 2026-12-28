@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # One library function checks a file
 
+Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the function is there for the
+command and its tests. Another program starts the command, so this record promises nothing to a front end that
+calls the function.
+
 ## Context and Problem Statement
 
 [ADR 0013](0013-command-line-program-with-a-library.md) chose a command with a reusable library inside,

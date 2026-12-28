@@ -1,9 +1,9 @@
-//! The names a user of the caller knows the settings of a check by. A message that asks for another
-//! setting names it, and only the caller knows what its user has to change.
+//! The names the user of the command knows the settings of a check by. A message that asks for another
+//! setting names it, and only the command knows what its user has to change.
 
 use std::fmt;
 
-/// What the user of the caller knows each setting by, such as the options of the command. `None` for
+/// What the user knows each setting by, which are the options of the command. `None` for
 /// the words of the library, which name the setting alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SettingNames {

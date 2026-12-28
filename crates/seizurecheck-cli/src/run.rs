@@ -1,7 +1,7 @@
 //! The check of one file, from its path to the results of every selected rule set, the report and
 //! the still frames, or the reason there is no verdict.
 //!
-//! Why the command's own rules are not enough for a caller, and what stays in the command:
+//! Why these steps are in a library, and what stays in the command:
 //! `docs/adr/0582-one-library-function-checks-a-file.md`.
 
 use std::io;
@@ -41,7 +41,7 @@ use crate::time_range::{self, Asked, RequestedRange};
 use crate::waiting::WaitingPictures;
 
 /// What to check a file against, and what the check may use. A caller starts from
-/// [`CheckOptions::default`] and sets what differs, so a later option breaks no caller.
+/// [`CheckOptions::default`] and sets what differs, so a later option changes no other code.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CheckOptions {
@@ -401,8 +401,7 @@ fn system_allowance(check: &Check, at_start: Option<u64>) -> Option<u64> {
 /// # Panics
 ///
 /// When a mistake in seizurecheck stops the check in a way it does not return as a [`NoVerdict`]. The
-/// command then exits with 3 and gives no verdict. A program that has to go on catches the panic and
-/// treats the file as not checked.
+/// command then exits with 3 and gives no verdict.
 pub fn check(file: &Path, options: &CheckOptions) -> Result<Checked, NoVerdict> {
     check_with(file, options, &Silent, |checked| checked)
 }

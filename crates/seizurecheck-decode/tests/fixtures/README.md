@@ -900,7 +900,7 @@ payloads as octal bytes; it does not parse macroblocks or copy external media.
 
 Encoded zero is distinct from legal zero coefficients represented by runs or end-of-block.
 The not-read cases require the helper's typed `AVERROR_PATCHWELCOME`; malformed escapes
-return `AVERROR_INVALIDDATA`. The public API and command tests preserve that distinction.
+return `AVERROR_INVALIDDATA`. The tests of the decoder and of the command preserve that distinction.
 
 ## MPEG macroblock quantiser updates
 

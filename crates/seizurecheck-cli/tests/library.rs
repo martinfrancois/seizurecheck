@@ -1,4 +1,4 @@
-//! Checks files through the library, as a front end does, and compares the results with the command's.
+//! Checks files through the library that the command calls, and compares the results with the command's.
 
 mod support;
 
@@ -96,7 +96,7 @@ fn a_check_gives_the_report_of_the_command() {
     assert!(html.contains("data:image/png;base64,"), "no still frame");
 }
 
-/// A front end shows times and measured numbers without reading the JSON report.
+/// The report gives times and measured numbers, which are those of its JSON form.
 #[test]
 fn a_caller_reads_the_numbers_of_the_json_report() {
     let path = fixture("timecode-10h-flash.mov");
@@ -247,7 +247,7 @@ fn a_range_of_distances_gives_the_report_of_the_command() {
     );
 }
 
-/// A front end has no options, so a message names the setting. The command's own words are in
+/// The library knows no option, so a message names the setting. The command's own words are in
 /// `cli.rs`.
 #[test]
 fn a_message_names_a_setting_and_no_option_of_the_command() {
@@ -368,14 +368,14 @@ struct Broken {
 impl Progress for Broken {
     fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
         match self.panics {
-            Panics::AtPass(at) => assert!(stage != at, "a mistake in the front end"),
+            Panics::AtPass(at) => assert!(stage != at, "a mistake in the progress"),
             Panics::AtFrameOf(at) => self.started.store(stage == at, Ordering::Relaxed),
         }
     }
 
     fn frame(&self) {
         let started = self.started.load(Ordering::Relaxed);
-        assert!(!started, "a mistake in the front end");
+        assert!(!started, "a mistake in the progress");
     }
 }
 
@@ -405,7 +405,7 @@ fn assert_panic_reaches_the_caller(path: PathBuf, panics: Panics) {
         .expect_err("the panic must reach the caller");
     assert_eq!(
         panic.downcast_ref(),
-        Some(&"a mistake in the front end"),
+        Some(&"a mistake in the progress"),
         "the panic's own words"
     );
 }

@@ -8,9 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The library crates are not published before 1.0.0
 
-Narrowed by [ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): the crates stay
-unpublished at 1.0.0 too, and from then on the check of a file and reading its report are the only promised
-Rust interface.
+Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the crates stay
+unpublished from 1.0.0 on too and are internal parts of the command, so no Rust interface is promised.
 
 ## Context and Problem Statement
 
@@ -68,7 +67,7 @@ release, as ADR 0357 says, so this record adds no new exception. ADR 0148 stays 
 ### Confirmation
 
 `Cargo.toml` keeps `publish = false` in `[workspace.package]`, and its comment names
-[ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md), which narrows this record.
+[ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md), which narrows this record.
 `docs/README.md` links this record under "The program". `cargo xtask check-adr` and `ci/run`
 pass.
 

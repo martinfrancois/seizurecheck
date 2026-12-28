@@ -49,8 +49,11 @@ pass on Linux, macOS and Windows, as
 [Local CI and platforms](agents/local-ci.md#the-decoder-on-macos-and-windows) records. The
 `seizurecheck-testgen` crate renders test definitions, the Trace Center's among them, to frames in
 memory with the expected verdict per standard. The `seizurecheck-cli` package holds the command and
-the library it calls to check a file from its path to the report. A program that shows the results its own
-way calls `seizurecheck::check` and gets the verdicts of the command.
+the library it calls to check a file from its path to the report.
+
+All of these crates are internal parts of the command, and any release can change them. Another program starts the
+command and reads its exit code and JSON report
+([ADR 0679](adr/0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md)).
 
 ## Reference set
 
@@ -597,15 +600,20 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 
 The program:
 
-- [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
+- [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside,
+  narrowed by ADR 0679
 - [ADR 0582](adr/0582-one-library-function-checks-a-file.md): one library function checks a file from
-  its path to the report, and the command adds its options, the summary and the report files
+  its path to the report, and the command adds its options, the summary and the report files,
+  narrowed by ADR 0679
 - [ADR 0406](adr/0406-the-library-crates-are-not-published-before-1-0-0.md): the library crates
-  are not published before 1.0.0 and have no stability promise, narrowed by ADR 0583
+  are not published before 1.0.0 and have no stability promise, narrowed by ADR 0679
 - [ADR 0632](adr/0632-the-library-is-called-seizurecheck.md): the library is called `seizurecheck`, and its
-  messages name a setting while the command adds the option
+  messages name a setting while the command adds the option, narrowed by ADR 0679
 - [ADR 0583](adr/0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): from 1.0.0 the
-  library promises the check of a file and reading its report, and the crates stay unpublished
+  library promises the check of a file and reading its report, and the crates stay unpublished,
+  superseded by ADR 0679
+- [ADR 0679](adr/0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): seizurecheck is a
+  command-line tool, and version 1.0.0 promises its options, exit codes and JSON report and no Rust library
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
   narrowed by ADR 0356, ADR 0521 and ADR 0523
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
@@ -739,7 +747,7 @@ The program:
   `video.duration` is one pass of an animated image, `video.loop_duration` the loop it was analysed
   as, and each time names its pass
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
-  standard, narrowed by ADR 0158, ADR 0329, ADR 0463 and ADR 0583
+  standard, narrowed by ADR 0158, ADR 0329, ADR 0463 and ADR 0679
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
   narrowed by ADR 0355, ADR 0362, ADR 0409, ADR 0437 and ADR 0521
@@ -1309,7 +1317,8 @@ How the work is run:
   analysis versions and the release results format restart at 1.0, 1 and 1 at the first release,
   narrowed by ADR 0357
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
-  until the maintainer declares 1.0.0, and each one is marked in the version and the changelog
+  until the maintainer declares 1.0.0, and each one is marked in the version and the changelog,
+  narrowed by ADR 0679
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
   contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
 - [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.

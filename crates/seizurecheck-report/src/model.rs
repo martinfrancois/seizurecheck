@@ -2980,7 +2980,7 @@ pub enum PresentationIntervalOrigin {
     MxfEditRate,
     /// The sample table of an MP4 or MOV track, every sample of one duration.
     Mp4SampleTable,
-    /// Explicit contract supplied by a library caller.
+    /// The code that ran the analysis stated it, and not the file. The command never writes this value.
     CallerDeclared,
 }
 

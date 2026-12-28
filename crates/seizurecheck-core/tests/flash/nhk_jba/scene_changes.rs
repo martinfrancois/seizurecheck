@@ -449,8 +449,8 @@ fn scene_changes_continue_one_another_only_with_80_percent_of_the_frame_in_one_d
 
 /// The most scene changes within one second, and the frame at which rule 2
 /// fails `definition`, when 40% of the frame make a scene change. No
-/// built-in rule set has a share below half the frame, and a caller of the
-/// library can set one.
+/// built-in rule set has a share below half the frame, but the type allows
+/// one.
 fn at_40_percent(definition: &VideoDefinition) -> (u32, Option<u64>) {
     let mut rule_set = NHK_JBA_2020;
     let scene_change = rule_set

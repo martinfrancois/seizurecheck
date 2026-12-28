@@ -3029,9 +3029,9 @@ classification. Why: `docs/adr/0255-typed-unsupported-decoding-is-not-damage.md`
 
 #### Scenario: Legal coefficients beyond the selected decoder's arithmetic
 
-- **WHEN** the decoder returns `AVERROR_PATCHWELCOME` for legal MPEG coefficients requiring
+- **WHEN** FFmpeg returns `AVERROR_PATCHWELCOME` for legal MPEG coefficients requiring
   unsupported saturation or IDCT arithmetic
-- **THEN** the public API returns `NotRead`, not `Damaged`
+- **THEN** the decoder returns `NotRead`, not `Damaged`
 - **AND** the command exits with code 2, gives no verdict and writes neither JSON nor HTML
 - **AND** the diagnostic is preserved without describing the file as damaged
 
@@ -3039,7 +3039,7 @@ classification. Why: `docs/adr/0255-typed-unsupported-decoding-is-not-damage.md`
 
 - **WHEN** an MPEG coefficient escape has the forbidden encoded level zero and decoding
   returns `AVERROR_INVALIDDATA`
-- **THEN** the public API returns `Damaged` and the command gives no verdict or report
+- **THEN** the decoder returns `Damaged` and the command gives no verdict or report
 
 #### Scenario: A supported boundary coefficient
 

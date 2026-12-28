@@ -50,6 +50,12 @@ A module whose arithmetic decides a verdict opts into Clippy's float lint at its
 each with a reason. The lint is off for the workspace as a whole, because reports and statistics
 may use floats freely.
 
+## No Rust interface for other programs
+
+The crates are internal parts of the command. Design, document and promise nothing for Rust code outside this
+repository. What another program needs becomes an option, an exit code or a field of the JSON report
+([ADR 0679](../adr/0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md)).
+
 ## One point of change
 
 - A threshold lives in one named constant, and its doc comment cites the standard, the edition and

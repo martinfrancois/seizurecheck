@@ -1,6 +1,6 @@
 # Working on seizurecheck
 
-seizurecheck is a Rust command-line tool and library that gives a pass or fail for a video file
+seizurecheck is a command-line tool, written in Rust, that gives a pass or fail for a video file
 against each published photosensitive epilepsy standard. `README.md` says what exists today,
 `CONTEXT.md` fixes the words, `docs/adr/` holds the decisions and their reasons, and `openspec/`
 holds the specifications.
