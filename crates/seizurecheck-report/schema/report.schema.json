@@ -41,7 +41,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "4.0"
+      "const": "4.1"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -663,12 +663,12 @@
           "const": "decoder_output"
         },
         {
-          "description": "The order that each picture states in its header, for a codec whose decoder flags none.",
+          "description": "The order that each picture states in its header, for a codec whose decoder flags none. In the\nreport since schema version 4.1.",
           "type": "string",
           "const": "picture_header"
         },
         {
-          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't\nsay which field is shown first.",
+          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't\nsay which field is shown first. In the report since schema version 4.1.",
           "type": "string",
           "const": "coded_order"
         }
@@ -1716,7 +1716,7 @@
           "const": "bottom_field_first"
         },
         {
-          "description": "Every frame is interlaced, and the file does not say which field is shown first.",
+          "description": "Every frame is interlaced, and the file does not say which field is shown first. In the report\nsince schema version 4.1.",
           "type": "string",
           "const": "interlaced"
         },
@@ -2039,7 +2039,7 @@
           "type": "string"
         },
         "colour": {
-          "description": "The colour description the analysis used.",
+          "description": "The colour description the analysis used. Where the colours change partway, that of the first\npicture of the video, and an interpretation of each verdict names those that the checked frames\nwere measured in.",
           "$ref": "#/$defs/ColourDescription"
         },
         "container": {
@@ -2047,7 +2047,7 @@
           "type": "string"
         },
         "dropped_pictures": {
-          "description": "The pictures FFmpeg dropped inside an HEVC or VVC video, where a coded video sequence starts\nafter the first, as where a file joins two recordings. The verdicts say nothing about them.\nNull when it dropped none there, and for any other codec.",
+          "description": "The pictures FFmpeg dropped inside an HEVC or VVC video, as where a file joins two recordings.\nThe verdicts say nothing about them. In a VVC video, pictures that the stream marks as not to be\nshown count too. Null when none was dropped, and for any other codec. In the report for VVC\nsince schema version 4.1: before it, null says nothing about a VVC video.",
           "anyOf": [
             {
               "$ref": "#/$defs/DroppedPictures"

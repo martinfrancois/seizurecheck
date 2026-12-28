@@ -13,8 +13,9 @@ use crate::not_covered::{self, FieldsMeasured, NotCovered};
 
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
-/// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "4.0";
+/// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`. Why 4.1:
+/// `docs/adr/0720-the-report-of-version-1-0-0-has-schema-version-4-1.md`.
+pub const SCHEMA_VERSION: &str = "4.1";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -453,7 +454,9 @@ pub struct Video {
     pub stream: u64,
     /// The timecode the file states for its first frame, or null when it states none.
     pub timecode: Option<StartTimecode>,
-    /// The colour description the analysis used.
+    /// The colour description the analysis used. Where the colours change partway, that of the first
+    /// picture of the video, and an interpretation of each verdict names those that the checked frames
+    /// were measured in.
     pub colour: ColourDescription,
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
     /// frames leave none empty or do not sit on such a grid.
@@ -468,9 +471,10 @@ pub struct Video {
     /// counts from the first frame analysed. Null when no picture is known or suspected to be left
     /// out there.
     pub start_left_out: Option<StartLeftOut>,
-    /// The pictures FFmpeg dropped inside an HEVC or VVC video, where a coded video sequence starts
-    /// after the first, as where a file joins two recordings. The verdicts say nothing about them.
-    /// Null when it dropped none there, and for any other codec.
+    /// The pictures FFmpeg dropped inside an HEVC or VVC video, as where a file joins two recordings.
+    /// The verdicts say nothing about them. In a VVC video, pictures that the stream marks as not to be
+    /// shown count too. Null when none was dropped, and for any other codec. In the report for VVC
+    /// since schema version 4.1: before it, null says nothing about a VVC video.
     pub dropped_pictures: Option<DroppedPictures>,
 }
 
@@ -514,7 +518,8 @@ pub enum Scan {
     TopFieldFirst,
     /// Every frame is interlaced, its bottom field shown first.
     BottomFieldFirst,
-    /// Every frame is interlaced, and the file does not say which field is shown first.
+    /// Every frame is interlaced, and the file does not say which field is shown first. In the report
+    /// since schema version 4.1.
     Interlaced,
     /// The frames do not all state the same: progressive and interlaced material, or both
     /// field orders, in one stream.
@@ -2953,10 +2958,11 @@ pub enum PresentationOrder {
 pub enum FieldOrderOrigin {
     /// The decoder's retained per-picture flags.
     DecoderOutput,
-    /// The order that each picture states in its header, for a codec whose decoder flags none.
+    /// The order that each picture states in its header, for a codec whose decoder flags none. In the
+    /// report since schema version 4.1.
     PictureHeader,
     /// The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't
-    /// say which field is shown first.
+    /// say which field is shown first. In the report since schema version 4.1.
     CodedOrder,
 }
 

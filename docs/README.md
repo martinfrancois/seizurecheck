@@ -614,6 +614,8 @@ The program:
 - [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
   report's generated schema and what counts as a breaking change, narrowed by ADR 0329 and
   ADR 0631
+- [ADR 0720](adr/0720-the-report-of-version-1-0-0-has-schema-version-4-1.md): the report of version 1.0.0
+  has schema version 4.1
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
