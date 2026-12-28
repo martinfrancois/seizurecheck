@@ -132,7 +132,9 @@ as grey openings, still pictures, flashes, ramps, held reds, cuts, fades and gap
   alone, and flashes just around a limit, of which about half fail. `tests/agreement/stripes.rs`
   makes still, moving, bright and dark stripes, stripes that pulse while they move, and stripes that
   rest for a long time and then move again after an earlier pattern that still waits for its second
-  reading. This is the only check here that reaches the patterns.
+  reading. This is the only check here that reaches the patterns. `tests/agreement/first_batch.rs`
+  makes clips that start in grey, black or white, with a fade or with flashes, and mostly change above
+  160 cd/m². There the first batch takes over from frames analysed one at a time.
 - `src/analysis/plain.rs` holds the analyzer against a plain analysis that follows each pixel by
   itself, after every frame, and at every frame of a batch. It covers the detection of luminance
   and red changes, the start of each gradual red change, the fine-pattern test, the synchrony gate,
@@ -152,9 +154,9 @@ before, in debug and in release:
 SEIZURECHECK_SEEDS=20000..30000 ci/run cargo test --release -p seizurecheck-core -- --ignored many_random_scenes
 ```
 
-Do the same with `many_varied_scenes`, `many_moving_flashes`, `many_quick_flashes` and
-`many_flashes_around_a_limit`. For a change to how patterns are measured, use `many_stripes` and
-`many_pulsing_stripes`.
+Do the same with `many_varied_scenes`, `many_moving_flashes`, `many_quick_flashes`,
+`many_flashes_around_a_limit` and `many_late_first_batches`. For a change to how patterns are
+measured, use `many_stripes` and `many_pulsing_stripes`.
 
 A fault in code that every way uses shows in neither test, unless the plain analysis covers it. For
 a large rewrite, print a digest of each result for the same seeds with the code before it and with

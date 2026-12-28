@@ -218,7 +218,7 @@ use crate::flash::counting::{
 };
 use crate::flash::counting::{Counter, WindowBandCheck};
 use crate::flash::detection::{
-    Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
+    Direction, ExtremaSliceMut, TurningBandBits, compare_turns, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::extended::BoundsNeeded;
@@ -4353,7 +4353,11 @@ fn run_all6_p1_parts(
                                     fo.scene_counts[s_idx].1 += res.joint_scene[1];
                                 }
                             } else if init_turns && f == 0 {
-                                job.split[t_blk0..t_blk1].fill(0);
+                                compare_turns(
+                                    &job.ext_turns_cut.sub(t_px0, t_px1),
+                                    &job.ext_turns_all.sub(t_px0, t_px1),
+                                    &mut job.split[t_blk0..t_blk1],
+                                );
                             }
 
                             for (s_idx, smeta) in scene_metas_ref.iter().enumerate() {

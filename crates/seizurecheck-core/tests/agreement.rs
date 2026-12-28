@@ -1,5 +1,7 @@
 //! Every way of analysing a video gives each rule set the same result.
 
+#[path = "agreement/first_batch.rs"]
+mod first_batch;
 #[path = "agreement/scenes.rs"]
 mod scenes;
 #[path = "agreement/stripes.rs"]
@@ -14,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use scenes::Clip;
-use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS};
+use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, TRACE_2024};
 use stripes::{Rest, Rested};
 
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
@@ -83,6 +85,26 @@ fn every_way_fails_bright_stripes_under_nhk_jba_only() {
             compared.differences
         );
     }
+}
+
+/// The turning points with the limit of 160 cd/m² and those without it share one state where the two are
+/// the same. Bright changes in grey part them. A first batch that takes them for the same where the
+/// picture rests in its first frame passes this clip under both rule sets (issue 1175).
+#[test]
+fn every_way_fails_bright_changes_in_grey_under_nhk_jba_and_trace() {
+    let failing = [NHK_JBA_2020.id, TRACE_2024.id];
+    let fails = RULE_SETS.map(|rule_set| failing.contains(&rule_set.id));
+    for dark_lines in [false, true] {
+        let clip = first_batch::bright_grey_that_rests(dark_lines);
+        let compared = ways::compare(&clip.frames, &clip.ranges);
+        assert_eq!(compared.fails, fails, "{}", clip.name);
+        assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+    }
+}
+
+#[test]
+fn every_way_gives_the_same_results_when_the_first_batch_starts_late() {
+    check(1..101, 4, first_batch::clip);
 }
 
 #[test]
@@ -198,6 +220,13 @@ fn check_rested(returns: bool, how: Rest) {
 #[ignore = "the random scenes on many more clips, for a change to how frames are counted"]
 fn every_way_gives_the_same_results_on_many_random_scenes() {
     check(many_seeds(), 6, |seed| scenes::clip(seed, 400));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "late first batches on many more clips, for a change to what a batch takes over"]
+fn every_way_gives_the_same_results_on_many_late_first_batches() {
+    check(many_seeds(), 6, first_batch::clip);
 }
 
 /// Reads `SEIZURECHECK_SEEDS` too.
