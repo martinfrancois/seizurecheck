@@ -2856,9 +2856,16 @@ pair to pair. The change is the mean of the pairs with its standard error.
 | `big-buck-bunny-fade-to-black-1080p30.mp4` | 35.24 s | -0.43% ± 0.08 |
 | `big-buck-bunny-meadow-1080p60.mp4` | 123.49 s | +0.06% ± 0.26 |
 
-The mean of the eight clips is -0.66%. The last one shows no gain that could be measured. The reports of these
-clips are the same byte for byte before and after with 1, 4 and 24 threads. Other processors
-run the same loop as before.
+The loop does not run on the last clip: at 60 frames per second the program does not take the batched pass the
+loop belongs to, and a profile of the clip shows it nowhere. Its +0.06% compares the rest of two builds. On the
+other seven the loop takes 2.9 to 9.2% of the processor time, and their mean is -0.76%. The reports of all eight
+are the same byte for byte before and after with 1, 4 and 24 threads. Other processors run the same loop as
+before.
+
+On ten one-minute passages of a feature film in HD the whole check took 0.66% ± 0.21 less processor time, and
+the reports were the same. That is the mean of the passages with its standard error, from four runs of each
+program for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a
+warm-up. Single passages changed by -1.74% to +0.40%.
 
 ### Pictures of the HTML report
 
@@ -3118,6 +3125,18 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Only if a vetted, faster stdlib/crate keyed hash becomes acceptable under
     the replay-integrity contract.
 
+* **Frame fingerprint in 4 or 8 states side by side instead of 2.**
+  * *Tried:* Each step of a state waits for the step before it, so `fingerprint_frame` carried 4 or 8
+    states with the same keyed step, to let the processor work on more of them at once.
+  * *Measured outcome:* `big-buck-bunny-fast-cuts-1080p30.mp4` (242 frames) with all six rule sets and 4
+    threads on six hosted runners of four types, 66 to 98 runs of each program on each: the whole check
+    took -0.18% to +0.56% processor time with 4 states and -0.13% to +0.29% with 8. The two fingerprint
+    threads took 0.33 to 0.57 ms a frame with 2 states, 0.45 to 0.59 ms with 4 and 0.29 to 0.60 ms with 8.
+    With 8 they were faster on one runner of six.
+  * *Root cause:* Not known. The machine code was not examined.
+  * *Revisit criteria:* Only if the two fingerprint threads themselves get at least twice as fast inside a
+    whole check.
+
 * **Overlapping pre-decode `input_file` SHA3-256 with decoding.**
   * *Tried:* Moved input-file SHA3-256 hashing off the startup critical path by overlapping it with
     frame decoding.
@@ -3128,6 +3147,32 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Done since #1009 in another way: the blocks of the file are still hashed before
     decoding begins, and only the fingerprint of the whole file is taken beside it
     ([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
+
+* **Frames that hold FFmpeg's own picture buffers instead of a copy.**
+  * *Tried:* A frame of 8-bit H.264 video kept a reference to FFmpeg's buffers where the rows had no gap
+    behind them and no parameter set of the stream allowed single fields. Every other picture was copied
+    as before. Reports stayed the same.
+  * *Measured outcome:* Decoding two film passages of 60 s and reading every sample took 8 to 9% less
+    processor time, about 0.6 ms a picture. In a whole check with all six rule sets on 4 threads that shows
+    only on a longer video, and not on every runner. `big-buck-bunny-fast-cuts-1080p30.mp4` (242 frames)
+    took between -0.71% and +0.24% processor time on nine hosted runners. The same clip ten times in a row
+    took -0.60%, -0.91%, -0.53% and -0.03% on four of them and -1.62% and +1.41% on two whose runs varied
+    more. The median peak rose by 81 to 98 MiB on the clip and by 39 to 59 MiB on the long one, from about
+    1.8 and 2.0 GiB. Cuts of 24 s of the film with 8 threads, 4 runs each, took 1.4% and 3.3% more, within
+    the scatter of the runs, with a peak about 10 MiB lower.
+  * *Second measurement:* With 24 threads, ten passages of the film took 0.69% less processor time
+    (standard error 0.13) and 1.19% less elapsed time (0.27). On three of them, with the memory
+    settings of version 1.0.0, the mean peak rose by 3.7%, 4.1% and 2.3%, to at most 3,794 MiB. The
+    limit set before was 1% on average. Copying the few frames that outlive the first pass, so that
+    FFmpeg can free its buffers, left it at 4.3%, 3.5% and 1.9%. Reports stayed the same.
+  * *Root cause:* FFmpeg clears each new buffer. While frames hold its buffers it needs more of them, all
+    in the first part of a video. On a short clip that costs what the copy cost. The higher peak is only
+    partly understood: in one passage it falls while the video is still read, where FFmpeg's pool of
+    buffers grows and doesn't shrink.
+  * *Revisit criteria:* When the higher peak is acceptable or gone, as
+    [issue 1200](https://github.com/martinfrancois/seizurecheck/issues/1200) says. It names the branch
+    with the finished change. The change needs `unsafe` code that rests on what FFmpeg's H.264 decoder
+    does with a picture after it returned it.
 
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto
@@ -3250,6 +3295,23 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Do not add extra per-frame output planes in Phase 1 while per-band working
     sets sit near the 4 MiB shared L2 limit (revisit only if primary luminance planes shrink from
     `u32` to `u16`).
+
+* **The colour offsets of 16 pixels at once with named instructions.**
+  * *Tried:* On x86-64, added up two table entries of 16 bytes, one for Cb and one for Cr, for the red, green
+    and blue offset of a chroma pair, and spread the offsets of 8 pairs over 16 pixels with the crate `wide`
+    ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)), in place of single 16-bit
+    stores.
+  * *Measured outcome:* The inner loop of the conversion took 83 to 85% of its time in a small program that
+    named its instructions with the crate `safe_arch`. The whole check, against the same program without the
+    change, did not get faster: +0.33% ± 0.25 processor time on ten one-minute passages of a feature film in HD
+    (four runs of each program for each passage, 16 reserved processors). On GitHub's Linux runners, as in the
+    entry on short turns below, the mean of five public clips was 0.00% (-0.08% to +0.10%). A sixth clip, at 60
+    frames per second, never runs this loop and still changed by -0.95% ± 0.32 (12 pairs). The reports were the
+    same. The trial also failed the exact test of its table for the FCC matrix by one unit of green, which was
+    not followed up.
+  * *Root cause:* Not proven. The conversion is about 2% of the processor time on the film, so even the gain of
+    the small program would be about 0.3%, no more than two builds can differ by.
+  * *Revisit criteria:* Only together with a change that takes work out of the steps around the conversion.
 
 ### Flash detection and bit-sliced counting
 
@@ -3455,6 +3517,25 @@ future work does not repeat dead ends unless the listed assumptions change.
     of the strong transitions of all its frames, by estimate about 8 MB at 1080p.
   * *Revisit criteria:* Only if these bits are kept for another reason.
 
+* **Leaving out turns before they are written into the flash counters.**
+  * *Counted, not built:* On ten one-minute passages of a feature film in HD, writing the turns takes 65
+    core-seconds, about 670 on the whole film. On five public clips with all six rule sets it was
+    counted how much of this could be left out. Of the words of 64 pixels that get written, two counters
+    with the same state got the same turns in 0% to 4.1%. In 5% to 41% no turn changed a count. Most of
+    these already take a short way (4.6% to 33.5% of all words), the others are 0.8% to 9.1%.
+  * *Outcome:* The words with the same turns in two counters, and those that change no count and take no
+    short way, are together 0.8% to 13.2% of the words of a clip. If every word costs the same, that is
+    about 5 to 90 core-seconds of the film, before the cost of finding these words.
+  * *Root cause:* A turn that changes no count still has to store its time, because the next turn is
+    judged by it. In counting windows where no frame has a run on more than 25% of the picture, more
+    could be left out: 64% and 79% of the words on two of the clips, 0% to 0.6% on the other three. But
+    which counting windows those are is known only at their end, so the turns of a whole counting window
+    would have to stay in memory. The film leaves little room for it either: the reported transition
+    count is at least 1 on 78% to 80% of its frames for Ofcom, ISO, ITU-R and NHK/JBA, and on 95% for
+    WCAG (see "Pass-2 deferral for luminance flash detectors" above).
+  * *Revisit criteria:* A cheap sign, known before the turns are written, that no frame of a counting
+    window will have a run on more than 25% of the picture.
+
 * **Skipping the cells of moving flashes on frames that cannot need them.**
   * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
     keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
@@ -3471,6 +3552,50 @@ future work does not repeat dead ends unless the listed assumptions change.
     was not counted fully for all of them.
   * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
     rules ask for on most frames.
+
+* **The masks of the pixels that may turn, with named instructions.**
+  * *Tried:* `turn_mask_q_block` compares 16 pixels at once, but puts each of its three masks together bit by
+    bit. On x86-64 the comparison and the masks were named with the crate `wide`, with one instruction for 16
+    bits of a mask. A test compared both ways bit for bit, and six planted faults were found.
+  * *Measured outcome:* No gain against the same program without it: +0.46% ± 0.29 processor time on ten
+    one-minute passages of a feature film in HD (four runs of each program for each passage, 16 reserved
+    processors). On GitHub's Linux runners, as in the next entry, the mean of five public clips was 0.00%
+    (-0.17% to +0.18%). A sixth clip, at 60 frames per second, never runs this loop and changed by
+    +0.01% ± 0.07 (18 pairs). The reports were the same.
+  * *Root cause:* Not proven. On the film the function takes about 1.3% of the processor time and the bit by bit
+    part about a quarter of it, so naming the masks alone could gain no more than about 0.4%.
+  * *Revisit criteria:* As for the entry on `filter_dense_directed_*` above.
+
+* **Short turns of 16 pixels at once with named instructions.**
+  * *Tried:* On x86-64, `detect_short_turns_bits_inner` worked out the short turns of 16 pixels at once with
+    the crate `wide` ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)) where all
+    16 had a direction and at least 3, 6 or 10 of them could have turned or gone on. Below that limit the
+    loop went from pixel to pixel as before.
+  * *Measured outcome:* The inner loop alone took 61 to 103% of its time on rows of three passages of a
+    feature film. The whole check, against the same program without it, on GitHub's Linux runners (4 threads,
+    both reports, 24 pairs of runs for each clip of the public reference media): from 3 pixels on a mean of
+    -0.07% processor time over five clips (-0.51% to +0.73%), from 6 pixels on 0.00% over four clips (-0.20% to
+    +0.51%), from 10 pixels on +0.20% (-0.06% to +0.81%). A sixth clip, at 60 frames per second, never runs
+    this loop and still changed by -0.38% ± 0.09 (18 pairs): two builds differ by that much on their own. The
+    reports were the same.
+  * *Root cause:* Not proven. Likely, as for the entry on `filter_dense_directed_*` above: a group of 16
+    costs the same with 3 possible turns as with 16, and most groups have few.
+  * *Revisit criteria:* As for that entry. The function shared by two counters has the same shape. Its loop alone
+    took 74 to 96% of its time and gained less on two of the three passages, so its trial was not built into the
+    program.
+
+* **Putting off the counts of the levels 4 to 7 to the end of a tile.**
+  * *Tried:* The bit-sliced counters put off the changes of the levels 0 to 3 to a carry-save adder and count
+    the bits once per tile. The levels 4 to 7 were added to it, so that `change_levels_from_three` no
+    longer had to test each of them for changes or count their bits. Counters with a histogram of tiles kept their way.
+  * *Measured outcome:* Against the same program without it, -0.14% ± 0.39 processor time on three one-minute
+    passages of a feature film in HD (six runs of each program for each passage, 16 reserved processors), and
+    -0.14% ± 0.16 on the mean of six public clips, from -0.75% to +0.37%, on GitHub's Linux runners as in the
+    entry on short turns. The reports were the same. The gain is too small to keep the change.
+  * *Root cause:* Not proven. A likely reason: each tile has more adders to clear and to empty, which may take
+    back a part of what the branches cost.
+  * *Revisit criteria:* When the counters are changed anyway, or on content where most pixels hold four or more
+    runs.
 
 * **Counting the outer blocks of a rectangle back one by one.**
   * *Tried:* On 7ba44d08a, which measured the rectangle in nearly every frame, a rectangle alone no
@@ -3521,6 +3646,27 @@ future work does not repeat dead ends unless the listed assumptions change.
     nor a de-interleaved copy for each detector, so most of the work that the split doubled is gone. A warm
     picture under WCAG and Ofcom still takes 2% longer. The figures are under
     [A rising red share from the code values](#a-rising-red-share-from-the-code-values).
+
+* **Finer steps for the stored red share of a pixel after a red.**
+  * *Counted, not built:* After a red, `min_ratio` holds the lowest red share of a pixel in 5 bits and the
+    colour of that red in 9. A quick test on them settles most pixels, and the others go on to the exact
+    test. On ten one-minute passages of a feature film in HD with all six rule sets, counted on every
+    eighth block of 64 pixels, 23.2% of the tested pixels went on. An exact share would settle 22.6% of
+    these, an exact share and an exact colour 51.7%.
+  * *Outcome:* Only `share_pair_todo_uv_soa` has less to do then, 27.8 core-seconds of the passages. If a
+    pixel that is settled saves as much as an average one costs, these are the bounds for the whole film:
+
+    | What is stored | Core-seconds saved at most |
+    | --- | ---: |
+    | Even steps in 6 bits, before the loss from one bit less for the colour | 42 |
+    | Exact share | 66 |
+    | Exact share and colour in more memory, before the quick test gets slower | 151 |
+
+  * *Root cause:* 43% of the pixels that go on set a new lowest share or were red just before, so no
+    stored value settles them. Of those that could be settled, more than half fail on the colour. The
+    quick test itself takes about 280 core-seconds of the film and runs on every group of pixels. A value
+    wide enough for the last row costs about 2 bytes more for each pixel and makes that test dearer.
+  * *Revisit criteria:* Only with a finer colour in the same 16 bits. BT.709 uses 133 of its 512 values.
 
 * **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
   * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity
@@ -3864,6 +4010,100 @@ future work does not repeat dead ends unless the listed assumptions change.
     surviving/striped windows, and inlining bloats `probe_and_collect_*` past L1I (`14.7 -> 23.3 KiB`).
   * *Revisit criteria:* Keep the compact single-pass inline right-to-left Boyer-Moore prober intact;
     never add eager pre-bucket sweeps or two-pass window helpers.
+  * *Since then:* Comparing many brackets at once in vectors made the search along a line faster in a
+    timing program, see "Comparing the brackets of up to 64 edges at once" below.
+
+* **Fewer or earlier reads while looking for the exact place of an edge.**
+  * *Counted and timed, not built:* The search checks whether two neighbouring periods fit, and for that
+    `refine_for_probe_on` reads the picture for one edge after the other, until all four have their exact
+    place or the check fails. Here a step is one such check of two periods, and a lookup is one call for
+    one edge. On ten one-minute passages of a feature film in HD, the lookups take 146 core-seconds, about
+    1,500 on the whole film, two thirds of it in this function. More than half of its samples lie right
+    behind a read. A throwaway program with all six rule sets counted 2,317 million lookups. Beside the
+    search it repeated every 32nd line in other orders. Another one timed the last three rows of the
+    table on seven of the passages, each on a random fifth of the blocks of 64 lines in the same run. The
+    unchanged search ran on two fifths, and its two times were within 0.1% of each other. The early reads
+    were on columns and diagonals only, rows stayed as they are. The first three rows cover the search
+    alone, 63% of all lookups, without the drawing of the map. The last three rows include the drawing.
+
+    | Order | Lookups | Steps | Time of the search along a line |
+    | --- | ---: | ---: | ---: |
+    | Stop once every place that is still possible passes | 93.1% | 100% | not timed |
+    | Try one more step without a read before the first read | 93.8% | 170% | not timed |
+    | Try two more steps without a read | 89.5% | 189% | not timed |
+    | Start the first reads of the four edges early | 100% | 100% | 104.4% |
+    | The first reads of the next two edges as well | 100% | 100% | 108.6% |
+    | The first read of every edge of the line at its start | 100% | 100% | 111.1% |
+
+  * *Outcome:* The first order saves about 100 core-seconds of the film, before the cost of asking the
+    question in 1,467 million steps. That assumes the same share in the drawing and an average cost per
+    lookup. In the next two, by estimate, the added checks cost more than the lookups they save. The two
+    trials also settled on other steps of the line on 0.2% and 1.1% of the lines, so they would first need
+    a fix. The early reads are slower on every passage.
+  * *Root cause:* 76% of the steps that need a lookup pass, and most need their exact places for that. Only
+    0.8% of the lookups ask for an edge again. Of the steps that need a lookup and fail, 82% could do so
+    after one. Today these take 1.4 on average, so starting with the right edge saves about 5% of all
+    lookups. Why the early reads don't help was not measured.
+  * *Revisit criteria:* Lines or frames that need no search at all. 24% of the lookups draw the map
+    with its weaker chains, and 44% are on lines where no run of stripes is found in the end.
+
+* **Comparing the brackets of up to 64 edges at once before a line is searched.**
+  * *Tried:* The places that an edge can still have, its bracket, are known without a lookup in the
+    picture. Before the probes of a line, vectors compared the brackets of its next 16, 32, 48 or 64
+    edges, and the search went only to places where no bracket breaks a step. The runs of stripes it
+    finds stay the same. The nine variants in "Eager/two-pass window bracket pre-filters" above are
+    earlier attempts at the same aim. An earlier version that always compared 64 edges is in the entry "A
+    comparison of the brackets of a whole line before the window search" of
+    [#1115](https://github.com/martinfrancois/seizurecheck/pull/1115).
+  * *Measured in a timing program:* It drew the way of searching at random for each block of 64 lines, on
+    ten one-minute passages of a feature film in HD with all six rule sets. The search along a line took
+    90.0% of the time it takes today (84.4% to 94.3% by passage). That is about 18 of 181 core-seconds,
+    or 1.0% of the whole program. Lookups per edge fell from 0.288 to 0.218. The drawing of the map took
+    the same time.
+  * *Measured in the whole program, on the passages:* Each block is one passage run as base, new, new,
+    base on processors reserved for it. In the second ten blocks of the run with 16 threads the order was
+    new, base, base, new. The change is that of the two new runs together:
+
+    | Run | Blocks | Processor time, mean (standard error) | Median | Elapsed time, mean (standard error) | Median |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | 16 threads, 16 processors | 20 | +0.03% (0.53%) | -0.72% | +0.06% (0.66%) | -0.47% |
+    | 4 threads, 4 processors | 10 | +0.71% (1.09%) | -0.32% | +0.75% (1.13%) | -0.26% |
+
+    In the first run three blocks took 2.6% to 6.4% more processor time. In the second, the block of the
+    first passage took 10.40% more. Another job used nearly eight processors of the machine for one minute,
+    during about 50 seconds of its first new run and 10 seconds of its second. Whether that explains the
+    whole difference was not measured. The block counts, because no block was to be left out after its
+    result was known. The other nine lie between -1.15% and +0.94%. Their mean is -0.37% (0.21%) and their
+    median -0.53%. Both were worked out only afterwards and don't count for the rule. The peak memory in the
+    second run changed by +0.15% (0.20%).
+  * *Measured in the whole program, on public clips:* Five clips ran on hosted machines with 4 threads and
+    a 12 GB allowance, 17 pairs each. Two more were planned, but their download failed, so they have no
+    times:
+
+    | Clip | Processor time, mean | Standard error |
+    | --- | ---: | ---: |
+    | `tears-of-steel-credits-crawl` | -3.04% | 0.11% |
+    | `big-buck-bunny-fast-cuts` | -1.31% | 0.21% |
+    | `big-buck-bunny-fade-to-black` | -0.28% | 0.08% |
+    | `tears-of-steel-street-pan` | -0.16% | 0.08% |
+    | `sintel-cave-dark` | +0.16% | 0.11% |
+
+    The reports of both programs were the same on all of these clips and passages.
+  * *Outcome:* Not taken. The rule was set before the run with 4 threads: the mean and the median of the
+    processor time at least 0.4% lower, and the mean at least two standard errors from zero. The run misses
+    it, also without that block. The rule allowed a second round of ten blocks, because the standard error
+    was above 0.25%. It was not run. It would have needed a mean of about -1.5% to bring both rounds to
+    -0.4%, and about -3.6% to bring them two standard errors from zero as well.
+  * *Root cause:* The search along a line is about a tenth of the program on the passages, so a tenth less
+    there is only 1.0% of the whole. Why the passages show less than that is not known. The runs vary too
+    much to rule out a small gain. The time of each function in the whole program was not sampled. The
+    timing program named the processor's instructions directly, and the code on the branch uses the crate
+    `wide`.
+  * *Revisit criteria:* When the search along a line takes a much larger share of the time, or with a
+    steadier measurement or samples by function that show at least 0.4% less processor time in the whole
+    program. The code with its proof and tests is on the branch `perf/filter-windows-by-brackets`, commit
+    e0aeddc8d. The measured program had the same code except for tests, comments and a check at compile
+    time. Its base was 9c2cf4e74.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
@@ -3998,14 +4238,48 @@ future work does not repeat dead ends unless the listed assumptions change.
     for the map. That uses up about what the drawing and the counting save.
   * *Revisit criteria:* If the map can take over the first tests of a tile.
 
+* **The fast tile test before the weak chains too.**
+  * *Tried:* `compact_tile_is_coherent` tells whether the strong chains of a tile hold together, one
+    pixel at a time. The test of 16 pixels at once gives the same answer, so the function took that
+    one for the tiles inside the frame.
+  * *Outcome:* Nothing. In the full parallel pass, with 4 threads and six runs each, two excerpts of
+    *Tears of Steel* took +0.9% and +0.7% processor time, and two generated clips with irregular bars
+    0.0% and -0.1%. The first 36 frames of the excerpts took 0.005% and 0.003% fewer instructions.
+    Reports were the same with 1, 4 and 24 threads. No feature film was measured.
+  * *Root cause:* These clips hardly use the function, as the instructions show. Where the frame before
+    needed its map, all chains are drawn in one pass, and nothing asks this function.
+  * *Revisit criteria:* If a profile shows a large share of the time in this function.
+
 * **The exact area only for the frames of a run that can be its largest.**
-  * *Counted, not built:* In a run of frames whose uncounted patterns are over the limit, the report
-    needs the largest area alone. On ten passages of a feature film (631 core-seconds of search) a
-    bound for the other frames could save at most 28.9 core-seconds.
-  * *Outcome:* About 15 (2.4%) are left after the lines that the search doesn't read today (9), the
-    frames that still need the exact area (4) and the bound itself (1 to 2).
-  * *Root cause:* Such a run needs all lines for its bound, and the search stops before that today.
-  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+  * *Tried:* In a run of frames whose uncounted patterns are over the limit, the report needs the
+    largest area alone. Without the weak chains, the strong ones already bound that area from above
+    and below. The trial left out the rest of the map where the upper bound was no larger than the
+    area of an earlier frame of the run. The analysis checked that again in frame order and would
+    have searched the frame anew where it didn't hold.
+  * *Outcome:* Two generated clips of 192 frames at 1080p, with irregular bars over an area that
+    rises and falls. Six runs each with 4 threads, all six rule sets, on hosted runners. The base
+    already draws the map at once where the frame before needed one:
+
+    | Pass | Frames over the limit left out | User time before | In the trial | Peak before | In the trial |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | Full parallel pass, `--memory 17GB` | 36 of 155 | 45.6 s | 47.6 s | 2.64 GB | 2.67 GB |
+    | Full parallel pass, `--memory 17GB` | 79 of 154 | 48.1 s | 46.2 s | 2.42 GB | 2.42 GB |
+    | Small parallel pass, `--memory 6GB` | 36 of 155 | 49.7 s | 51.9 s | 1.63 GB | 1.63 GB |
+    | Small parallel pass, `--memory 6GB` | 79 of 154 | 52.4 s | 49.5 s | 1.28 GB | 1.51 GB |
+
+    The two passes ran on different processors, so compare times only within a row. Reports were the
+    same with 1, 4 and 24 threads. No frame had to be searched anew with 4 or 24. In the full pass
+    with 24 threads, 34 and 70 to 75 frames were left out for both photometric models. In the second
+    clip, a frame left out saved 12 ms (full pass) for each of the two models. A feature film has
+    about 3,300 such searches, both models together. At that rate, leaving out every one would save
+    about 40 core-seconds, and half of them about 20. The trial never ran on that film. An earlier
+    count put the most that could be saved at 28.9 of 631 core-seconds on ten of its passages, but
+    with the code from before it drew such maps at once.
+  * *Root cause:* A frame of such a run gets its strong and weak chains in one pass, where the weak
+    ones cost little more. The bound needs a pass of its own and a test of each tile. Where it fails,
+    the map tests the tiles again.
+  * *Revisit criteria:* If the map can take over the tile tests of the bound, and most of the time of
+    a film goes into such runs.
 
 * **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
   4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
@@ -4515,6 +4789,18 @@ future work does not repeat dead ends unless the listed assumptions change.
     returning `lum_q` early on proven-clean frames (`BoundPlane::OracleOnly`), capping idle
     `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
     blocking.
+
+* **Three small loops in the closures of the batched pass over all six rule sets.**
+  * *Tried:* Copied and counted strong turns only in blocks that have any, found the blocks with turns eight at
+    a time, and merged the lowest and highest luminance of two blocks at once, the last two with the crate
+    `wide` ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)).
+  * *Measured outcome:* No gain on a feature film against the same program without them: +0.17% ± 0.26 processor
+    time on three one-minute passages in HD (six runs of each program for each passage, 16 reserved processors).
+    Six public clips took 0.30% ± 0.12 less on the mean, from -0.84% to +0.02%, on GitHub's Linux runners as in
+    the entry on short turns. The reports were the same.
+  * *Root cause:* Not proven. The three loops were estimated beforehand at no more than about 0.6% of the processor
+    time of the film, so there was little to gain.
+  * *Revisit criteria:* Only together with a change that makes a copy or a loop unnecessary.
 
 ### Compiler, target codegen and SIMD dispatch
 
