@@ -304,30 +304,29 @@ impl Check {
     }
 }
 
-/// Default lookahead capacity for the decoding thread when memory is constrained or single-threaded.
+/// The most frames the decoding thread is ahead of the thread that offers them to the analysis.
 /// `docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md` records
 /// the decoding thread.
 const FRAMES_AHEAD_DEFAULT: usize = 8;
 
-/// The most bytes the queue of decoded frames takes unless the parallel schedule grants
-/// [`FRAMES_AHEAD_LARGE`], or a single frame is larger: eight frames of 4096 by 2160 pixels. The
-/// decoder holds one more finished frame while the queue is full. An 8K animated image on one
-/// thread filled the queue with 1.6 GB, more than the memory estimate left room for then. Why:
+/// The most bytes the queue of decoded frames takes unless a single frame is larger: eight frames
+/// of 4096 by 2160 pixels. The decoder holds one more finished frame while the queue is full. An 8K
+/// animated image on one thread filled the queue with 1.6 GB, more than the memory estimate left
+/// room for then. Why:
 /// `docs/adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md`.
 const BYTES_AHEAD_DEFAULT: u64 = 8 * 4096 * 2160 * MOST_BYTES_PER_DECODED_PIXEL;
 
 /// The bytes per pixel of the largest decoded frames: three components of 16 bits.
 const MOST_BYTES_PER_DECODED_PIXEL: u64 = 6;
 
-/// Larger lookahead capacity enabled only when multi-threaded analysis has verified memory headroom
-/// for both the decoder queue and the analyzer worker queue. Sized above one 20-frame batch while
-/// avoiding hundreds of MiB of idle queued frames.
-const FRAMES_AHEAD_LARGE: usize = 32;
-
-/// Analyzer worker queue capacity matching `FRAMES_AHEAD_LARGE` when budgeted.
+/// The frames that can wait for the analysis of the parallel pass where memory is short.
 const PARALLEL_QUEUE_DEFAULT: usize = 16;
 
-const PARALLEL_QUEUE_LARGE: usize = 48;
+/// The frames that can wait for the analysis of the parallel pass otherwise: one batch of 20 and a
+/// few more. Where the decoder is the faster of the two, this queue is always full, so a longer one
+/// only holds more frames. Why:
+/// `docs/adr/0684-the-queues-of-the-first-pass-hold-one-batch.md`.
+const PARALLEL_QUEUE_LARGE: usize = 24;
 
 /// The frames decoded ahead in the small parallel pass, the frames that wait for its analysis and
 /// the most it analyses together. Why:
@@ -1878,19 +1877,16 @@ fn plan_parallel_schedule(
     } else {
         0
     };
-    // Budget extra lookahead queue frames explicitly before enabling large queues so high-depth
-    // 4K or memory-constrained runs stay within the memory estimate.
-    let extra_queue_frames = u64::try_from(
-        (FRAMES_AHEAD_LARGE - FRAMES_AHEAD_DEFAULT)
-            + (PARALLEL_QUEUE_LARGE - PARALLEL_QUEUE_DEFAULT),
-    )
-    .expect("queue frame delta fits u64");
+    // The longer queue counts before it is granted, so that frames of a high bit depth or a run
+    // with little memory stay within the memory estimate.
+    let extra_queue_frames = u64::try_from(PARALLEL_QUEUE_LARGE - PARALLEL_QUEUE_DEFAULT)
+        .expect("queue frame delta fits u64");
     let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
-    let (frames_ahead, queue_capacity) = if parallel && threads >= 4 && spare >= extra_queue_bytes {
+    let queue_capacity = if parallel && threads >= 4 && spare >= extra_queue_bytes {
         spare = spare.saturating_sub(extra_queue_bytes);
-        (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
+        PARALLEL_QUEUE_LARGE
     } else {
-        (default_frames_ahead(pixels), PARALLEL_QUEUE_DEFAULT)
+        PARALLEL_QUEUE_DEFAULT
     };
     let target_pattern_workers = if threads >= 16 {
         (threads / 3).clamp(4, 8)
@@ -1933,7 +1929,7 @@ fn plan_parallel_schedule(
         0
     };
     ParallelSchedule {
-        frames_ahead,
+        frames_ahead: default_frames_ahead(pixels),
         queue_capacity,
         default_pattern_workers,
         granted_pattern_workers,
@@ -1942,10 +1938,9 @@ fn plan_parallel_schedule(
     }
 }
 
-/// How many frames of `pixels` pixels the decoder may be ahead of the analysis unless the
-/// parallel schedule grants [`FRAMES_AHEAD_LARGE`]: up to [`FRAMES_AHEAD_DEFAULT`], as many as
-/// fit in [`BYTES_AHEAD_DEFAULT`], and at least one, so that decoding and analysis still run side
-/// by side.
+/// How many frames of `pixels` pixels the decoder may be ahead of the analysis: up to
+/// [`FRAMES_AHEAD_DEFAULT`], as many as fit in [`BYTES_AHEAD_DEFAULT`], and at least one, so that
+/// decoding and analysis still run side by side.
 fn default_frames_ahead(pixels: u64) -> usize {
     let frame = pixels.saturating_mul(MOST_BYTES_PER_DECODED_PIXEL).max(1);
     usize::try_from(BYTES_AHEAD_DEFAULT / frame)
@@ -3287,18 +3282,20 @@ mod tests {
     }
 
     #[test]
-    fn an_8k_video_gets_a_shorter_queue_unless_the_long_one_fits() {
+    fn more_frames_wait_for_the_analysis_where_they_fit() {
         let pixels = 7680 * 4320;
         let schedule = |parallel, threads, spare: u64| {
-            super::plan_parallel_schedule(parallel, false, false, 1, threads, pixels, spare, 0)
-                .frames_ahead
+            let plan =
+                super::plan_parallel_schedule(parallel, false, false, 1, threads, pixels, spare, 0);
+            (plan.frames_ahead, plan.queue_capacity)
         };
-        assert_eq!(schedule(false, 1, u64::MAX), 2);
-        assert_eq!(schedule(false, 4, u64::MAX), 2);
-        // 56 more frames of 6 bytes per pixel: 24 decoded ahead and 32 in the analysis.
-        let long_queues = pixels * 6 * 56;
-        assert_eq!(schedule(true, 4, long_queues - 1), 2);
-        assert_eq!(schedule(true, 4, long_queues), 32);
+        assert_eq!(schedule(false, 1, u64::MAX), (2, 16));
+        assert_eq!(schedule(false, 4, u64::MAX), (2, 16));
+        // 8 more frames of 6 bytes per pixel. The decoder never gets further ahead for them.
+        let longer = pixels * 6 * 8;
+        assert_eq!(schedule(true, 4, longer - 1), (2, 16));
+        assert_eq!(schedule(true, 4, longer), (2, 24));
+        assert_eq!(schedule(true, 3, longer), (2, 16));
     }
 
     #[test]
@@ -3558,10 +3555,18 @@ mod tests {
         assert_eq!(super::pictures_in_decoding(24, 5), 16);
         let real_pictures = 128 * 128;
         let run_real = |memory, parallel| run_on(24, 5, memory, parallel);
-        for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
+        // What 5 threads would hold is enough for 8 more frames of 6 bytes per pixel in the queue of
+        // the full pass.
+        for (one_thread, below, from, with_spare) in [
+            (small, None, Some(4), Some(4)),
+            (full, Some(4), Some(16), Some(24)),
+        ] {
             assert_eq!(run_real(one_thread - 1, true), (5, below));
             assert_eq!(run_real(one_thread, true), (1, from));
-            assert_eq!(run_real(one_thread + real_pictures - 1, true), (1, from));
+            assert_eq!(
+                run_real(one_thread + real_pictures - 1, true),
+                (1, with_spare)
+            );
             assert_eq!(run_real(one_thread + real_pictures, true), (5, from));
             assert_eq!(run_real(one_thread, false), (5, None));
         }
@@ -4447,7 +4452,7 @@ mod tests {
     }
 
     /// Guards high-core CLI scheduling through the production memory-reserve and configuration
-    /// path (`analyzer_for_with`) across 24, 12 and 4 threads: large lookahead queues, bounded
+    /// path (`analyzer_for_with`) across 24, 12 and 4 threads: the queues of frames, bounded
     /// pattern-worker grants, in-memory replay windows, time-range fallback and concurrent replay
     /// worker counts for 1080p25 feature films.
     #[test]
@@ -4455,13 +4460,14 @@ mod tests {
         let (format, info) = fixture_1080p25_info();
         let window = usize::try_from(1920_u64 * 1080 * 96).expect("window fits");
         let cases = [
-            // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB).
+            // 24t all-six: 32 GiB, and 16 GiB, a little more than the parallel pass with the
+            // longer queue needs.
             ScheduleExpect {
                 asks: (None, 24, None),
                 ram_gib: 32,
                 bounds: true,
-                ahead: 32,
-                qcap: 48,
+                ahead: 8,
+                qcap: 24,
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
@@ -4471,7 +4477,7 @@ mod tests {
                 ram_gib: 16,
                 bounds: true,
                 ahead: 8,
-                qcap: 16,
+                qcap: 24,
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
@@ -4481,8 +4487,8 @@ mod tests {
                 asks: (Some("ofcom"), 24, None),
                 ram_gib: 16,
                 bounds: true,
-                ahead: 32,
-                qcap: 48,
+                ahead: 8,
+                qcap: 24,
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
@@ -4491,8 +4497,8 @@ mod tests {
                 asks: (Some("ofcom"), 12, None),
                 ram_gib: 16,
                 bounds: true,
-                ahead: 32,
-                qcap: 48,
+                ahead: 8,
+                qcap: 24,
                 min_workers: 6,
                 exact_workers: Some(6),
                 budget: window,
@@ -4502,8 +4508,8 @@ mod tests {
                 asks: (None, 12, None),
                 ram_gib: 24,
                 bounds: true,
-                ahead: 32,
-                qcap: 48,
+                ahead: 8,
+                qcap: 24,
                 min_workers: 2,
                 exact_workers: None,
                 budget: window,
@@ -4512,8 +4518,8 @@ mod tests {
                 asks: (None, 4, None),
                 ram_gib: 32,
                 bounds: true,
-                ahead: 32,
-                qcap: 48,
+                ahead: 8,
+                qcap: 24,
                 min_workers: 2,
                 exact_workers: Some(2),
                 budget: 0,

@@ -483,13 +483,14 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md): all-six flash passes batch up to 20 consecutive frames per band with 64-pixel bit-sliced counters and overlapped Phase 1b execution.
 - [ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md): groups of frames count windows of up to 44 frames in bit slices, so video at 30 frames per second is analysed in groups where its width is a multiple of 64.
 - [ADR 0683](adr/0683-the-last-frames-of-a-batch-stay-in-planes.md): the code values of the last frames of an all-six batch stay in planes for the next batch, until a frame is measured alone.
+- [ADR 0684](adr/0684-the-queues-of-the-first-pass-hold-one-batch.md): 8 frames wait between the decoder and the first pass and 24 in front of its analysis, one batch and a few more; narrows ADR 0125, ADR 0573 and ADR 0642.
 - [ADR 0402](adr/0402-quantized-row-major-pattern-bounding-and-compaction.md): pattern bounding scans quantized `i16` row-major tiles with proven hitting-set sampling, descending-edge Boyer-Moore probing and single-pass compaction.
 - [ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md): whole-frame red-share cohorts certify lazily with bounded in-memory Level-2 verification while windowed WCAG stays eager, narrowed by ADR 0609 and ADR 0650.
 - [ADR 0609](adr/0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md): the red check leaves out the quick proof where the exact measurement reads at most four times as many frames
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
 - [ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md): the red check tells a rising red share of 8-bit BT.1886 video from the code values, without the light of the pixel.
 - [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials, narrowed by ADR 0678 and ADR 0685.
-- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0685 and ADR 0701
+- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0684, ADR 0685 and ADR 0701
 - [ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md): three replay workers that measure batches for two photometric models get equal pools on 24 to 30 threads, because smaller ones measure the models one after the other; narrows ADR 0404
 - [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md): Pass-1 pattern workers, replay concurrency, chunked scratch fan-out and idle-buffer release tighten the ADR 0404, ADR 0603, ADR 0642 and ADR 0651 limits for the second feature-film memory reduction, narrowed by ADR 0701, ADR 0711 and ADR 0712
 - [ADR 0701](adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): blocks from 128 KiB on get a mapping of their own under glibc, because an arena can refuse a larger one than its spare memory; narrows ADR 0642 and ADR 0685
@@ -742,7 +743,7 @@ The program:
   flashes in videos that can trigger seizures" wherever the name stands alone
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
   command analyses on one thread per processor, the core on one unless asked; narrowed by ADR 0200,
-  ADR 0385, ADR 0573, ADR 0580, ADR 0395 and ADR 0603
+  ADR 0385, ADR 0573, ADR 0580, ADR 0395, ADR 0603 and ADR 0684
 - [ADR 0580](adr/0580-an-analysis-is-set-up-in-one-call.md): an analysis gets its time range,
   threads and memory budgets when it is set up, in one call
 - [ADR 0581](adr/0581-an-error-leaves-its-cause-to-source.md): an error of the libraries leaves its
@@ -767,9 +768,9 @@ The program:
   ADR 0572, narrowed by ADR 0576
 - [ADR 0522](adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md): `--memory` takes a size in MB or
   GB, with the unit in the value; narrows ADR 0337 and ADR 0572
-- [ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md): unless the parallel schedule
-  grants the longer queue, the queue of decoded frames holds eight frames or 425 MB, whichever is
-  less, and at least one frame; narrows ADR 0125
+- [ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md): the queue of decoded
+  frames holds eight frames or 425 MB, whichever is less, and at least one frame; narrows ADR 0125, narrowed
+  by ADR 0684
 - [ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the memory
   estimates count a rule set once for each 10 degree field it measures on a stated screen; narrows
   ADR 0445, ADR 0572 and ADR 0590, narrowed by ADR 0576

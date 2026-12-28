@@ -32,6 +32,9 @@ and adds phase-boundary and idle-buffer release.
 Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): `M_MMAP_THRESHOLD` is
 128 KiB and `M_TRIM_THRESHOLD` is no longer set.
 
+Narrowed by [ADR 0684](0684-the-queues-of-the-first-pass-hold-one-batch.md): `FRAMES_AHEAD_LARGE` is gone, so the
+decoder is at most 8 frames ahead, and `PARALLEL_QUEUE_LARGE` is 24.
+
 ## Context and Problem Statement
 
 After the version 0.6.0 report and flash-map additions, checking the full two-hour 1080p *Dominion*

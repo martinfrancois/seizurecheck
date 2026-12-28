@@ -381,7 +381,10 @@ pub(crate) struct Flashing {
 #[derive(Clone, Debug)]
 pub(crate) struct RunStrengths {
     limit: StrengthLimit,
-    /// Per-pixel 4-byte packed strong-run frame `(strong_frame << 1) | after_pause`.
+    /// The pixels of a frame, until [`Self::release_pass1_buffers`].
+    pixels: usize,
+    /// Per-pixel 4-byte packed strong-run frame `(strong_frame << 1) | after_pause`. Empty while
+    /// `bs_active`, so that a tier holds its strengths once.
     pub(crate) strong: Vec<StrengthSlot>,
     /// Per-pixel luminance that the pixel's newest run started from.
     pub(crate) before: Vec<u32>,
@@ -591,6 +594,7 @@ impl RunStrengths {
     pub(crate) fn new(pixels: usize, limit: StrengthLimit) -> Self {
         Self {
             limit,
+            pixels,
             strong: vec![StrengthSlot::default(); pixels],
             before: vec![0; pixels],
             run_strong: vec![0; pixels.div_ceil(64)],
@@ -612,6 +616,7 @@ impl RunStrengths {
 
     /// Releases per-pixel run-strength planes once Pass 1 has finished counting all frames.
     pub(crate) fn release_pass1_buffers(&mut self) {
+        self.pixels = 0;
         self.strong = Vec::new();
         self.before = Vec::new();
         self.run_strong = Vec::new();
@@ -625,6 +630,7 @@ impl RunStrengths {
         if !self.bs_active {
             return;
         }
+        self.strong = vec![StrengthSlot::default(); self.pixels];
         let mut px_base = 0_usize;
         let mut blk_base = 0_usize;
         for band in &self.bs_bands {
@@ -641,20 +647,15 @@ impl RunStrengths {
                     | sblk.off[3]
                     | sblk.off[4]
                     | sblk.off[5];
-                if ep == 0 || any == 0 {
-                    let end = (start + 64).min(self.strong.len());
-                    self.strong[start..end].fill(StrengthSlot::default());
-                } else {
+                if ep != 0 && any != 0 {
                     let end = (start + 64).min(self.strong.len());
                     for bit in 0..(end - start) {
                         let off = extract_u6(&sblk.off, bit);
-                        self.strong[start + bit] = if off != 0 {
+                        if off != 0 {
                             let f = ep + off - 1;
                             let ap = ((sblk.after_pause >> bit) & 1) != 0;
-                            StrengthSlot((f << 1) | u32::from(ap))
-                        } else {
-                            StrengthSlot::default()
-                        };
+                            self.strong[start + bit] = StrengthSlot((f << 1) | u32::from(ap));
+                        }
                     }
                 }
             }
@@ -681,22 +682,23 @@ impl RunStrengths {
         let simple_sdr = allow_bs
             && self.limit.bright_state_share.is_none()
             && change_limit < u64::from(i32::MAX as u32);
+        // A tier whose bits hold the strengths passed this check when they took them over.
         let all_aligned = simple_sdr
-            && bands
-                .of(&self.strong)
-                .all(|chunk| !chunk.is_empty() && chunk.len().is_multiple_of(64));
+            && (self.bs_active
+                || bands
+                    .of(&self.strong)
+                    .all(|chunk| !chunk.is_empty() && chunk.len().is_multiple_of(64)));
         if !all_aligned {
             let (lim, dense) = self.split_bands_mut(bands);
             return (lim, dense.into_iter().map(All6TierBand::Dense).collect());
         }
-        let num_bands = bands.of(&self.strong).count();
-        if self.bs_bands.len() != num_bands {
-            self.bs_bands = bands
-                .of(&self.strong)
-                .map(|chunk| BitSlicedStrengthBand::new(chunk.len() / 64))
-                .collect();
-        }
         if !self.bs_active {
+            if self.bs_bands.len() != bands.of(&self.strong).count() {
+                self.bs_bands = bands
+                    .of(&self.strong)
+                    .map(|chunk| BitSlicedStrengthBand::new(chunk.len() / 64))
+                    .collect();
+            }
             // Hydrate `bs_bands` from dense `strong` / `run_strong` in case single-frame ran first.
             let mut px_base = 0_usize;
             let mut blk_base = 0_usize;
@@ -741,6 +743,7 @@ impl RunStrengths {
                 px_base += band.blocks.len() * 64;
             }
             self.bs_active = true;
+            self.strong = Vec::new();
         }
         let limit = self.limit;
         if same_origin_run {
@@ -755,8 +758,8 @@ impl RunStrengths {
                 .collect();
             return (limit, slices);
         }
-        if self.before.len() != self.strong.len() {
-            self.before.resize(self.strong.len(), 0);
+        if self.before.len() != self.pixels {
+            self.before.resize(self.pixels, 0);
         }
         let slices = self
             .bs_bands
@@ -3101,6 +3104,49 @@ mod tests {
                     ref_band.strong_masks_at(blk, !0_u64, !0_u64, target_f, target_wf),
                     "historical strong masks mismatch at target_f={target_f} blk={blk}"
                 );
+            }
+        }
+    }
+
+    /// A tier whose strengths are kept as bits holds no plane of them, and going to the bits and
+    /// back keeps every pixel's newest strong run, in every band.
+    #[test]
+    fn a_tier_holds_its_strengths_in_one_layout_at_a_time() {
+        const BANDS: usize = 3;
+        const PIXELS: usize = 256 * BANDS;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let bands = Bands::new(256 / crate::bands::BAND_ROWS);
+        for same_origin_run in [false, true] {
+            let mut strengths = RunStrengths::new(PIXELS, limit);
+            // Runs of frames 10 to 40, every third after a pause, and pixels without one.
+            for (pixel, slot) in strengths.strong.iter_mut().enumerate() {
+                if pixel % 5 != 0 {
+                    let frame = 10 + u32::try_from(pixel % 31).expect("a small number");
+                    *slot = StrengthSlot((frame << 1) | u32::from(pixel % 3 == 0));
+                }
+            }
+            let before = strengths.strong.clone();
+            for _ in 0..2 {
+                strengths.split_all6_bands_mut(&bands, 5, true, same_origin_run);
+                assert!(strengths.is_bs_active());
+                assert_eq!(
+                    strengths.strong.capacity(),
+                    0,
+                    "the bits hold the strengths"
+                );
+                // The next batch finds the tier in this layout.
+                let (_, split) = strengths.split_all6_bands_mut(&bands, 5, true, same_origin_run);
+                assert_eq!(split.len(), BANDS);
+                for band in &split {
+                    assert!(matches!(band, All6TierBand::BitSliced(..)));
+                }
+
+                strengths.ensure_dense_synced();
+                assert_eq!(strengths.strong, before);
             }
         }
     }

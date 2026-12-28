@@ -21,7 +21,8 @@ or updating `docs/performance-baseline.toml`.
    - non-red colour streams stay lazily certified ([ADR 0403](../adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md));
    - clean panning streams certify in `scan_q` without spurious pattern replay
      ([ADR 0402](../adr/0402-quantized-row-major-pattern-bounding-and-compaction.md));
-   - CLI high-core scheduling allocates large lookahead queues, bounded pattern workers,
+   - CLI high-core scheduling allocates a queue of one batch before the analysis
+     ([ADR 0684](../adr/0684-the-queues-of-the-first-pass-hold-one-batch.md)), bounded pattern workers,
      in-memory replay windows and concurrent replay workers (`cli_parallel_schedule` in
      `crates/seizurecheck-cli/src/run.rs`).
 

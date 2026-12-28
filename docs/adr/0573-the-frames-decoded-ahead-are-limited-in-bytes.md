@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The frames decoded ahead are limited in bytes
 
+Narrowed by [ADR 0684](0684-the-queues-of-the-first-pass-hold-one-batch.md): no pass gets a longer
+queue of decoded frames any more, so this limit holds for all of them. The second test below is now
+`more_frames_wait_for_the_analysis_where_they_fit`.
+
 ## Context and Problem Statement
 
 The decoder runs on a thread of its own and hands its frames to the analysis through a queue
