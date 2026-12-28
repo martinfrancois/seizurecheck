@@ -3015,13 +3015,13 @@ impl Analyzer {
                 .map_or(0, lazy_red_share::LazyRedShare::pending_stretch_count)
     }
 
-    /// Trims per-photometry replay spare buffers (`luminance.spares` and `lum_q_spares`) and
-    /// pooled map buffers to at most `max_spares` entries each.
+    /// Trims per-photometry replay spare buffers (`luminance.spares` and `lum_q_spares`) to at
+    /// most `max_spares` entries each. `map_pool` keeps its own capacity bound so concurrent
+    /// parallel replay workers sharing one pool do not evict warm maps mid-batch.
     pub(super) fn trim_replay_spares(&mut self, max_spares: usize) {
         for photo in &mut self.photometries {
             photo.trim_replay_spares(max_spares);
         }
-        self.map_pool.trim(max_spares);
     }
 
     /// Pre-scans `items` in parallel across `(frame, photometry)` tasks on `self.bands`, then
@@ -8253,5 +8253,40 @@ mod tests {
             "was_sampled=false job must never mark UnderCovered unverified"
         );
         let _ = TimeBase::new(1, 24);
+    }
+
+    #[test]
+    fn trim_replay_spares_preserves_shared_map_pool_entries() {
+        use super::{MapBufferPool, replay};
+        use crate::rule_set::RULE_SETS;
+        use std::sync::Arc;
+
+        let format = FrameFormat {
+            width: 64,
+            height: 64,
+            bit_depth: BitDepth::new(8).expect("8-bit"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).unwrap();
+        let cap = replay::SHARED_REPLAY_MAP_POOL_CAP;
+        assert_eq!(cap, 6);
+        let shared = Arc::new(MapBufferPool::with_cap(cap));
+        for _ in 0..8 {
+            shared.put_full(vec![crate::pattern::MapPixel::default(); 8], [0; 2]);
+            shared.put_compact(vec![crate::pattern::MapPixel::default(); 4]);
+        }
+        analyzer.map_pool = Arc::clone(&shared);
+        analyzer.trim_replay_spares(1);
+        assert_eq!(
+            shared.pooled_counts(),
+            (cap, cap),
+            "trim_replay_spares must not evict entries from the shared replay MapBufferPool"
+        );
     }
 }

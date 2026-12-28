@@ -35,6 +35,8 @@ pub(crate) use detector::{
 };
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;
+#[cfg(test)]
+pub(crate) use frame_map::MapPixel;
 pub(crate) use motion::MotionPeerDiverge;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use motion::WINDOW as MOTION_WINDOW;

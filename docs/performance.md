@@ -505,6 +505,29 @@ prove a gain on the film.
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
 
+##### Shared map pool in the replay
+
+Sharing one 6-entry `MapBufferPool` across concurrent parallel replay workers without mid-batch
+trimming ([ADR 0711](adr/0711-share-one-six-entry-map-buffer-pool-across-parallel-replay-workers.md))
+bounds idle `15.8` MiB (`16.6` MB) full-frame maps to 6 across all workers instead of 8 per worker.
+On the 580-second *Dominion* passage (all six rule sets, 24 threads on 16 reserved processors,
+musl + mimalloc 3.7.2, `MIMALLOC_ARENA_PURGE_MULT=0`, equal 8+8+8 replay pools, 4-frame batches,
+warmed alternating pairs on 2026-12-28 beside concurrent background load, so wall times are
+omitted; all 10 checks exited `1` with byte-identical JSON and HTML reports):
+
+| Memory limit and workers | Variant | Mean peak RSS (`VmHWM`) | Highest peak RSS | Replay sampled peak (mean / max) | CPU time (user / sys) | Minor faults (mean) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `--memory 20GB`, 3 x 4 (3 pairs) | Per-worker 8-entry pool | 4,731.2 MiB | 4,860.3 MiB | 4,616.0 / 4,702 MiB | 2,276.8 s (2,182.7 / 94.1) | 34.93 M |
+| `--memory 20GB`, 3 x 4 (3 pairs) | **Shared 6-entry pool** | **4,537.1 MiB** | **4,582.1 MiB** | **4,448.0 / 4,498 MiB** | 2,298.4 s (2,202.9 / 95.4) | 35.36 M |
+| `--memory 4.1GB`, 2 x 4 (2 pairs) | Per-worker 8-entry pool | 3,440.2 MiB | 3,467.5 MiB | 3,300.5 / 3,352 MiB | 2,345.9 s (2,261.8 / 84.1) | 26.43 M |
+| `--memory 4.1GB`, 2 x 4 (2 pairs) | **Shared 6-entry pool** | **3,397.3 MiB** | **3,447.6 MiB** | 3,311.5 / 3,401 MiB | 2,352.3 s (2,267.8 / 84.5) | 26.83 M |
+
+One `20GB` candidate run (`r2`) swapped out `88.5` MiB under concurrent machine load (`0` KiB swap
+on the other five `20GB` runs and on both `4.1GB` candidate runs; one `4.1GB` base run swapped out
+`362.5` MiB). Conservatively adding 100% of that `88.5` MiB swap back still gives `-164.6` MiB mean
+and `-278.2` MiB max at `20GB`, while minor faults rose by only `+0.43 M` (`+1.23%`) and CPU work
+changed by `+21.6 +/- 19.0` core-s (`+0.96% +/- 0.84%` SE; pairs `+57.3`, `+15.0`, `-7.5` core-s).
+
 #### Full Dominion before version 1.0.0
 
 **These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
@@ -4873,19 +4896,40 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Bound HD+ retention through the CLI byte budget (`recent_budget`) rather
     than shrinking the small-frame 256-picture cap.
 
-* **Sharing a single `MapBufferPool` (`MAX_POOLED = 8`) across parallel replay workers.**
+* **Sharing a single `MapBufferPool` (`MAX_POOLED = 8`) across parallel replay workers with
+  mid-batch trimming.**
   * *Tried:* Replaced per-worker `MapBufferPool`s in `replay_parallel` with one shared
-    `Arc<MapBufferPool>` (`MAX_POOLED = 8`) across concurrent replay workers.
+    `Arc<MapBufferPool>` (`MAX_POOLED = 8`) while leaving `self.map_pool.trim(max_spares)` active
+    inside `Analyzer::trim_replay_spares` (tested first on 2 workers with musl's allocator, and
+    later as `shmap8-trim` on 3 workers with 4-frame batches under mimalloc 3.7.2).
   * *Measured outcome:* On the 580-second multi-stretch *Dominion* passage (all six rule sets,
-    24 threads, musl), replay peak RSS fell to 3.42 GiB, but total user time regressed by `+70 s`
-    (`2,739.9 -> 2,809.9 s`, `+2.6%`) and minor faults rose to `43.51 M`. Restoring per-worker
-    `MapBufferPool` with 2 replay workers (16 pooled maps total vs 32 with 4 workers) recovered the
-    entire `+70 s` (`2,731.6 s` user, faster than the 4-worker base) while keeping replay peak RSS
-    at `3.34 to 3.41 GiB`.
-  * *Root cause:* Two concurrent replay workers racing on one 8-slot `MapBufferPool` caused lock
-    contention and pool misses that forced repeated 16.6 MiB `MapPixel` allocations and zeroing.
-  * *Revisit criteria:* Keep one `MapBufferPool` per replay worker (bounding total map memory by
-    capping `replay_worker_count` instead).
+    24 threads, musl), replay peak RSS fell to `3.42` GiB, but on 2 workers total user time
+    regressed by `+70 s` (`2,739.9 -> 2,809.9 s`, `+2.6%`) and minor faults rose to `43.51 M`;
+    restoring per-worker `MapBufferPool` with 2 replay workers recovered the entire `+70 s`
+    (`2,731.6 s` user) at `3.34` to `3.41` GiB. On 3 workers with mimalloc 3.7.2
+    (`MIMALLOC_ARENA_PURGE_MULT=0`), `shmap8-trim` cut peak RSS by `-290` to `-410` MiB but still
+    added `+1.68 M` (`+5.02%`) minor page faults and high replay-time variance.
+  * *Root cause:* Lock contention and pool misses forced repeated `15.8` MiB (`16.6` MB) `MapPixel`
+    allocations and zeroing, with mid-batch `self.map_pool.trim(max_spares)` from one worker's
+    batch boundary the likely driver of sibling map evictions. Removing mid-batch trimming from
+    `trim_replay_spares` and capping the shared pool at 6 entries
+    ([ADR 0711](adr/0711-share-one-six-entry-map-buffer-pool-across-parallel-replay-workers.md))
+    captured `-194` MiB mean (`-278` MiB max) at only `+1.23%` minor faults.
+  * *Revisit criteria:* Keep the shared 6-entry `MapBufferPool` without mid-batch trimming; never
+    re-enable per-batch `map_pool.trim` on a shared parallel-replay pool.
+
+* **Returning `PatternDetector::spare_map` to `MapBufferPool` after every replay frame (`nospare`).**
+  * *Tried:* Returned `PatternDetector::spare_map` (`16.6` MiB at 1080p) to `MapBufferPool` after
+    each frame instead of keeping one spare per active detector.
+  * *Measured outcome:* On the 580-second *Dominion* passage (all six rule sets, 24 threads,
+    mimalloc 3.7.2, `MIMALLOC_ARENA_PURGE_MULT=0`), three alternating pairs at `--memory 20GB`
+    showed `+1.4 +/- 65.1` MiB mean peak RSS (`-56.7` MiB max, below the 80 MiB bar); on top of
+    2-frame batches and the shared 6-entry map pool (`--memory 32GB`), `VmHWM` rose from `4,124.8`
+    MiB (`0` swap) to `4,186.0` MiB (`+61.2` MiB, `64.0` MiB swap).
+  * *Root cause:* Active detectors immediately re-acquire a map on the next frame, so returning
+    `spare_map` per frame only increases pool traffic without reducing live peak maps.
+  * *Revisit criteria:* Only revisit if detectors stay idle across stretches while keeping
+    `spare_map` allocated.
 
 * **Stripping `Integral` and `Cover` buffers in `P1B_SYNC_SCRATCH_FULL_CAP = 2`.**
   * *Tried:* Kept only 2 full `Scratch` entries in `P1B_SYNC_SCRATCH_POOL` and cleared `set`,

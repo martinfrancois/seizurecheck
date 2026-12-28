@@ -266,6 +266,21 @@ impl MapBufferPool {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .truncate(max_spares);
     }
+
+    #[cfg(test)]
+    pub(crate) fn pooled_counts(&self) -> (usize, usize) {
+        let full = self
+            .full
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        let compact = self
+            .compact
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        (full, compact)
+    }
 }
 
 /// Persistent per-group scratch buffers reused across frames during pattern replay and direct scans.
@@ -8155,5 +8170,16 @@ mod tests {
         const {
             assert!(MapBufferPool::MAX_POOLED <= 8);
         }
+    }
+
+    #[test]
+    fn map_buffer_pool_respects_cap() {
+        let capped = MapBufferPool::with_cap(6);
+        for _ in 0..8 {
+            capped.put_full(vec![MapPixel::default(); 8], [0; 2]);
+            capped.put_compact(vec![MapPixel::default(); 4]);
+        }
+        assert_eq!(capped.full.lock().unwrap().len(), 6);
+        assert_eq!(capped.compact.lock().unwrap().len(), 6);
     }
 }
