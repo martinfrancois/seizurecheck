@@ -4424,6 +4424,24 @@ mod tests {
         assert_eq!(super::expected_frames(&info, limited), None);
     }
 
+    #[test]
+    fn a_check_without_an_html_report_keeps_no_pictures_while_it_reads() {
+        let (format, info) = fixture_1080p25_info();
+        let keeps_pictures = |html| {
+            let mut check = whole_file(None, 24);
+            check.pictures = html;
+            let memory = Some(32_000_000_000);
+            let (analyzer, mut pictures, _) =
+                super::analyzer_for_with(&check, format, &info, true, 1, memory)
+                    .expect("analyzer builds");
+            assert!(analyzer.uses_bounds_pass());
+            pictures.capture_handle().is_some()
+        };
+
+        assert!(keeps_pictures(true));
+        assert!(!keeps_pictures(false));
+    }
+
     #[derive(Debug)]
     struct ScheduleExpect {
         /// The one rule set or `None` for all, the threads, and the second the time range ends at or

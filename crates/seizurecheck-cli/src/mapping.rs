@@ -1263,9 +1263,10 @@ fn photometric_model(model: PhotometricModel) -> report::PhotometricModel {
         PhotometricModel::Pq => (report::Curve::Pq, PQ_PEAK_CD_M2),
         PhotometricModel::Hlg => (report::Curve::Hlg, HLG_PEAK_CD_M2),
     };
-    let stated_gamma = match model {
-        PhotometricModel::PngGamma(gamma) => Some(gamma.scaled()),
-        _ => None,
+    let stated_gamma = if let PhotometricModel::PngGamma(gamma) = model {
+        Some(gamma.scaled())
+    } else {
+        None
     };
     report::PhotometricModel {
         curve,

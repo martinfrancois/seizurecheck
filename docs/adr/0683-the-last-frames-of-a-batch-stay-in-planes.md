@@ -48,6 +48,8 @@ batch that follows a batch changes nothing, and the code for single frames stays
 
 * Good, because a batch copies planes where it joined and split pixels, and writes the luminance of the kept
   frames once.
+* Good, because the check of ten one-minute passages of a film took 1.67% less processor time in the small parallel
+  pass ([the measurement](../performance.md#the-last-frames-of-a-batch-in-planes)). The full pass was not measured.
 * Neutral, because the first change of the form needs one more frame of code values, 6 MB at 1080p, which the
   history keeps and uses again.
 * Bad, because where single frames and batches take turns, the kept frames still change their form each time.
@@ -58,7 +60,8 @@ batch that follows a batch changes nothing, and the code for single frames stays
 `joined_planes_are_the_code_values_that_were_split` and
 `a_rewrite_keeps_numbers_and_shared_planes_and_reuses_the_old_ones` test the change of the form. The tests of
 `analysis::batch_all6` and `analysis::plain` compare batches with single frames and with a plain analysis. A
-reader that meets the wrong form stops with a panic, which these tests would show.
+reader that measures or keeps a frame stops with a panic when it meets the wrong form, which these tests would
+show. The plan of a batch for one rule set would only leave the frames to be measured alone.
 
 ## Pros and Cons of the Options
 

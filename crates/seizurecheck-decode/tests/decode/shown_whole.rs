@@ -2,8 +2,11 @@
 //! seizurecheck shows the file whole by other means. Why:
 //! `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
 
-use crate::{decoded, error_of};
+use std::path::Path;
+
 use seizurecheck_decode::DecodeError;
+
+use crate::{damage, decoded, error_of, fixture};
 
 /// GStreamer's `flvmux` pads the metadata with a string longer than FFmpeg's reader takes. The
 /// metadata parses whole and states the size of the file, which the file has.
@@ -50,6 +53,43 @@ fn same_length_damage_to_the_last_flv_tag_is_refused() {
         assert_eq!(
             message,
             format!("the FLV tag at byte {at} extends beyond the file")
+        );
+    }
+}
+
+/// The first tag of `h264.flv` starts at byte 13, after 4 bytes for the size of the tag before it.
+/// The second goes from byte 187 to byte 246, and 4 bytes for its size follow.
+#[test]
+fn an_flv_file_whose_tags_disagree_with_their_sizes_is_refused() {
+    let whole = std::fs::read(fixture("h264.flv")).expect("the fixture reads");
+    let changed = |at: usize| {
+        let mut bytes = whole.clone();
+        bytes[at] ^= 1;
+        bytes
+    };
+    for (name, bytes, message) in [
+        (
+            "first-size",
+            changed(12),
+            "the FLV first previous-tag size is not zero",
+        ),
+        (
+            "size-after-a-tag",
+            changed(249),
+            "the FLV tag at byte 187 disagrees with its following previous-tag size",
+        ),
+        (
+            "cut-header",
+            [whole.as_slice(), &[9, 0, 0]].concat(),
+            "the FLV tag at byte 1623 has an incomplete header",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flv-{name}.flv"));
+        std::fs::write(&path, bytes).expect("the copy is written");
+        assert_eq!(
+            damage(path.to_str().expect("the path is UTF-8")),
+            message,
+            "{name}"
         );
     }
 }

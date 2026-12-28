@@ -66,7 +66,7 @@ proofs of concept.
 
 ### Confirmation
 
-`mise.toml` pins `npm:@fission-ai/openspec`, and `ci/check.sh` runs `openspec validate --all
+`ci/npm/package.json` pins `@fission-ai/openspec`, and `ci/check.sh` runs `openspec validate --all
 --strict`.
 
 ## Pros and Cons of the Options

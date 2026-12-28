@@ -928,6 +928,12 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
     assert_eq!(warning["area"]["share"], 0.5);
     assert_eq!(warning["area"]["limit"], 0.25);
     assert!(html.contains("Extended flashing, 0:0"), "{html}");
+    assert!(
+        html.contains(
+            "fixing-a-failure.md#extended-flashing\">How to fix it: extended flashing</a>"
+        ),
+        "{html}"
+    );
     let (span, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: ");
     assert!(span.starts_with("0:0"), "{summary}");
     assert!(
@@ -936,6 +942,32 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
         ),
         "{summary}"
     );
+}
+
+#[test]
+fn extended_flashing_on_a_small_area_gives_its_area_below_the_area_limit() {
+    let directory = scratch("extended_flashing_on_a_small_area_gives_its_area_below_the_area");
+    // 46 of 2,304 pixels, 2% of the frame, change at each frame, 15 times a second for more than
+    // 6 s. That is over the count limit and far below the area limit.
+    let small = whole(BLACK).with_rectangle((0, 0, 23, 2), WHITE);
+    let video = flashes(
+        &directory,
+        "small.apng",
+        (&whole(BLACK), &small),
+        15,
+        91,
+        30,
+    );
+
+    let (code, report, _, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
+
+    assert_eq!(code, Some(0), "{summary}");
+    let warning = &rule_set(&report, "itu-r-bt1702")["warnings"][0];
+    assert_eq!(warning["kind"], "extended_flashing");
+    assert_eq!(warning["area"]["share"], 46.0 / 2304.0);
+    assert_eq!(warning["area"]["limit"], 0.25);
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: ");
+    assert!(words.contains("on 2% of the frame"), "{summary}");
 }
 
 #[test]

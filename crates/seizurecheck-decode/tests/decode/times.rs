@@ -470,6 +470,8 @@ fn an_mpeg_elementary_stream_states_the_frame_rate_of_its_sequence_header() {
         ("mpeg1-at-24000-over-1001.m1v", 24_000, 1001),
         ("mpeg2.m2v", 25, 1),
         ("mpeg2-at-24000-over-1001.m2v", 24_000, 1001),
+        // It is at 30, but FFmpeg finds no sequence header when it opens the stream.
+        ("mpeg1-at-30-cut-before-a-long-group.m1v", 25, 1),
     ] {
         assert_eq!(
             open(name, &once()).info().frame_rate,

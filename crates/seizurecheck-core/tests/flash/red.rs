@@ -326,9 +326,10 @@ fn transitions_into_red_that_are_never_left_by_a_transition_are_one_run() {
     // change between them counts, 15 red transitions a second.
     let colours = repeated(&[CYAN, RED, NEARLY_RED, NEARLY_RED], 12);
     assert_eq!(
-        Video::full_frame(THIRTY, colours).verdicts(),
+        Video::full_frame(THIRTY, colours.clone()).verdicts(),
         ONLY_THE_PROPOSAL_PASSES
     );
+    assert_eq!(gradual_kinds(THIRTY, colours), [Red]);
 }
 
 // The area.

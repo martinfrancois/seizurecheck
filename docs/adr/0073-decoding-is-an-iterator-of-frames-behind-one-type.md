@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Decoding is an iterator of frames behind one type
 
+Narrowed by [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md):
+the command also has unsafe code, in `crates/seizurecheck-cli/src/memory.rs`, for its calls to the
+allocator of the C library.
+
 ## Context and Problem Statement
 
 [ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md) asks for FFmpeg behind a small
@@ -49,7 +53,7 @@ no type of FFmpeg in it.
 * `DecodeError` names the file position, as a frame number and the byte offset of the last
   packet read. Every variant means that the file was not analysed, which the command maps to
   exit code 2 ([ADR 0027](0027-command-defaults-exit-codes-and-report.md)).
-* All unsafe code is in the module `ffi` and its child `log`. The workspace denies unsafe code,
+* All unsafe code is in the module `ffi` and its children. The workspace denies unsafe code,
   and only that module allows it.
 
 ### Consequences

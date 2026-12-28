@@ -161,7 +161,7 @@ every heading as well, so keep the line short and update it when a section's hea
     ([ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md));
   - the "not yet" list of what seizurecheck does not do
     ([ADR 0026](../adr/0026-version-1-scope-files-in-verdicts-out.md));
-  - in Status, link the published release and give the scope and results of the native comparison ([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md));
+  - in Status, link the latest release and give the scope and results of the native comparison ([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md));
   - the broadcast evidence in the terms of
     [ADR 0347](../adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)
     and [ADR 0345](../adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
@@ -292,5 +292,8 @@ Nothing in the README may itself be a seizure risk:
   [Documentation and writing](documentation-and-writing.md#keep-the-docs-true) says.
 - A change of the build steps or their tools: run the installation guide's source-build commands
   in a clean container and record the result in the pull request.
-- A new release: check the download links, checksums, platform list and version. Link each
-  archive of the new version before changing the install commands.
+- A new archive name or release target: the archives under
+  [Install from a release archive](../installation.md#install-from-a-release-archive). The Status
+  section of the README and that guide link the latest release instead of a numbered one, so a new
+  release changes neither link. `the_installation_guide_names_an_archive_for_every_release_target`
+  in `xtask/src/dist.rs` checks the names and the links.

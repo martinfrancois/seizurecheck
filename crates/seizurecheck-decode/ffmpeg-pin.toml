@@ -1,11 +1,12 @@
 # The decode-only FFmpeg build that seizurecheck-decode links, one archive per platform.
 # `cargo xtask fetch-ffmpeg` reads this file, downloads the archive for the machine it runs on,
-# checks it against the digest below and unpacks it. Nothing else names the release.
+# checks it against the digest below and unpacks it. README.md and docs/what-it-reads.md link the
+# release too, and a test in xtask/src/dist.rs compares them with this file.
 #
 # In the address, {release} and {target} stand for the tag and the name of an archive: a Rust
 # target, with "-crt-static" added for the Windows build with the static C runtime. The digests
 # are the SHA3-256 lines of the release's checksums.txt. To move to another release, change the
-# tag and replace every digest: docs/agents/dependencies.md has the steps.
+# tag here and in those two pages and replace every digest: docs/agents/dependencies.md has the steps.
 #
 # `cargo xtask fetch-ffmpeg` takes the archive of the machine it runs on, for the checks.
 # `cargo xtask dist` takes the musl archives for Linux and the static C runtime for Windows, for

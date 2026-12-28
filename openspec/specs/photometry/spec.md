@@ -377,8 +377,8 @@ the one the photometric model measures.
 
 #### Scenario: An HDR frame
 
-- **WHEN** a frame with the PQ or the HLG transfer function is given to a measurement with any of
-  the four SDR models
+- **WHEN** a frame with the PQ or the HLG transfer function is given to a measurement with any
+  SDR model
 - **THEN** the frame is refused
 
 #### Scenario: A PQ frame of Y'CbCr

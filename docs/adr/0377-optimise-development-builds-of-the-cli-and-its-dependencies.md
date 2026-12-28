@@ -41,8 +41,10 @@ its pattern test both keep level three.
 
 * Good, because the compiler can optimise the CLI, report writers and worker
   scheduling code that the tests exercise. The debug checks still run.
-* Bad, because a fresh debug build also pays to optimise maintenance tools such
-  as `xtask`.
+* Bad, because a fresh debug build also pays to optimise maintenance tools.
+  `xtask` is left out since
+  [pull request 652](https://github.com/martinfrancois/seizurecheck/pull/652),
+  which keeps it at level zero.
 
 ### Confirmation
 

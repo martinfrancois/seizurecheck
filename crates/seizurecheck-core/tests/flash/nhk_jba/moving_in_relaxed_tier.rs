@@ -222,6 +222,18 @@ fn a_moving_flash_uses_the_tier_for_two_seconds_and_not_a_frame_more() {
 }
 
 #[test]
+fn a_moving_flash_that_is_too_fast_and_too_long_fails_once_for_more_than_six_changes() {
+    // A change at every second frame, 15 in a second, is over the ten of the tier. Up to frame 60
+    // the flash lasts less than two seconds, and up to frame 90 longer.
+    let fast = |last: u32| {
+        let changes: Vec<u32> = (2..=last).step_by(2).collect();
+        result(&flashing(THIRTY, &changes, GENTLE_DARK, GENTLE_BRIGHT))
+    };
+    assert_eq!(found_in(&fast(60)), Moving::Over(10));
+    assert_eq!(found_in(&fast(90)), Moving::Over(6));
+}
+
+#[test]
 fn a_flash_that_stands_still_and_then_moves_uses_the_tier_once() {
     // Still for 45 frames, then on its way: 1.5 seconds each, and 2.9 seconds
     // of flashing together.

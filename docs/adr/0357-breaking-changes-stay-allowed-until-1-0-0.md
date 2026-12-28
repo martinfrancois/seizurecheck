@@ -95,8 +95,8 @@ earlier format.
 `release-please-config.json` has `"bump-minor-pre-major": true`. `docs/agents/default-workflow.md`,
 section "Before version 1.0.0", states the rule and how to mark a breaking change, and
 `docs/releasing.md` says how the release pull request is checked for it. The README's Status
-section says that 0.x may break at every minor release. The test
-`refuses_a_previous_file_of_another_format` in `xtask/src/results.rs` still holds.
+section said that 0.x may break at every minor release, and since 1.0.0 it says what needs a major
+version. The test `refuses_a_previous_file_of_another_format` in `xtask/src/results.rs` still holds.
 
 ## Pros and Cons of the Options
 

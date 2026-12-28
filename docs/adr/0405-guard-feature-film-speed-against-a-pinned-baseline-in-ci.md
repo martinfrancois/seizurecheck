@@ -113,7 +113,7 @@ for contributors and avoiding merge queues.
    - Limits: `<= 105%` (+5%) for `film_speed "all six"`, `<= 115%` (+15%, inside the 24.0% margin
      to 15m00s) for `film_speed "Ofcom"`, and ADR 0127's `<= 125%` for the 10 existing
      microbenchmarks.
-   - `.github/workflows/benchmark.yml` runs on a single `ubuntu-24.04` runner (never touching the
+   - `.github/workflows/benchmark.yml` runs on a single Linux runner (never touching the
      scarce macOS pool) for core/testgen/benchmark/toolchain pull requests, pushes to `main`, a
      nightly schedule and manual dispatch. Concurrency groups cancel superseded PR runs and
      superseded `main` push runs so rapid merges never congest the pipeline while still checking

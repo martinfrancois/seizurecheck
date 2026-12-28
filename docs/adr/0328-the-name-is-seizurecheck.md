@@ -62,7 +62,8 @@ earlier name: no alias, no second command and no shim, since nothing was release
 
 ### Confirmation
 
-A case-insensitive search of the tree for the earlier name finds nothing. The crates' package names,
+A case-insensitive search of the tree for the earlier name finds only history: the changelog and
+dated documents. The crates' package names,
 the binary and the README heading use `seizurecheck`.
 
 ## Pros and Cons of the Options

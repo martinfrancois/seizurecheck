@@ -766,8 +766,6 @@ frame under ADR 0274. ADR 0269 records the geometric interpretation, not semanti
   frame at 30 fps, with a 60-frame or 90-frame cycle
 - **THEN** the qualified 150-frame and 225-frame fixtures respectively MUST fail all four
   pattern rule sets
-- **AND** this qualification MUST NOT be presented as resolving the four-second limitation
-  tracked by issue 137
 
 ### Requirement: Pattern range context includes finite turn retention
 

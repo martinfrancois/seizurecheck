@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A stated viewing condition is a screen in millimetres seen head-on
 
+Narrowed by [ADR 0444](0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md): each side
+of a window is rounded up, not down, and the limit is a share of the field's own area.
+
 Narrowed by [ADR 0445](0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md):
 on a stated screen the Trace proposal also measures a rectangle as tall as the 10 degree circle
 and of its area, standing up and lying down, and a frame fails when it fails in any of its

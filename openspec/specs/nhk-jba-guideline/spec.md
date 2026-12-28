@@ -457,13 +457,12 @@ reading for HDR content lists it as `hdr-reading-for-pq-and-hlg-content`.
 - **AND** with the pixel at (131, 767, 803), 13,107,202 units, it passes without one; no 10-bit
   HLG colour is exactly 200 cd/m2
 
-#### Scenario: A bright pixel outside a time range and its margins
+#### Scenario: A bright pixel long before a time range
 
 - **WHEN** a PQ video shows a pixel at code value 940 in its first second only and the flashing
-  between code values 561 and 571 from 8 s on, and the analysis is limited to a range from 8 s,
-  whose margin before starts after that second
-- **THEN** the rule set passes with a warning
-- **AND** the analysis of the whole video passes without one
+  between code values 561 and 571 from 8 s on, and the analysis is limited to a range from 8 s
+- **THEN** the rule set passes without a warning, as it does for the whole video, because the
+  analysis reads from the first frame
 
 #### Scenario: A change that ends above 200 cd/m2
 

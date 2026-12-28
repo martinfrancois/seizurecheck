@@ -362,6 +362,39 @@ fn fields_on_both_displays_keep_each_failure_on_its_own_display() {
     assert!(RuleSetResult::measured_both_ways(frames, unnamed).is_err());
 }
 
+#[test]
+fn a_report_refuses_a_failure_without_its_display_or_on_one_the_entry_does_not_list() {
+    let mut stated = passing(support::wcag());
+    stated.photometric_model.curve = Curve::Gamma28;
+    let entry = RuleSetResult::measured_on_displays(stated, vec![support::wcag()]).unwrap();
+    let named = entry.failures[0].measured_with;
+    assert_eq!(named, Some(support::wcag().photometric_model));
+    let unlisted = PhotometricModel {
+        curve: Curve::Gamma22,
+        ..support::wcag().photometric_model
+    };
+
+    for (display, consistent) in [(named, true), (None, false), (Some(unlisted), false)] {
+        let mut entry = entry.clone();
+        entry.failures[0].measured_with = display;
+        let report = Report::new(
+            "0.1.0",
+            support::input(),
+            support::video(),
+            support::default_viewing_condition(),
+            Vec::new(),
+            vec![entry],
+        );
+        match report {
+            Ok(_) => assert!(consistent, "{display:?}"),
+            Err(error) => {
+                assert!(!consistent, "{display:?}: {error}");
+                assert!(matches!(error, ReportError::Displays { .. }), "{error:?}");
+            }
+        }
+    }
+}
+
 /// Fields measured on a display the frames were not measured on do not combine with them.
 #[test]
 fn fields_measured_on_a_display_the_frames_do_not_list_do_not_combine() {

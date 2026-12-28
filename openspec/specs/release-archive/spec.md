@@ -41,10 +41,10 @@ once to the end of the notes of the release before it publishes it.
 - **THEN** the paragraph MUST link `https://example.org/releases/v1.2.3-4` and
   `https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html`
 
-#### Scenario: The publish step runs again
+#### Scenario: The publish job runs again
 
-- **WHEN** the notes of the release already hold the paragraph
-- **THEN** the workflow MUST leave them as they are
+- **WHEN** the publish job runs again for a release that is published already
+- **THEN** it MUST stop before it changes the notes or a file of the release
 
 ### Requirement: An archive carries the notices of the code in the program
 

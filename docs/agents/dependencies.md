@@ -185,9 +185,10 @@ lists the commands to repeat if a clean fails.
 `seizurecheck-decode` links a decode-only static build of FFmpeg. The build is a release of
 [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static), with one archive
 per platform. `crates/seizurecheck-decode/ffmpeg-pin.toml` names the release and the SHA3-256 digest of
-each archive, and nothing else in the repository names them. It lists the archives CI uses, one per
-platform, and the ones the release archives link: musl for Linux and the static C runtime for
-Windows.
+each archive. It lists the archives CI uses, one per platform, and the ones the release archives
+link: musl for Linux and the static C runtime for Windows. Two pages link the release too:
+`README.md` for FFmpeg's source and `docs/what-it-reads.md` for the list of what the build holds. The
+test `the_pages_link_the_ffmpeg_build_of_the_pin` in `xtask/src/dist.rs` compares them with the pin.
 
 ```sh
 cargo xtask fetch-ffmpeg
@@ -230,7 +231,8 @@ follow:
    published without attestations. The reasons are in
    [ADR 0543](../adr/0543-moving-the-ffmpeg-pin-verifies-where-the-archives-were-built.md).
 2. Copy the `SHA3-256` value of each archive that `ffmpeg-pin.toml` lists from that verified
-   `checksums.txt` into the pin.
+   `checksums.txt` into the pin. Change the links in `README.md` and `docs/what-it-reads.md` to the
+   new release.
 3. Run `ci/run`. It downloads the new archive and removes the build output of `ffmpeg-sys-next`,
    which Cargo would otherwise reuse.
 4. Read the result of the test `every_fixture_decodes_to_its_pinned_digest`. A digest that changed

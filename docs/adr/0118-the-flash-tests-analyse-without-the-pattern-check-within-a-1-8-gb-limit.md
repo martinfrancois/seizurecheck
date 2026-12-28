@@ -20,6 +20,10 @@ pattern scan, and 63 for each rule set, for the frame of each pixel's last trans
 record says 50 and 60, so an analysis of one of Trace's broadcast videos comes to 896 MB, not
 850 MB, and two still fit under 1.8 GB.
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md):
+the estimate grew with the count between turning points. An analysis of one of Trace's broadcast
+videos now comes to 1,875 MB, so it runs alone.
+
 ## Context and Problem Statement
 
 [ADR 0089](0089-the-flash-tests-analyse-within-a-memory-limit.md) let the analyses of the flash

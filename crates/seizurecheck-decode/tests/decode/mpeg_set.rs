@@ -7,6 +7,8 @@
 //!
 //! `tests/fixtures/generate.sh` says how each file is made.
 
+use std::path::Path;
+
 use crate::{damage, error_of, fixture, frames, not_read, once};
 use seizurecheck_decode::{DecodeError, Position, VideoFile};
 
@@ -161,6 +163,25 @@ fn a_picture_cut_short_is_damage() {
         damage("damaged-last-slice-missing.m1v"),
         "Invalid data found when processing input"
     );
+}
+
+#[test]
+fn an_mpeg_1_stream_that_stops_inside_the_slice_of_its_last_picture_is_damaged() {
+    // Unlike an MPEG-2 recording, whose last picture is left out where it stops inside it. The
+    // last slice goes from byte 2110 to the end, byte 2360.
+    let whole = std::fs::read(fixture("mpeg1-at-24000-over-1001.m1v")).expect("the fixture reads");
+    for (length, message) in [
+        (2120, "mpeg1video: ac-tex damaged at 0 1"),
+        (2352, "mpeg1video: end mismatch left=-1 0 at 0 2"),
+    ] {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mpeg1-cut-{length}.m1v"));
+        std::fs::write(&path, &whole[..length]).expect("the copy is written");
+        assert_eq!(
+            damage(path.to_str().expect("the path is UTF-8")),
+            message,
+            "cut to {length} bytes"
+        );
+    }
 }
 
 #[test]

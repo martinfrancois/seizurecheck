@@ -6,8 +6,7 @@ If you believe you've found a security issue in seizurecheck, report it privatel
 
 | Version | Supported |
 | --- | --- |
-| `main` | Yes, until the first release |
-| The latest release | Yes, once releases exist |
+| The latest release | Yes |
 | Any older release | No |
 
 ## Reporting a vulnerability

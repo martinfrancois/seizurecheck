@@ -26,7 +26,7 @@ timestamps, and whether the file is an animated image.
 #### Scenario: A file that does not exist or is no video
 
 - **WHEN** a missing file, an empty file or a text file is opened
-- **THEN** opening fails with an error that names the path
+- **THEN** opening fails with an error, and the reason the command prints names the path
 
 ### Requirement: What the file states about itself
 
@@ -271,7 +271,7 @@ transfer tag its frames carry. ADR 0346 records this interpretation.
 
 - **WHEN** an animated PNG whose only colour chunk is a `gAMA` chunk of four bytes with the
   value 45,455, before its picture data, is analysed
-- **THEN** the report names the transfer function `bt470m`
+- **THEN** the report names the transfer function `png-gamma-0.45455`
 
 ### Requirement: Missing colour tags
 
@@ -1336,8 +1336,9 @@ packet's place in the file when the container gives one. Why:
 
 - **WHEN** the first slice of a picture holds a coefficient escape with the level 0 whose bits
   form the start code of a second slice, which FFmpeg reads as coefficients
-- **THEN** decoding ends with an error that says FFmpeg did not find the start codes seizurecheck
-  read in a packet, at the byte of that packet and before a frame of it is yielded
+- **THEN** decoding ends with an error that calls the file damaged, at the byte of that packet
+  and before a frame of it is yielded, because FFmpeg refuses the level 0 before the start codes
+  are compared
 
 #### Scenario: A stream FFmpeg and the decoder read alike
 
@@ -1727,8 +1728,8 @@ unit otherwise than the reader beside a made-up set. Why: ADRs 0192, 0340, 0614.
 
 - **WHEN** `unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov`, whose first frame has
   no sets and whose second frame brings sets that describe no colours, is decoded
-- **THEN** decoding ends after 1 frame with an error that it does not read the video, which names
-  the full range and BT.709 of the made-up set and no description
+- **THEN** decoding ends before a frame is yielded, with an error that it does not read the
+  video, which names the full range and BT.709 of the made-up set and no description
 
 #### Scenario: A unit FFmpeg reads otherwise than the reader
 

@@ -16,6 +16,7 @@ updates the setting's row here in the same pull request.
 | General, Pull Requests | Squash merge commit message: pull request title and description | The commit's subject is the pull request title, which follows Conventional Commits and which release-please reads, and its body is the description |
 | General, Pull Requests | "Always suggest updating pull request branches" on | The ruleset requires a branch that is up to date with `main`, and this shows the button that updates it |
 | General, Pull Requests | "Allow auto-merge" on | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) allows auto-merge, because the ruleset holds it until the checks pass. An agent arms it only when it may merge ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)) |
+| General, Pull Requests | "Automatically delete head branches" on | GitHub deletes the branch of a merged pull request. For a branch in a fork the fork's own setting counts. An open pull request that has the deleted branch as its base gets the base of the merged one instead |
 | Rules, Rulesets | "Required merge checks" on the default branch | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) has every rule. Its three required checks are the names the job `check` of `ci.yml` gets from its matrix, so renaming the job or a matrix entry needs the same change in the ruleset. The jobs `Part <n> on <os>` are not required: `Check on <os>` passes only when each of them passed ([ADR 0373](../adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md)). When only Markdown changed, `Check on macos-15` and `Check on windows-2025` pass without a part ([ADR 0464](../adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md)). On a draft the same two fail ([ADR 0470](../adr/0470-a-draft-pull-request-is-checked-on-linux-only.md)). When a release changes only the version and the changelog, all three pass without a part ([ADR 0471](../adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)) |
 | Rules, Rulesets | "Protect version tags" on `refs/tags/v*`: no update, no deletion, nobody exempt, creation allowed | release-please creates the tag with the draft release. The tag of a published release never moves ([ADR 0541](../adr/0541-a-published-release-and-its-tag-never-change.md)), and the HTML report links the decision records at it |
 | General, Releases | Release immutability on | `release.yml` fills a draft, publishes it once and fails when the published release is not immutable ([ADR 0541](../adr/0541-a-published-release-and-its-tag-never-change.md)). GitHub does not report v0.2.0 and v0.2.1 as immutable, so their files are not locked |
@@ -33,6 +34,14 @@ updates the setting's row here in the same pull request.
 
 Wiki and projects are off. Nothing in the repository uses them.
 
+Repository admins can bypass "Required merge checks". [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)
+allows that only when a runner outage blocks a merge, with the reason in the pull request.
+
+The same ruleset has `require_extra_approval_for_unattributed_changes` on, which is GitHub's
+default. It asks for one more approval on a pull request that Copilot opens and that is not
+attributed to a person. [It has no effect while the ruleset requires no approval](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#additional-approval-for-unattributed-copilot-pull-requests),
+as here. No decision record covers it.
+
 The ruleset has no merge queue. GitHub offers one only to repositories that an organization owns,
 and martinfrancois's personal account owns this one
 ([ADR 0417](../adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md)).
@@ -46,11 +55,13 @@ repo=martinfrancois/seizurecheck
 gh api "repos/$repo" --jq '{visibility, default_branch, has_issues, has_discussions, has_wiki,
   has_projects, allow_merge_commit, allow_squash_merge, allow_rebase_merge,
   squash_merge_commit_title, squash_merge_commit_message, allow_update_branch, allow_auto_merge,
+  delete_branch_on_merge,
   secret_scanning: .security_and_analysis.secret_scanning.status,
   push_protection: .security_and_analysis.secret_scanning_push_protection.status, description,
   homepage}'
 # visibility "public", default_branch "main", has_issues and has_discussions true, has_wiki,
-# has_projects and allow_merge_commit false, the other allow_ keys true, "PR_TITLE", "PR_BODY",
+# has_projects and allow_merge_commit false, the other allow_ keys and
+# delete_branch_on_merge true, "PR_TITLE", "PR_BODY",
 # secret_scanning and push_protection "enabled", the description of ADR 0328, and
 # homepage "https://seizurecheck.com"
 curl -sI https://seizurecheck.com/any/path | grep -i -E '^(HTTP|location)'
@@ -60,7 +71,7 @@ gh api graphql -f query='{repository(owner: "martinfrancois", name: "seizurechec
 # Ideas
 gh api "repos/$repo/rulesets/$(gh api "repos/$repo/rulesets" \
   --jq '.[] | select(.name == "Required merge checks") | .id')"
-# the ruleset of ADR 0295
+# the ruleset of ADR 0295, and require_extra_approval_for_unattributed_changes true
 gh api "repos/$repo/rulesets/$(gh api "repos/$repo/rulesets" \
   --jq '.[] | select(.name == "Protect version tags") | .id')" \
   --jq '{enforcement, include: .conditions.ref_name.include, rules: [.rules[].type], bypass_actors}'

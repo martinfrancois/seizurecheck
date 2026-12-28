@@ -1089,6 +1089,7 @@ fn an_hdr_frame_is_refused_by_every_sdr_model() {
             PhotometricModel::OfcomTable,
             PhotometricModel::Gamma22,
             PhotometricModel::Gamma28,
+            PhotometricModel::PngGamma(png_gamma(55_556)),
         ] {
             assert_eq!(
                 full_range(model).measure_frame(&frame, &mut planes),

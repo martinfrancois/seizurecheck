@@ -94,8 +94,9 @@ and one verdict per rule set.
 The tests of `crates/seizurecheck-cli/tests/findings.rs` run the command on a pass through the tier,
 on a failure of each tier limit and of scene changes, on a stationary pattern and on a short
 pattern.
-`the_command_offers_every_rule_set` and `failures_of_one_kind_that_overlap_split_the_count_line`
-are in `crates/seizurecheck-cli/src/mapping.rs`, and
+`the_command_offers_every_rule_set` is in `crates/seizurecheck-cli/src/mapping.rs`,
+`failures_of_one_kind_that_overlap_split_the_count_line` is in
+`crates/seizurecheck-cli/tests/findings.rs`, and
 `refuses_a_limit_that_does_not_fit_the_kind_of_failure` is in
 `crates/seizurecheck-report/tests/json.rs`.
 

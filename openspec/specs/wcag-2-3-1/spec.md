@@ -402,7 +402,7 @@ the sampled reading.
 
 #### Scenario: Concurrent area in opposite phases
 
-- **WHEN** two coarse 144-pixel patches in an 850-pixel viewing window undergo seven synchronous
+- **WHEN** two coarse 144-pixel patches in a viewing field of 872 pixels undergo seven synchronous
   qualifying excursions within a second in either relative phase
 - **THEN** their 288 pixels qualify together
 
@@ -421,14 +421,14 @@ its counting second. See ADR 0282.
 
 #### Scenario: Separate small bursts
 
-- **WHEN** adjacent 12 by 12 patches in a 34 by 25 field change seven times each at 120 fps,
-  first one patch and then the other, with an immediate handoff or 56 still pictures between them
+- **WHEN** adjacent 12 by 12 patches in a field of 34.1 by 25.6 pixels change seven times each
+  at 120 fps, first one patch and then the other, with an immediate handoff or 56 still pictures between them
 - **THEN** the patches pass the area check
 
 #### Scenario: Concurrent patches change in opposite directions
 
 - **WHEN** the same two coarse patches make seven qualifying changes together in opposite directions
-- **THEN** their 288 pixels exceed a quarter of the 850-pixel field and the analyzer reports a failure
+- **THEN** their 288 pixels exceed a quarter of the 872-pixel field and the analyzer reports a failure
 
 #### Scenario: Exactly a quarter
 
@@ -460,8 +460,8 @@ nothing in a second one. This interprets Notes 2 and 3 of the threshold definiti
 - **WHEN** the full field moves at 120 fps from sRGB (255,0,0) to (255,60,225), 0.2074 away, and
   back in legs of 16 frames, with green rising early and blue late and every comparison within
   66 ms below 0.2
-- **THEN** WCAG fails for red flashing alone, and the other four rule sets without a relaxed
-  tier pass
+- **THEN** WCAG, ITU-R, Ofcom and ISO fail for red flashing alone, NHK/JBA fails for red
+  flashing too, and the Trace Center 2024 proposal passes
 
 #### Scenario: Adjacent blue codes at the distance limit on the curved path
 
@@ -508,11 +508,11 @@ nothing in a second one. This interprets Notes 2 and 3 of the threshold definiti
 
 #### Scenario: A colour between red and cyan that is held longer than 66 ms
 
-- **WHEN** a video at 30 fps repeats cyan, the red primary and two frames of (204,78,78), which
-  is 0.1115 from the red primary and no saturated red
+- **WHEN** a video at 30 fps repeats (25,134,134), a cyan, the red primary and two frames of
+  (204,78,78), which is 0.1115 from the red primary and no saturated red
 - **THEN** WCAG fails for red flashing, because the red is a peak of the share and the cyan the
   next valley
-- **AND** the other four rule sets without a relaxed tier pass
+- **AND** ITU-R, Ofcom, ISO and NHK/JBA fail for it too, and the Trace Center 2024 proposal passes
 
 #### Scenario: A frame without light
 

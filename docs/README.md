@@ -221,7 +221,7 @@ How gaps in the standards are filled:
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override, narrowed by ADR 0370
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
   stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367,
-  ADR 0369, ADR 0445 and ADR 0590
+  ADR 0369, ADR 0444, ADR 0445 and ADR 0590
 - [ADR 0590](adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md):
   `--distance` can be a range; patterns are checked from every distance in it, and the flash windows
   of WCAG and the Trace proposal are measured from its two ends; narrows ADR 0070, narrowed by
@@ -229,7 +229,7 @@ How gaps in the standards are filled:
 - [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
   on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
   display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows
-  ADR 0049 and ADR 0070; narrowed by ADR 0445
+  ADR 0049 and ADR 0070; narrowed by ADR 0444 and ADR 0445
 - [ADR 0445](adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md):
   on a stated screen WCAG also measures a rectangle as tall as the 10 degree circle and of its
   area standing up, and the Trace proposal standing up and lying down; narrows ADR 0070 and
@@ -325,7 +325,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0291](adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md): WCAG red
   transitions also run between turning points of the red share R/(R + G + B), without a limit of
   time and whichever components change, beside the single-channel reading; a colour passed on
-  the way to a turning point is still not compared; narrowed by ADR 0334 and ADR 0500
+  the way to a turning point is still not compared; narrowed by ADR 0325, ADR 0334 and ADR 0500
 - [ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md): red transitions
   are counted a second time without starting again, so a red flash through four colours fails
 - [ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R, Ofcom, ISO and
@@ -364,8 +364,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame, narrowed by ADR 0367 and ADR 0444
 - [ADR 0444](adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md): a flash
   window is the 10 degree field rounded up to whole pixels, so it holds every pixel the field
-  reaches into, and the area limit stays a share of the field's own area; narrows ADR 0049 and
-  ADR 0370
+  reaches into, and the area limit stays a share of the field's own area; narrows ADR 0049,
+  ADR 0070, ADR 0367 and ADR 0370
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211, ADR 0338 and ADR 0407
 - [ADR 0407](adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md): vivid red inside the luminance flash area refuses the NHK/JBA relaxed tier and fails rule 1 (3) at the three-flash limit
 - [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene
@@ -465,7 +465,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit, narrowed by ADR 0472, ADR 0521 and ADR 0523
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
-- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126 and ADR 0157
+- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126, ADR 0157 and ADR 0325
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190 and ADR 0305
 - [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323, ADR 0325, ADR 0326 and ADR 0571
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower, narrowed by ADR 0359
@@ -490,12 +490,12 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
 - [ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md): the red check tells a rising red share of 8-bit BT.1886 video from the code values, without the light of the pixel.
 - [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials, narrowed by ADR 0678, ADR 0685 and ADR 0710.
-- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0684, ADR 0685 and ADR 0701
+- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0684, ADR 0685, ADR 0701 and ADR 0710
 - [ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md): three replay workers that measure batches for two photometric models get equal pools on 24 to 30 threads, because smaller ones measure the models one after the other; narrows ADR 0404
 - [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md): Pass-1 pattern workers, replay concurrency, chunked scratch fan-out and idle-buffer release tighten the ADR 0404, ADR 0603, ADR 0642 and ADR 0651 limits for the second feature-film memory reduction, narrowed by ADR 0701, ADR 0710, ADR 0711 and ADR 0712
 - [ADR 0701](adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): blocks from 128 KiB on get a mapping of their own under glibc, because an arena can refuse a larger one than its spare memory; narrows ADR 0642 and ADR 0685
 - [ADR 0702](adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md): a pattern worker drops the edge lists of a busy frame every 16 frames, the undo lists of the relaxed tier shrink with the batches, and the chains of the exact pattern search go after 120 frames without one; narrows ADR 0386
-- [ADR 0710](adr/0710-the-replay-measures-two-frames-at-a-time.md): the replay measures its frames in batches of 2 instead of 4, because the frames in work hold most of its memory; narrows ADR 0404 and ADR 0685, narrowed by ADR 0713
+- [ADR 0710](adr/0710-the-replay-measures-two-frames-at-a-time.md): the replay measures its frames in batches of 2 instead of 4, because the frames in work are the largest part of its memory; narrows ADR 0404, ADR 0642 and ADR 0685, narrowed by ADR 0713
 - [ADR 0711](adr/0711-share-one-six-entry-map-buffer-pool-across-parallel-replay-workers.md): parallel replay workers share one 6-entry `MapBufferPool` without mid-batch trimming, cutting replay peak memory without sibling map eviction churn; narrows ADR 0685
 - [ADR 0712](adr/0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md): pending Pass-1 `SynchronyGate` flash counts finish at Pass-1 release so their gate buffers, run rings and kept twin or stand-in stages, plus `in_cells`, Pass-1 `map_pool` and decoder `plane_pool`, are freed before parallel replay starts; narrows ADR 0685
 - [ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md): a replay worker reads on while its threads measure a batch, because waiting for both halves of a step left threads idle; narrows ADR 0710
@@ -843,7 +843,7 @@ Platform, language and decoding:
 - [ADR 0072](adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md): the pinned
   FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`, narrowed by ADR 0136
 - [ADR 0073](adr/0073-decoding-is-an-iterator-of-frames-behind-one-type.md): the decoding
-  interface, one type that is an iterator of frames
+  interface, one type that is an iterator of frames; narrowed by ADR 0642
 - [ADR 0074](adr/0074-pixel-formats-are-read-through-ffmpegs-own-description.md): one reader for
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as

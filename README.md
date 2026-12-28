@@ -401,8 +401,8 @@ To tell:
 
 ## Status
 
-- **Release binaries.** [v0.2.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.2.0)
-  ships binaries for five targets. The [installation guide](docs/installation.md#install-from-a-release-archive) lists the downloads.
+- **Release binaries.** The [latest release](https://github.com/martinfrancois/seizurecheck/releases/latest)
+  has binaries for five targets. The [installation guide](docs/installation.md#install-from-a-release-archive) lists the downloads.
 - **Platform comparison.** For v0.1.0, Linux, Windows and macOS gave the same verdicts and
   report digests on [55 public footage checks](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522).
   The main macOS run covered 53. A [separate run](https://github.com/martinfrancois/seizurecheck/actions/runs/48353993795)
@@ -410,16 +410,19 @@ To tell:
 - **Your copy on your machine.** `seizurecheck --self-test` checks reference clips built into the
   program, without a network, and says whether each gives its expected verdict
   ([what it shows](docs/reading-the-output.md#the-self-test)).
-- **Breaking changes until 1.0.0.** Any minor release may change options, the report, the exit
-  codes or the library; the changelog lists each change and what to do instead
-  ([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)).
+- **Breaking changes.** From 1.0.0 on, only a new major version may change the options, the exit
+  codes or the JSON report in a way that breaks their use
+  ([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)). A changed verdict is
+  no such change: any release may judge a video differently. It then raises the analysis version
+  of that standard, which every report names
+  ([ADR 0032](docs/adr/0032-tool-version-and-analysis-version-per-standard.md)).
 
 ## Licence
 
 - seizurecheck: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - The [FFmpeg](https://ffmpeg.org) inside the program:
   [LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Its source with
-  the changes is on the [FFmpeg build used in v0.1.0](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-3), and you
+  the changes is on the [release page of the FFmpeg build](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-4) it uses, and you
   can [build seizurecheck with a changed FFmpeg](docs/releasing.md#build-with-a-changed-ffmpeg).
 - The self-test's clips from the Trace Center's test media: BSD 3-Clause, with the text in
   [NOTICE](NOTICE).

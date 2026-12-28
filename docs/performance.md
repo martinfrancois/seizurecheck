@@ -478,8 +478,9 @@ where it lies in the first pass.
 Two runs of the whole film on 2026-12-26 with 4 workers and batches of up to 12 frames, all six rule
 sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc) and 88 s with both
 reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
-about 15 s. That is an estimate, not a comparison on the film. The runs of the film below use 3 x 4, but
-a later program.
+about 15 s. That is an estimate, not a comparison on the film. The runs of the film with
+12 + 6 + 6 and 8 + 8 + 8 below use 3 x 4, but a later program. The table of the whole film at the end
+of this section has batches of 2.
 
 With rule sets of both photometric models, such as all six, 8-bit SDR video and pictures of up to
 2,100,000 pixels, the three workers get equal pools on 24 to 30 threads
@@ -3821,10 +3822,11 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 * **Leaving out turns before they are written into the flash counters.**
   * *Counted, not built:* On ten one-minute passages of a feature film in HD, writing the turns takes 65
-    core-seconds, about 670 on the whole film. On five public clips with all six rule sets it was
-    counted how much of this could be left out. Of the words of 64 pixels that get written, two counters
-    with the same state got the same turns in 0% to 4.1%. In 5% to 41% no turn changed a count. Most of
-    these already take a short way (4.6% to 33.5% of all words), the others are 0.8% to 9.1%.
+    core-seconds. Scaled by the processor time of the whole check, that is about 670 on the whole film. On
+    five public clips with all six rule sets it was counted how much of this could be left out. Of the words
+    of 64 pixels that get written, two counters with the same state got the same turns in 0% to 4.1%. In 5%
+    to 41% no turn changed a count. Most of these already take a short way (4.6% to 33.5% of all words), the
+    others are 0.8% to 9.1%.
   * *Outcome:* The words with the same turns in two counters, and those that change no count and take no
     short way, are together 0.8% to 13.2% of the words of a clip. If every word costs the same, that is
     about 5 to 90 core-seconds of the film, before the cost of finding these words.
@@ -4331,8 +4333,9 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Counted and timed, not built:* The search checks whether two neighbouring periods fit, and for that
     `refine_for_probe_on` reads the picture for one edge after the other, until all four have their exact
     place or the check fails. Here a step is one such check of two periods, and a lookup is one call for
-    one edge. On ten one-minute passages of a feature film in HD, the lookups take 146 core-seconds, about
-    1,500 on the whole film, two thirds of it in this function. More than half of its samples lie right
+    one edge. On ten one-minute passages of a feature film in HD, the lookups take 146 core-seconds, two
+    thirds of it in this function. Scaled by the processor time of the whole check, that is about 1,500 on
+    the whole film. More than half of its samples lie right
     behind a read. A throwaway program with all six rule sets counted 2,317 million lookups. Beside the
     search it repeated every 32nd line in other orders. Another one timed the last three rows of the
     table on seven of the passages, each on a random fifth of the blocks of 64 lines in the same run. The

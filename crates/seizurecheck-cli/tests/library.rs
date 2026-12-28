@@ -606,3 +606,38 @@ fn the_last_frame_of_a_pattern_needs_no_second_reading() {
         "no frame is read again for a still: {passes:?}"
     );
 }
+
+/// Whether a check of `path` reads the file once more for the still frames of its failures.
+fn reads_stills_again(path: &Path, rule_sets: &[RuleSetId], threads: usize) -> bool {
+    let mut options = CheckOptions::default();
+    options.rule_sets = rule_sets.to_vec();
+    options.threads = NonZeroUsize::new(threads).expect("at least one thread");
+    options.memory = Some(ENOUGH);
+    let passes = Passes::default();
+
+    let html = check_with(path, &options, &passes, |checked| {
+        let mut html = Vec::new();
+        checked.html().expect("a report")(&mut html).expect("it is written");
+        String::from_utf8(html).expect("text")
+    })
+    .expect("a verdict");
+
+    assert!(
+        html.contains("First frame at"),
+        "a failure has its still frames"
+    );
+    let passes = passes.0.into_inner().expect("no panic while it was held");
+    passes.iter().any(|pass| pass == "reading missing stills")
+}
+
+/// Only a pass with pattern bounds keeps the frames of a flash failure. It needs four threads and a
+/// rule for patterns.
+#[test]
+fn a_flash_failure_is_read_again_only_without_pattern_bounds() {
+    let path = flashing(&scratch("library-flash-read-again"));
+    let (wcag, ofcom) = (RuleSetId::Wcag2_3_1, RuleSetId::OfcomAnnex1);
+
+    assert!(!reads_stills_again(&path, &[ofcom], 8));
+    assert!(reads_stills_again(&path, &[ofcom], 3));
+    assert!(reads_stills_again(&path, &[wcag], 8));
+}

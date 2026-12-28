@@ -3,33 +3,29 @@
 ## Install from a release archive
 
 Homebrew installs the version in the tap. The scripts install the latest release.
-To use v0.2.0 directly, follow these steps.
+To install the latest release without them, follow these steps.
 
-1. Download your [v0.2.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.2.0)
-   archive and [checksums.txt][checksums] into the same folder.
-   - Linux: [x86-64][linux-x64] or [ARM64][linux-arm].
-   - macOS: [Apple silicon][mac-arm] or [Intel][mac-intel].
-   - Windows: [x86-64 ZIP][windows].
+1. Open the [latest release](https://github.com/martinfrancois/seizurecheck/releases/latest).
+   Under "Assets", download `checksums.txt` and the archive for your computer into the same folder.
+   `<version>` stands for the number of the release.
+   - Linux, x86-64: `seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz`
+   - Linux, ARM64: `seizurecheck-<version>-aarch64-unknown-linux-musl.tar.gz`
+   - macOS, Apple silicon: `seizurecheck-<version>-aarch64-apple-darwin.tar.gz`
+   - macOS, Intel: `seizurecheck-<version>-x86_64-apple-darwin.tar.gz`
+   - Windows, x86-64: `seizurecheck-<version>-x86_64-pc-windows-msvc.zip`
 2. Open a terminal (PowerShell on Windows) in the folder containing the archive and
    `checksums.txt`. On Linux run `sha256sum seizurecheck-*.tar.gz`, on
    macOS `shasum -a 256 seizurecheck-*.tar.gz`, or in Windows PowerShell
-   `Get-FileHash -Algorithm SHA256 seizurecheck-0.2.0-x86_64-pc-windows-msvc.zip | Select-Object -ExpandProperty Hash`.
+   `Get-FileHash -Algorithm SHA256 seizurecheck-*.zip | Format-List Path, Hash`.
    The digest must match the `SHA256` line for that filename, ignoring letter case. To check who
    built it, run [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
    on the archive with `--repo martinfrancois/seizurecheck`.
-3. Extract the archive and open a terminal in the folder it creates. On macOS or Windows, if the
-   system blocks the program, follow [Before the first run][first-run] in the archive's README.
+3. Extract the archive and open a terminal in the folder that holds the program. On macOS or
+   Windows, if the system blocks the program, follow "Before the first run" in the `README.txt`
+   beside it.
 4. Run `./seizurecheck /path/to/video.mp4` on Linux or macOS, or
    `.\seizurecheck.exe 'C:\path to\video.mp4'` in PowerShell. Replace the example path with
    your video's path.
-
-[checksums]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/checksums.txt
-[linux-x64]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/seizurecheck-0.2.0-x86_64-unknown-linux-musl.tar.gz
-[linux-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/seizurecheck-0.2.0-aarch64-unknown-linux-musl.tar.gz
-[mac-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/seizurecheck-0.2.0-aarch64-apple-darwin.tar.gz
-[mac-intel]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/seizurecheck-0.2.0-x86_64-apple-darwin.tar.gz
-[windows]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.2.0/seizurecheck-0.2.0-x86_64-pc-windows-msvc.zip
-[first-run]: https://github.com/martinfrancois/seizurecheck/blob/v0.2.0/release/README.txt#L38-L57
 
 ## Build from source
 

@@ -35,6 +35,8 @@ Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): 
 Narrowed by [ADR 0684](0684-the-queues-of-the-first-pass-hold-one-batch.md): `FRAMES_AHEAD_LARGE` is gone, so the
 decoder is at most 8 frames ahead, and `PARALLEL_QUEUE_LARGE` is 24.
 
+Narrowed by [ADR 0710](0710-the-replay-measures-two-frames-at-a-time.md): a replay batch holds 2 frames.
+
 ## Context and Problem Statement
 
 After the version 0.6.0 report and flash-map additions, checking the full two-hour 1080p *Dominion*

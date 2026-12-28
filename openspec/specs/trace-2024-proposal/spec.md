@@ -44,7 +44,8 @@ SDR content too. The reference luminance of SDR content is 200 cd/m2.
 
 - **WHEN** a frame of 16-bit sRGB content flashes between (60,084, 59,209, 59,209), exactly
   160 cd/m2, and (63,952, 62,184, 62,184), exactly 180 cd/m2
-- **THEN** each change is a transition under this rule set, and under no other
+- **THEN** each change is a transition under this rule set, and under none of WCAG, ITU-R,
+  Ofcom and ISO
 
 #### Scenario: A contrast one unit below 1/17
 
@@ -167,8 +168,8 @@ television is an interpretation, recorded in ADR 0452: a verdict on SDR video SH
 
 - **WHEN** a frame of 8-bit narrow-range SDR video flashes between code value 216, 160.86 cd/m2,
   and white
-- **THEN** each change is a transition under this rule set by its contrast rule, and under no
-  other
+- **THEN** each change is a transition under this rule set by its contrast rule, and under none
+  of WCAG, ITU-R, Ofcom and ISO
 
 #### Scenario: The same signal tagged as television and as sRGB
 

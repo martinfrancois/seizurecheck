@@ -1177,6 +1177,54 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         );
     }
 
+    /// The pages that link the pinned FFmpeg build. A link to another release would offer the source
+    /// of a build the programs don't contain.
+    #[test]
+    fn the_pages_link_the_ffmpeg_build_of_the_pin() {
+        let read = |path: &str| {
+            fs::read_to_string(repository().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+        };
+        let pin: toml::Table = toml::from_str(&read(ffmpeg::PIN_FILE)).expect("the pin is TOML");
+        let release = pin["release"].as_str().expect("the pin names a release");
+        for (page, link) in [
+            ("README.md", "ffmpeg-decode-static/releases/tag/"),
+            ("docs/what-it-reads.md", "ffmpeg-decode-static/tree/"),
+        ] {
+            let text = read(page);
+            let linked: Vec<&str> = text
+                .split(link)
+                .skip(1)
+                .filter_map(|rest| rest.split([')', '#']).next())
+                .collect();
+            assert_eq!(linked, [release], "the releases that {page} links");
+        }
+    }
+
+    /// A link to one release would go on offering that release once a newer one is out.
+    #[test]
+    fn the_installation_guide_names_an_archive_for_every_release_target() {
+        let read = |path: &str| {
+            fs::read_to_string(repository().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+        };
+        let releases = "github.com/martinfrancois/seizurecheck/releases/";
+        for page in ["README.md", "docs/installation.md"] {
+            let text = read(page);
+            let linked: Vec<&str> = text.split(releases).skip(1).collect();
+            assert!(!linked.is_empty(), "{page} links no release");
+            for link in linked {
+                assert!(link.starts_with("latest"), "{page} links {link:.40}");
+            }
+        }
+        let guide = read("docs/installation.md");
+        for target in &TARGETS {
+            let mut archive = archive_name(&top_directory("<version>", target.rust));
+            if target.rust.contains("windows") {
+                archive = archive.replace(".tar.gz", ".zip");
+            }
+            assert!(guide.contains(&format!("`{archive}`")), "{archive}");
+        }
+    }
+
     fn entries(archive: &Path) -> Vec<(String, u32, u64, Vec<u8>)> {
         let mut reader =
             tar::Archive::new(GzDecoder::new(File::open(archive).expect("the archive")));

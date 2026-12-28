@@ -1842,7 +1842,7 @@ sentence. It SHALL refuse a mark for a failure that does not exist.
 - **WHEN** the caller passes a mark for the third failure of a rule set with two
 - **THEN** no report is written and the error names the rule set and the failure
 
-### Requirement: The report names pictures dropped inside an HEVC video
+### Requirement: The report names pictures dropped inside an HEVC or VVC video
 
 When FFmpeg dropped pictures inside an HEVC or VVC video, the JSON report SHALL give `video.dropped_pictures`
 with their `count`, the number of `places`, and the times `first` and `last` of the first frame after

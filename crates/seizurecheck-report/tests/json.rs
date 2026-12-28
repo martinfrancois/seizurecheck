@@ -1159,6 +1159,54 @@ fn refuses_a_time_range_that_a_failure_reaches_outside() {
     );
 }
 
+/// Each result has nothing but one failure or one warning on one side of the range, so the refusal
+/// can't come from another entry.
+#[test]
+fn refuses_a_time_range_that_a_failure_or_a_warning_alone_reaches_outside() {
+    // A failure from 2.23 s to 3.5 s.
+    let mut failure = itu();
+    failure.failures.truncate(1);
+    failure.transition_counts.clear();
+    // A warning from 2.1 s to 2.5 s.
+    let mut warning = itu_with_a_pattern_warning();
+    warning.failures.clear();
+    warning.transition_counts.clear();
+    warning.verdict = Verdict::Pass;
+    warning.verdict_under_lenient_readings = Verdict::Pass;
+
+    for (rule_set, inside, starts_late, ends_early) in [
+        (failure, (67, 105), (68, 210), (30, 104)),
+        (warning, (63, 75), (64, 210), (30, 74)),
+    ] {
+        let report = Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            vec![],
+            vec![rule_set],
+        )
+        .expect("a consistent report");
+        let of_frames = |(from, to)| {
+            let mut range = one_to_seven_seconds();
+            range.from = time(from, 30);
+            range.to = time(to, 30);
+            report.clone().of_time_range(range)
+        };
+
+        assert!(of_frames(inside).is_ok());
+        for outside in [starts_late, ends_early] {
+            assert_eq!(
+                of_frames(outside),
+                Err(ReportError::OutsideTheTimeRange {
+                    rule_set: "itu-r-bt1702".to_owned()
+                }),
+                "{outside:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn refuses_a_time_range_that_does_not_end_after_it_starts() {
     let mut range = one_to_seven_seconds();

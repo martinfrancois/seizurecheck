@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers]
 
 # WCAG red transitions run between turning points of the red share
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): the ITU-R, Ofcom, ISO and NHK/JBA rule sets also count red transitions between turning points, so what this record says of them, that they keep their 66 ms and pass some videos, holds for the Trace Center 2024 proposal alone.
+
 Narrowed by [ADR 0334](0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): content in 625-line, P3 and BT.2020 primaries has a second red test, the share in BT.709 primaries, and the turning points are followed once under each test with the share of that test. Two saturated reds of the second test can be more than 0.2 apart in BT.2020 primaries, and ADR 0334 says what counts then.
 
 Narrowed by [ADR 0500](0500-red-transitions-are-counted-a-second-time-without-starting-again.md): the transitions are counted a second time without starting the sequence again, and the larger count decides. The cycle whose share turns four times now fails.

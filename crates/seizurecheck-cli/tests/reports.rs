@@ -428,6 +428,41 @@ fn the_reports_give_no_frame_rate_for_frames_off_the_grid_of_every_stated_rate()
     );
 }
 
+/// Without a frame rate no time has a frame number or a timecode, those of a failure included.
+#[test]
+fn no_time_has_a_frame_or_a_timecode_without_a_constant_frame_rate() {
+    fn times<'a>(value: &'a Value, found: &mut Vec<&'a Value>) {
+        match value {
+            Value::Object(fields) => {
+                if fields.contains_key("frame") && fields.contains_key("timecode") {
+                    found.push(value);
+                }
+                fields.values().for_each(|field| times(field, found));
+            }
+            Value::Array(entries) => entries.iter().for_each(|entry| times(entry, found)),
+            _ => {}
+        }
+    }
+    let output = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("vfr-seventh-transition-999-ms-after-the-first.mkv").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(report["video"]["frame_rate"], Value::Null);
+    let failure = &rule_set(&report, "itu-r-bt1702")["failures"][0];
+    let mut found = Vec::new();
+    times(failure, &mut found);
+    assert!(found.contains(&&failure["start"]), "{failure}");
+    times(&report, &mut found);
+    for time in found {
+        assert_eq!(time["frame"], Value::Null, "{time}");
+        assert_eq!(time["timecode"], Value::Null, "{time}");
+    }
+}
+
 /// A rate that is not a whole number reads to two decimals in the summary and in full in the
 /// JSON report: 30,000/1,001 frames per second in MP4, whose time base holds it exactly.
 #[test]

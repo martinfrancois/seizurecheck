@@ -60,8 +60,10 @@ done
 
 OpenH264 shows 20 pictures at 64 by 96, then 20 at 128 by 96 in each file. Before
 this change the command passed the first file under every rule set and refused the
-second at picture 21. Both now exit 2 with no verdict. The uncropped control fails
-ITU-R. The decoder tests also move a crop without changing its width.
+second at picture 21. The first now exits 2 with no verdict. The second did too until
+[ADR 0563](0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md)
+gave a video whose picture size changes a verdict, and it now fails every rule set. The
+uncropped control fails ITU-R. The decoder tests also move a crop without changing its width.
 
 ## Pros and Cons of the Options
 

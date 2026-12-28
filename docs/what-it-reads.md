@@ -103,8 +103,9 @@ hold one picture count here, since the decoder reads them; the command gives the
 
 | Codec | Containers of the test files |
 | --- | --- |
-| H.264, AVC-Intra included | MP4 and MOV, Matroska, MPEG-TS, MXF, ASF, FLV, bare |
-| HEVC | MP4, Matroska, ASF, bare |
+| H.264, AVC-Intra included | MP4 and MOV, Matroska, MPEG-TS, MXF, AVI, ASF, FLV, bare |
+| HEVC | MP4, Matroska, MPEG-TS, ASF, bare |
+| VVC | MP4, MPEG-TS |
 | AV1 | MP4 and AVIF, IVF, bare `.obu` |
 | VP8, VP9 | WebM |
 | ProRes, 4444 with alpha included | MOV, without alpha in MXF too |
@@ -112,14 +113,16 @@ hold one picture count here, since the decoder reads them; the command gives the
 | DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
 | MPEG-1 | MPEG-PS, AVI, bare |
-| JPEG 2000 | MXF, as the video track file of an IMF package, MOV and Motion JPEG 2000 (`.mj2`), Matroska |
+| JPEG 2000 | MXF, as the video track file of an IMF package, MOV, MP4 and Motion JPEG 2000 (`.mj2`), Matroska |
 | MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |
 | Motion JPEG, format B included | AVI, MOV, JPEG still |
-| FFV1 | Matroska, AVI |
+| FFV1 | Matroska, AVI, NUT |
 | Uncompressed | AVI, NUT |
 | Uncompressed Avid video, `AVRn` and `AVUI` | AVI, `AVUI` in MOV too |
 | Canopus HQ | AVI, MOV, MXF |
 | Apple Intermediate Codec | MOV |
+| QuickTime Animation | MOV, Matroska |
+| TIFF | MOV |
 | SpeedHQ, MagicYUV | AVI |
 | Theora | Ogg |
 | WMV2 | ASF |
@@ -219,6 +222,8 @@ words of the message say which kind it is. A refusal of a format says nothing ab
 | `the video uses a feature the decoder does not support` | A feature FFmpeg has not implemented | |
 | `the file is damaged at frame` | Damage, with the frame and, where the container knows it, the byte of a packet at or shortly after the damage ([ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)) | An MP4 with bytes zeroed in its picture data |
 | `the file holds one picture` | A still image | `still.png` |
+| Other words after `no video to analyse:` | The file has no video track, its video track holds no picture, or its only picture is a cover | A song with cover art |
+| Any other words | Another reason, which the message names. Often the file leaves open what a viewer sees: the colours or the pixel format change partway, players disagree on a crop or the shape of the pixels, or the times of the frames repeat or are missing. Or the file asks for a turn or a stretch that seizurecheck doesn't follow. The file can be sound | An MP4 that asks a player to crop the picture |
 
 [Reading the output](reading-the-output.md#exit-codes) lists every cause of a run without a verdict, and
 [Damaged and cut files](reading-the-output.md#damaged-and-cut-files) says what a damaged or cut
