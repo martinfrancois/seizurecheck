@@ -368,6 +368,151 @@ pub fn rested(seed: u64) -> Clip {
     clip
 }
 
+/// Still upright stripes 32 pixels wide, wider than a tile, on black for 12 frames before and after.
+/// The light ones have a luma of 180 for `rising` frames, then 235 and at last 218 for one frame
+/// each. They cover 40% of the width and `rows` rows. With `ends`, the clip ends with them.
+pub fn light_that_steps_down(rising: usize, rows: usize, ends: bool) -> Clip {
+    const RATE: usize = 25;
+    let (columns, height) = (480, 270);
+    let mut picture = Picture {
+        columns,
+        blocks: vec![[16, 128, 128]; columns * height],
+    };
+    let black = picture.blocks.clone();
+    let area = Area {
+        left: 0,
+        top: 0,
+        width: 192,
+        height: rows / 2,
+        sparse: 1,
+    };
+    let mut frames = Vec::new();
+    hold(&mut frames, &picture, RATE, 12);
+    for (light, length) in [(180, rising), (235, 1), (218, 1)] {
+        stripe(&mut picture, area, [16, light], true, 16, 0);
+        hold(&mut frames, &picture, RATE, length);
+    }
+    if !ends {
+        picture.blocks = black;
+        hold(&mut frames, &picture, RATE, RATE);
+    }
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name: format!("light stripes that step down after {rising} frames, {rows} rows, {ends}"),
+    }
+}
+
+/// Still level stripes two rows wide over 29.6% of a black picture for half a second. In the frame
+/// before the last, the light ones step down from 200 to about 135 cd/m². In the last one, their two
+/// rows are at about 165 and 200 cd/m². For ITU-R that is one level, for NHK/JBA the rows differ
+/// too much to have one.
+pub fn light_rows_that_part() -> Clip {
+    const WIDTH: usize = 480;
+    const HEIGHT: usize = 270;
+    let format = FrameFormat {
+        width: 480,
+        height: 270,
+        bit_depth: BitDepth::new(8).expect("a bit depth"),
+        colour: ColourDescription {
+            matrix: Matrix::Bt709,
+            range: Levels::Narrow,
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let time_base = TimeBase::new(1, 25).expect("a rate");
+    let frames: Vec<Frame> = (0..25)
+        .map(|pts| {
+            let light = match pts {
+                0..12 => [16, 16],
+                12..23 => [235, 235],
+                23 => [202, 202],
+                _ => [218, 235],
+            };
+            let luma = |row: usize| match row % 4 {
+                part @ 2..4 if row < 80 => light[part - 2],
+                _ => 16,
+            };
+            let chroma = vec![128; WIDTH * HEIGHT / 4];
+            let pixels = Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs420,
+                y: (0..HEIGHT)
+                    .flat_map(|row| iter::repeat_n(luma(row), WIDTH))
+                    .collect(),
+                cb: chroma.clone(),
+                cr: chroma,
+            };
+            Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+        })
+        .collect();
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name: "light rows that part".to_owned(),
+    }
+}
+
+/// Still stripes wider than a tile over 26% to 39% of the picture, dark ones that stay and light
+/// ones that change every few frames, mostly between levels above 160 cd/m². The dark stripes learn
+/// that the pattern pulses only from the tiles beside them.
+pub fn wide_pulsing(seed: u64) -> Clip {
+    const FIRST: [u8; 3] = [120, 180, 200];
+    const NEXT: [u8; 6] = [180, 218, 218, 226, 235, 235];
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let (width, height) = random.of(&[(480, 270), (640, 360)]);
+    let rate = random.of(&[24, 25, 30, 50]);
+    let (columns, rows) = (width / 2, height / 2);
+    let mut picture = Picture {
+        columns,
+        blocks: vec![[16, 128, 128]; columns * rows],
+    };
+    let black = picture.blocks.clone();
+    let mut frames = Vec::new();
+    for _ in 0..=random.below(2) {
+        let upright = random.one_in(2);
+        let share = 26 + random.below(14);
+        let (across, down) = if upright {
+            (columns, rows * share / 100)
+        } else {
+            (columns * share / 100, rows)
+        };
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: across,
+            height: down,
+            sparse: 1,
+        };
+        let bar = 8 + random.below(5);
+        hold(&mut frames, &picture, rate, 1 + random.below(rate));
+        // The pattern has to be there for about half a second before it counts.
+        let mut length = rate * 2 / 5 + random.below(rate / 5);
+        let mut light = random.of(&FIRST);
+        for _ in 0..2 + random.below(4) {
+            stripe(&mut picture, area, [16, light], upright, bar, 0);
+            hold(&mut frames, &picture, rate, length);
+            length = 1 + random.below(3);
+            light = random.of(&NEXT);
+        }
+        picture.blocks.clone_from(&black);
+        hold(&mut frames, &picture, rate, random.below(2 * rate));
+    }
+    let name = format!(
+        "wide pulsing stripes {seed}: {width} by {height}, {rate} fps, {} frames",
+        frames.len()
+    );
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name,
+    }
+}
+
 /// Both are above 160 cd/m².
 const BRIGHT_STRIPES: [u8; 2] = [218, 235];
 

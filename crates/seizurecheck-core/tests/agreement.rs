@@ -175,6 +175,43 @@ fn every_way_gives_the_same_results_on_stripes_that_pulse_while_they_move() {
     check(1..31, 4, stripes::pulsing);
 }
 
+/// Only NHK/JBA counts the last step of the light stripes, from 200 to 165 cd/m². In that frame it
+/// stops sharing the record of the motion with ITU-R. A dark stripe is wider than a tile and
+/// learns from the marks of the tiles beside it that the pattern pulses. These marks were once
+/// still those of ITU-R, so NHK/JBA passed what it fails alone.
+#[test]
+fn every_way_fails_light_stripes_that_step_down_under_nhk_jba_only() {
+    for (rising, rows, ends) in [(11, 400, false), (12, 460, true)] {
+        let clip = stripes::light_that_steps_down(rising, rows, ends);
+        let compared = ways::compare(&clip.frames, &clip.ranges);
+        let fails = RULE_SETS.map(|rule_set| rule_set.id == NHK_JBA_2020.id);
+        assert_eq!(compared.fails, fails, "{}", clip.name);
+        assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+    }
+}
+
+/// Only ITU-R counts the last step of the light stripes here. NHK/JBA once kept the marks of that
+/// pulse, so it failed beside the other rule sets what it passes alone. `fails` holds the results
+/// alone, and `differences` is empty only when those beside the other five are the same. See
+/// `docs/adr/0694-a-pulse-counts-for-a-rule-set-only-by-its-own-count.md`.
+#[test]
+fn every_way_fails_light_rows_that_part_under_itu_r_only() {
+    let clip = stripes::light_rows_that_part();
+    let compared = ways::compare(&clip.frames, &clip.ranges);
+    assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+    for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+        if [ITU_R_BT1702_3.id, NHK_JBA_2020.id].contains(&rule_set.id) {
+            let expected = rule_set.id == ITU_R_BT1702_3.id;
+            assert_eq!(fails, expected, "{}: {}", rule_set.short_name, clip.name);
+        }
+    }
+}
+
+#[test]
+fn every_way_gives_the_same_results_on_wide_stripes_that_pulse() {
+    check(1..61, 4, stripes::wide_pulsing);
+}
+
 /// In clip 12 a second reading that starts late is accepted and decides the frames that fail, so a
 /// wrong result of that reading shows there.
 #[test]
@@ -284,6 +321,13 @@ fn every_way_gives_the_same_results_on_many_cycles_of_colours() {
 #[ignore = "the pulsing stripes on many more clips, for a change to how patterns are measured"]
 fn every_way_gives_the_same_results_on_many_pulsing_stripes() {
     check(many_seeds(), 6, stripes::pulsing);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the wide pulsing stripes on many more clips, for a change to how motion is shared"]
+fn every_way_gives_the_same_results_on_many_wide_stripes_that_pulse() {
+    check(many_seeds(), 6, stripes::wide_pulsing);
 }
 
 /// Reads `SEIZURECHECK_SEEDS` too.

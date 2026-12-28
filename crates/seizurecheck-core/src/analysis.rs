@@ -2471,7 +2471,7 @@ impl Analyzer {
                                 peer_det,
                             );
                         }
-                        MotionPeerDiverge::CountBand => {
+                        MotionPeerDiverge::CountBand(_) => {
                             detector.detach_motion_after_count_band(
                                 peer_det, number, lum_now, timeline, pool, staging,
                             );
@@ -3843,7 +3843,7 @@ impl Analyzer {
                                         peer_det,
                                     );
                                 }
-                                MotionPeerDiverge::CountBand => {
+                                MotionPeerDiverge::CountBand(_) => {
                                     detector.detach_motion_after_count_band(
                                         peer_det, pat_number, lum_now, timeline, pool, staging,
                                     );

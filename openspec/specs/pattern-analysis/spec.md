@@ -559,6 +559,25 @@ ADR 0455 specify this interpretation.
   one-pixel-soft edges
 - **THEN** the video MUST pass under the four rule sets
 
+#### Scenario: A last step that only NHK/JBA counts
+
+- **WHEN** still upright stripes 32 pixels wide cover 29.6% of a 960 by 540 frame at 25 frames per
+  second for 13 frames, and their light stripes go from about 100 cd/m² to 200 cd/m² in the 12th
+  of them and to about 165 cd/m² in the 13th
+- **THEN** the video fails the NHK/JBA guideline for a changing pattern and passes the other five
+  rule sets
+- **AND** each result is the same for the rule set alone and for all six together, one frame at a
+  time and in batches
+
+#### Scenario: A last step that only ITU-R BT.1702-3 counts
+
+- **WHEN** still level stripes two rows wide cover 29.6% of a 480 by 270 frame at 25 frames per second
+  for 13 frames, and their light stripes go from 200 cd/m² to about 135 cd/m² in the 12th of them and
+  to one row of about 165 cd/m² and one of 200 cd/m² in the 13th
+- **THEN** the video fails ITU-R BT.1702-3 for a changing pattern and passes the NHK/JBA guideline
+- **AND** each result is the same for the rule set alone and for all six together, one frame at a
+  time and in batches
+
 ### Requirement: Single-sample pulses need agreeing neighbours and represent half a pair
 
 A single-sample stripe MUST supply its level only when both adjacent scan samples are inside

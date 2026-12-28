@@ -2988,8 +2988,9 @@ impl PatternDetector {
 
     /// Detaches `synced_motion_with_peer` after `peer` just pushed frame `number` via non-repeat
     /// `count_band` and reported [`MotionPeerDiverge::CountBand`]. Keeps `stillness`/`plateau`
-    /// synced with `peer` and recomputes ONLY this detector's pulse tracks, `PULSED` counts, and
-    /// `classes` from `staging.tracks.0` (exact pre-frame tracks).
+    /// synced with `peer` and recomputes ONLY this detector's pulse tracks, `PULSED` counts, the
+    /// marks and readings that follow from them, and `classes` from `staging.tracks.0` (exact
+    /// pre-frame tracks).
     pub(crate) fn detach_motion_after_count_band(
         &mut self,
         peer: &Self,
@@ -3020,6 +3021,16 @@ impl PatternDetector {
                 &staging.tracks,
                 bands,
                 Some(self.band_has_map),
+            );
+            motion.mark_recomputed_pulses(
+                number,
+                planes,
+                window_from,
+                timeline.oldest_within(number, super::motion::TURN_MEMORY),
+                bands,
+                !self.history_only,
+                Some(self.band_has_map),
+                (self.roles.len() == self.tiles.count()).then_some(self.roles.as_slice()),
             );
             !self.history_only && motion.classes(peer.stillness.still(), &mut self.classes)
         } else {

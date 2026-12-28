@@ -574,6 +574,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0237](adr/0237-follow-the-rows-of-a-turned-dot-lattice.md): follow the rows of a turned square lattice of separated dots, narrowed by ADR 0285
 - [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe, narrowed by ADR 0244 and ADR 0455
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
+- [ADR 0694](adr/0694-a-pulse-counts-for-a-rule-set-only-by-its-own-count.md): a pulse counts for a rule set only by its own count, so NHK/JBA gets the same result alone and beside ITU-R BT.1702-3
 - [ADR 0455](adr/0455-count-a-displayed-pulse-during-a-pan.md) counts a displayed pulse during a pan
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
 - [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation

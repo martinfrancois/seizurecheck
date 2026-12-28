@@ -523,7 +523,8 @@ pub(crate) enum MotionPeerDiverge {
     None,
     /// At least one `Levels` or `follow` check disagreed during non-repeat `count_band`.
     /// `spare.0` holds the exact pre-frame tracks so the peer can recompute only pulse tracks & counts.
-    CountBand,
+    /// Carries the marks of each tile without those of the pulses of this frame.
+    CountBand(Vec<[u32; MARKS]>),
     /// At least one `Levels` check disagreed during first-repeat `settle_repeat_tracks`.
     /// Carries the exact pixel indices that had `track.level == NO_LEVEL` before settling.
     SettleRepeat(Vec<usize>),
@@ -2108,7 +2109,7 @@ impl MotionWindow {
                 }
             };
             if any_peer_diverge {
-                self.last_peer_diverge = MotionPeerDiverge::CountBand;
+                self.last_peer_diverge = MotionPeerDiverge::CountBand(Vec::new());
             }
             self.band_pending_dirty = next_dirty;
             *spare_dirty = next_dirty;
@@ -2390,7 +2391,47 @@ impl MotionWindow {
         }
         self.any_unsettled_tracks = any_unsettled;
         self.has_unknown_tracks = any_unknown;
-        self.last_peer_diverge = MotionPeerDiverge::None;
+    }
+
+    /// Marks the tiles that pulse at the newest frame by the counts that
+    /// [`Self::recompute_tracks_and_pulses_from_carried`] left, in place of those that pulse for the
+    /// peer, and reads the marks again when `read_marks` holds. The peer can count a step that this
+    /// one does not: a stripe of two samples has no level where they differ critically.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the peer's own push gave to the marks and to their reading"
+    )]
+    pub(crate) fn mark_recomputed_pulses(
+        &mut self,
+        number: u32,
+        planes: Planes<'_>,
+        oldest: u32,
+        turn_from: u32,
+        bands: &Bands,
+        read_marks: bool,
+        now_bands: Option<[u64; 2]>,
+        now_roles: Option<&[TileRole]>,
+    ) {
+        let diverged = core::mem::take(&mut self.last_peer_diverge);
+        // Without counters the newest frame lies too far back for its marks to be read.
+        if self
+            .frames
+            .back()
+            .is_none_or(|frame| frame.counters.is_empty())
+        {
+            return;
+        }
+        // A pulse that only the peer counts would fail this rule set beside it and not alone. See
+        // docs/adr/0694-a-pulse-counts-for-a-rule-set-only-by-its-own-count.md
+        if let MotionPeerDiverge::CountBand(marked) = diverged {
+            self.marked = marked;
+        }
+        self.mark_pulses(number);
+        if read_marks {
+            self.read_completed(
+                planes, number, oldest, turn_from, bands, true, now_bands, now_roles,
+            );
+        }
     }
 
     /// Re-runs [`Self::settle_repeat_tracks`] on `no_level_pixels` after cloning a peer whose
@@ -2898,9 +2939,6 @@ impl MotionWindow {
     ) {
         let check_frame_turns = !self.repeat_settled;
         for tile in 0..self.tiles.count() {
-            if !skip_window_counters {
-                self.mark_pulse(tile, number);
-            }
             if self.moved[tile][0] != [0; FLOW_MOVES] || self.moved[tile][1] != [0; FLOW_MOVES] {
                 if read_marks && self.moved[tile].iter().any(went_one_way) {
                     self.marked[tile][AGREED] = number;
@@ -2926,16 +2964,24 @@ impl MotionWindow {
                 }
             }
         }
+        if !skip_window_counters {
+            if let MotionPeerDiverge::CountBand(marked) = &mut self.last_peer_diverge {
+                marked.clone_from(&self.marked);
+            }
+            self.mark_pulses(number);
+        }
     }
 
-    /// Marks the tile as turned and pulsing at frame `number` when its stripes pulse.
-    fn mark_pulse(&mut self, tile: usize, number: u32) {
+    /// Marks each tile whose stripes pulse as turned and pulsing at frame `number`.
+    fn mark_pulses(&mut self, number: u32) {
         // A tile whose stripes pulse turns, so a tile inside a stripe that does not pulse
         // reads the pulse of its neighbours from the tiles at the stripe's ends.
-        let present = self.present[tile];
-        if present > 0 && at_least(self.sums[tile][PULSED], RETURNED_SHARE, present) {
-            self.marked[tile][TURNED] = number;
-            self.marked[tile][PULSING] = number;
+        for ((marked, sums), &present) in self.marked.iter_mut().zip(&self.sums).zip(&self.present)
+        {
+            if present > 0 && at_least(sums[PULSED], RETURNED_SHARE, present) {
+                marked[TURNED] = number;
+                marked[PULSING] = number;
+            }
         }
     }
 
