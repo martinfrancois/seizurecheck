@@ -5020,16 +5020,26 @@ fn estimated_pipe_frames_for_plan(
         .max(1)
 }
 
+/// The fewest threads on which a replay worker measures the patterns of a frame for two photometric
+/// models side by side while three or more workers are active.
+const THREADS_FOR_TWO_MODELS: usize = 8;
+
 /// Returns `Some((priority_threads, other_threads))` when `plan_scores[0]` clearly dominates
 /// `plan_scores[1]` and splitting threads as
 /// `priority_threads + (worker_count - 1) * other_threads <= total_threads`
 /// speeds up the critical-path stretch without oversubscription or starving the other workers.
 /// At `total_threads = 24, worker_count = 4`, allocates `9 + 5 + 5 + 5 = 24` instead of
 /// `12 + 4 + 4 + 4` so Workers 1–3 finish in lockstep with Worker 0.
+///
+/// With `two_models`, see [`Analyzer::batches_two_models`], returns `None` when only equal pools
+/// give every worker [`THREADS_FOR_TWO_MODELS`]. On the measured passage the smaller pools lost more
+/// than the largest one gained. Why:
+/// `docs/adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md`.
 fn dominant_priority_split(
     plan_scores: &[u32],
     worker_count: usize,
     total_threads: usize,
+    two_models: bool,
 ) -> Option<(usize, usize)> {
     if worker_count < 3 || plan_scores.len() < 2 {
         return None;
@@ -5057,6 +5067,9 @@ fn dominant_priority_split(
         (half, other)
     };
     if other < 4 || priority <= per_worker {
+        return None;
+    }
+    if two_models && other < THREADS_FOR_TWO_MODELS && per_worker >= THREADS_FOR_TWO_MODELS {
         return None;
     }
     Some((priority.min(half), other))
@@ -5675,6 +5688,18 @@ impl<'a> WorkerBands<'a> {
 }
 
 impl Analyzer {
+    /// Whether the replay measures the frames of this video in batches and for two photometric
+    /// models, such as those of ITU-R and of Ofcom on SDR video. Only then does it take
+    /// [`THREADS_FOR_TWO_MODELS`] to measure both models side by side while three or more workers
+    /// are active.
+    fn batches_two_models(&self) -> bool {
+        self.can_batch_pattern_replay()
+            && self
+                .patterns
+                .windows(2)
+                .any(|pair| pair[0].key.photometry != pair[1].key.photometry)
+    }
+
     /// Replays all independent pattern stretches concurrently across `workers` threads,
     /// sharing `self.bands` so Rayon automatically load-balances across all P- and E-cores
     /// and expands remaining long stretches to the full thread pool. Returns `true` when
@@ -7612,7 +7637,8 @@ impl Analyzer {
                  -> bool {
                     let (step_bands_arc, active) = worker_bands.select();
                     let step_bands = step_bands_arc.as_ref();
-                    let allow_dual_split = active <= 2 || step_bands.thread_count() >= 8;
+                    let allow_dual_split =
+                        active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
                     if pending_batch.is_empty() {
@@ -8226,6 +8252,7 @@ impl Analyzer {
         let split_mid_trials: Mutex<BTreeMap<(usize, usize), u32>> = Mutex::new(BTreeMap::new());
         let split_presence: Mutex<BTreeMap<u32, u16>> = Mutex::new(BTreeMap::new());
         let probed_presence: OnceLock<BTreeMap<u32, u16>> = OnceLock::new();
+        let two_models = self.batches_two_models();
         let priority_split: OnceLock<Option<(usize, usize)>> = OnceLock::new();
         let priority_worker_active = AtomicBool::new(false);
         let priority_plan: Mutex<Option<StretchPlan>> = Mutex::new(None);
@@ -8246,9 +8273,9 @@ impl Analyzer {
             #[cfg(not(test))]
             let _ = splits_made;
             let _ = probed_presence.set(empty_pres);
-            let split_opt = half_slots
-                .as_ref()
-                .and_then(|_| dominant_priority_split(&plan_scores, worker_count, total_threads));
+            let split_opt = half_slots.as_ref().and_then(|_| {
+                dominant_priority_split(&plan_scores, worker_count, total_threads, two_models)
+            });
             let _ = priority_split.set(split_opt);
             if split_opt.is_some() && !plans.is_empty() {
                 priority_worker_active.store(true, Ordering::Release);
@@ -8363,7 +8390,12 @@ impl Analyzer {
                             let _ = splits_made;
                             let _ = probed_presence.set(merged);
                             let split_opt = half_slots.and_then(|_| {
-                                dominant_priority_split(&plan_scores, worker_count, total_threads)
+                                dominant_priority_split(
+                                    &plan_scores,
+                                    worker_count,
+                                    total_threads,
+                                    two_models,
+                                )
                             });
                             let _ = priority_split.set(split_opt);
                             if split_opt.is_some() && !plans.is_empty() {
@@ -12040,6 +12072,48 @@ mod tests {
     }
 
     #[test]
+    fn two_photometric_models_in_a_batch_depend_on_the_rule_sets_and_the_video() {
+        use crate::rule_set::{ISO_9241_391, NHK_JBA_2020, OFCOM_ANNEX_1, TRACE_2024, WCAG_2_3_1};
+
+        let all_six = [
+            ITU_R_BT1702_3,
+            OFCOM_ANNEX_1,
+            NHK_JBA_2020,
+            ISO_9241_391,
+            WCAG_2_3_1,
+            TRACE_2024,
+        ];
+        let sdr = *make_yuv8_test_frame(64, 32, 0, |_, _| 16, 128, 128).format();
+        let mut srgb = sdr;
+        srgb.colour.transfer = Transfer::Srgb;
+        let mut ten_bits = sdr;
+        ten_bits.bit_depth = BitDepth::new(10).expect("10 bits");
+        let mut large = sdr;
+        (large.width, large.height) = (2_048, 1_100);
+        for (video, format, rule_sets, two) in [
+            ("SDR", sdr, &all_six[..], true),
+            ("SDR", sdr, &[ITU_R_BT1702_3, OFCOM_ANNEX_1], true),
+            ("SDR", sdr, &[NHK_JBA_2020, ISO_9241_391], true),
+            ("SDR", sdr, &[ITU_R_BT1702_3, NHK_JBA_2020], false),
+            ("SDR", sdr, &[OFCOM_ANNEX_1, ISO_9241_391], false),
+            ("SDR", sdr, &[OFCOM_ANNEX_1], false),
+            ("SDR", sdr, &[WCAG_2_3_1, TRACE_2024], false),
+            ("sRGB", srgb, &all_six, false),
+            ("10-bit SDR", ten_bits, &all_six, false),
+            ("large SDR", large, &all_six, false),
+        ] {
+            let mut analyzer =
+                Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("analyzer");
+            let width = usize::try_from(format.width).expect("width");
+            analyzer.bands = Arc::new(
+                Bands::with_threads(width, NonZeroUsize::new(4).expect("4")).expect("bands"),
+            );
+            let names: Vec<_> = rule_sets.iter().map(|rules| rules.short_name).collect();
+            assert_eq!(analyzer.batches_two_models(), two, "{video}, {names:?}");
+        }
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "verifies weighted priority pool LPT scheduling, presence density, and motion-skip parity"
@@ -12056,42 +12130,69 @@ mod tests {
 
         // 1. Dominant-stretch priority thread allocation never exceeds `total_threads`.
         assert_eq!(
-            dominant_priority_split(&[2444, 784, 603, 456], 4, 24),
+            dominant_priority_split(&[2444, 784, 603, 456], 4, 24, true),
             Some((9, 5)),
             "24t/4w with dominant 2444 vs 784 must allocate 9 + 5 + 5 + 5"
         );
         assert_eq!(
-            dominant_priority_split(&[900, 800, 700, 600], 4, 24),
+            dominant_priority_split(&[900, 800, 700, 600], 4, 24, true),
             None,
             "balanced stretches must stay uniform 6 + 6 + 6 + 6"
         );
         assert_eq!(
-            dominant_priority_split(&[2000, 800, 400], 3, 24),
-            Some((12, 6)),
-            "24t/3w with dominant stretch must allocate 12 + 6 + 6"
+            dominant_priority_split(&[2000, 800, 400], 3, 24, true),
+            None,
+            "24t/3w must stay 8 + 8 + 8"
         );
         assert_eq!(
-            dominant_priority_split(&[2444, 784, 603, 456], 4, 16),
+            dominant_priority_split(&[2000, 800, 400], 3, 24, false),
+            Some((12, 6)),
+            "with one photometric model a pool of 6 has nothing to measure side by side"
+        );
+        for (total, workers, expected) in [
+            (8, 2, None),
+            (17, 2, None),
+            (18, 3, Some((9, 4))),
+            (23, 3, Some((11, 6))),
+            (30, 3, None),
+            (31, 3, Some((15, 8))),
+            (32, 3, Some((16, 8))),
+            (31, 4, Some((13, 6))),
+            (35, 4, None),
+            (36, 4, Some((12, 8))),
+            (39, 5, Some((19, 5))),
+            (40, 5, None),
+            (62, 5, None),
+            (63, 5, Some((31, 8))),
+        ] {
+            assert_eq!(
+                dominant_priority_split(&[2444, 784, 603, 456], workers, total, true),
+                expected,
+                "{total} threads, {workers} workers"
+            );
+        }
+        assert_eq!(
+            dominant_priority_split(&[2444, 784, 603, 456], 4, 16, true),
             None,
             "16t/4w must not drop regular workers below 4 threads or starve priority"
         );
         assert_eq!(
-            dominant_priority_split(&[2444, 784, 603], 3, 12),
+            dominant_priority_split(&[2444, 784, 603], 3, 12, true),
             None,
             "12t/3w must not drop regular workers below 4 threads"
         );
         assert_eq!(
-            dominant_priority_split(&[2444, 784, 603, 456], 4, 32),
-            Some((11, 7)),
-            "32t/4w with dominant stretch must allocate 11 + 7 + 7 + 7"
+            dominant_priority_split(&[2444, 784, 603, 456], 4, 32, true),
+            None,
+            "32t/4w must stay 8 + 8 + 8 + 8"
         );
         for (total, wc, scores) in [
             (24_usize, 4_usize, [2444_u32, 784, 603, 456].as_slice()),
-            (24, 3, [1800, 900, 400].as_slice()),
+            (32, 3, [1800, 900, 400].as_slice()),
             (20, 4, [2000, 800, 500, 300].as_slice()),
-            (32, 4, [2000, 900, 500, 300].as_slice()),
+            (36, 4, [2000, 900, 500, 300].as_slice()),
         ] {
-            if let Some((prio, other)) = dominant_priority_split(scores, wc, total) {
+            if let Some((prio, other)) = dominant_priority_split(scores, wc, total, true) {
                 let half = total / 2;
                 assert!(
                     prio <= half && prio > total / wc && other >= 4,
@@ -12836,7 +12937,7 @@ mod tests {
         sorted_scores.sort_by_key(|&s| std::cmp::Reverse(s));
         assert_eq!(sorted_scores[0], score_idx10, "idx=10 must remain #1");
         assert_eq!(
-            dominant_priority_split(&sorted_scores, 4, 24),
+            dominant_priority_split(&sorted_scores, 4, 24, true),
             Some((9, 5)),
             "idx=10 must remain dominant in dominant_priority_split (sorted={sorted_scores:?})"
         );
