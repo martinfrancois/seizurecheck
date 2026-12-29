@@ -117,7 +117,9 @@ numbers, which a release never changes.
    Also check a whole film with the program of the Linux archive from that commit, on a quiet
    machine with 24 threads, under all six rule sets and under Ofcom alone, as
    [the performance page](performance.md#reproducing-the-full-dominion-measurements) describes. With
-   both reports, all six rule sets must end within 16 minutes and Ofcom within 15. A hosted runner
+   both reports, all six rule sets must end in less than 16 minutes and Ofcom in less than 15
+   ([ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)).
+   A hosted runner
    has four processors, so it can't show that fewer of 24 are busy
    ([ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
 3. On a clean checkout of that same commit, check only the private broadcasts locally. Do not

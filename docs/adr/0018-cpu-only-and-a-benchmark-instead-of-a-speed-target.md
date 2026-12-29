@@ -16,6 +16,9 @@ Narrowed by [ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-i
 benchmark also runs on pull requests and pushes to `main` that change the analysis or the benchmark,
 and every night, against a pinned commit too.
 
+Narrowed by [ADR 0693](0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md):
+version 1.0.0 has a time limit for one film on one machine. The specs still name no speed.
+
 ## Context and Problem Statement
 
 martinfrancois's brief asked that the tool "should have a good performance"

@@ -15,6 +15,10 @@ the head's.
 Narrowed by [ADR 0607](0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md): a
 second comparison measures the whole command on a real clip, with the decoder and both reports.
 
+Narrowed by [ADR 0693](0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md):
+for version 1.0.0 the whole film has to take less than 16 minutes with all six rule sets, and less
+than 15 with Ofcom alone. The baseline still moves only when both take less than 15 minutes.
+
 ## Context and Problem Statement
 
 [PR #723](https://github.com/martinfrancois/seizurecheck/pull/723) and

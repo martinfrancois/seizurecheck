@@ -128,5 +128,6 @@ The whole film:
 
 The whole check with the chosen option was still 0.4 s over the limit of 16 minutes. Its first pass was about 9 s slower than
 in the other check. The change doesn't touch the first pass, so the whole checks don't show the full gain.
+With the later changes, version 1.0.0 is [within the limit](../performance.md#full-dominion-at-version-100).
 
 Look at it again when the size of a batch or the number of workers changes.

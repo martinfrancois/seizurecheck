@@ -3,6 +3,9 @@
 How fast the analysis runs and how much memory it holds, how to measure it, and the figures of the
 latest measurement. [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)
 says why seizurecheck has a benchmark instead of a speed target.
+[ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)
+says how long a two-hour film may take in version 1.0.0, and
+[the final figures](#full-dominion-at-version-100) how long it takes.
 
 A command that a measurement ran is given as it was run. From version 0.6.0 to 0.7.1 the identifiers
 of the rule sets had no edition, so its `--rule-set ofcom` is `--rule-set ofcom-2017` today
@@ -400,9 +403,12 @@ download, made with `cargo xtask dist` before the version number was raised. The
 | musl, Ofcom Annex 1 (`--rule-set ofcom`) | 16m24.18s (984.18 s) | 182.9 | 13,390.8 core-s | 13.6 | 4.90 GiB | 1 |
 | musl, all six rule sets | 20m12.12s (1,212.12 s) | 148.5 | 22,288.5 core-s | 18.4 | 7.28 GiB | 1 |
 
-Both builds are over the 15 minutes of
-[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) for both rule set
-choices. The archive takes 2% longer than the glibc build under Ofcom and 9% longer under all six, and needs
+Both builds are over the 15 minutes that
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) named for both rule set
+choices when this was measured. For version 1.0.0,
+[ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)
+asks for less than 16 minutes with all six and less than 15 with Ofcom alone. Both builds are over that
+too, and [version 1.0.0](#full-dominion-at-version-100) is within it. The archive takes 2% longer than the glibc build under Ofcom and 9% longer under all six, and needs
 less memory. The JSON reports of the two builds are the same byte for byte.
 
 With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with the memory reduction above, and
@@ -416,7 +422,8 @@ tightens Pass-1 and parallel replay bounds. An intermediate build lowered the pe
 and HTML reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is
 not known because other programs ran beside it. That build replayed on 2 workers with batches of 6
 frames. The replay now has [3 workers and batches of 2](#workers-and-batches-of-the-replay), and a table
-there has the film with them, measured with a trial build. The Pass-1 and full-film
+there has the film with them, measured with a trial build. With them and the later changes,
+[version 1.0.0](#full-dominion-at-version-100) reaches the target with `3.94` GiB. The Pass-1 and full-film
 peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and
 burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
@@ -631,12 +638,12 @@ beside concurrent background load on 2026-12-28 so elapsed times are omitted; bo
 
 #### Full Dominion before version 1.0.0
 
-**These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
+**These are not the figures of version 1.0.0**, which are in [the next section](#full-dominion-at-version-100). The program was an unreleased musl build with the open speed
 changes for version 1.0.0 and the changes of [issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097)
 and [issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009). The same code was built twice, once with
-musl's own allocator, which `main` has, and once with `mimalloc` 3.3.2. Version 1.0.0 will not have that version of
-`mimalloc`. The rows with musl's allocator show the code with the allocator that `main` has now. The code and the
-allocator can still change before that release.
+musl's own allocator, which version 0.7.1 has, and once with `mimalloc` 3.3.2. Version 1.0.0 has `mimalloc` 3.7.3 in
+its Linux programs ([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)), and its code changed after these
+runs.
 
 Measured once for each row on 2026-12-27 with 24 threads, both reports and no `--memory`, on a Core Ultra 9 285
 limited to 65 W on average over 56 seconds. Everything else on the machine, the measuring included, took 0.6 to 0.9
@@ -659,13 +666,13 @@ different days and there is one of each, so 3% is too little to be sure of.
 
 On the same code, `mimalloc` 3.3.2 takes 12% less time than musl's allocator under all six and its peak RSS is 13%
 higher. Under Ofcom it takes 2% less time, which one run of each can't tell from chance, and its peak RSS is 7%
-higher. Version 3.7.2 was not measured on the whole film. On 12 cuts of 20 to 23 s from it, under all six rule sets, a
+higher. Version 3.7.2 was not measured on the whole film with this code. On 12 cuts of 20 to 23 s from it, under all six rule sets, a
 build with 3.7.2 took 10.5% less time than the same code with musl's allocator, and its peak memory was 4.8% higher in
 the median (two rounds on 2026-12-27). Both of those had older code, from shortly after version 0.7.0.
 
 In these runs, Ofcom was within the 15 minutes of
-[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) with either allocator, and all six
-were not. With musl's allocator Ofcom had only 29 s to spare, so one run can't show that it always stays within them.
+[ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)
+with either allocator, and all six were not within their 16. With musl's allocator Ofcom had only 29 s to spare, so one run can't show that it always stays within them.
 
 A build of the same program code without the changes of the two issues ran once on 2026-12-26 with all six rule sets.
 It had `mimalloc` 3.3.2 with the same settings, so it can be compared with the last row above. The JSON and HTML
@@ -700,11 +707,93 @@ show how much the two changes save in the whole check:
 The last step did not get shorter, although the last look at the file did. That look ended about 7 s before the check,
 and the rest was writing the HTML report of 6.0 GB, which takes about as long as the whole step did before.
 
+#### Full Dominion at version 1.0.0
+
+These are the figures for version 1.0.0. They come from the final program. It was made like the one in the archive for
+Linux x86-64, with `cargo xtask dist`, shortly before the release, so it still calls itself 0.7.1. The README and
+the table of ADR 0693 give its figures too. Its SHA-256 is
+`fd496b42518a87efc80ccdc393673efdb39a7e2997c1587032171397ef9b4eae`. The code is
+[state 11](#states-of-the-code-between-070-and-100) with later changes, among them the editions in the names of
+the rule sets and `mimalloc` 3.7.3 with the settings of [ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md).
+
+Two earlier programs checked the film on the same day. The first has the SHA-256
+`90ac93c6d1caa1ef07fa9b7753e81bf34282032f789a3647ab180ad39c4fb1cf`, and three changes came after it. The second,
+`6fbd79f22dcfb2a3509e220348a94a1a6f5ee5e53c3e8afe16c0b6c4a7e5b8ba`, already has the two changes to the use of memory:
+
+- The program now gives unused memory back before every analysis, and not only before one in a single pass. In a check
+  of this film that is one call before the first pass.
+- The [small parallel pass](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) starts
+  at 175 bytes per pixel above the estimate instead of 145. The runs here had far more memory than that and
+  took the full parallel pass, so this change doesn't touch them.
+- Only the final program has the repair of [issue 1214](https://github.com/martinfrancois/seizurecheck/issues/1214),
+  after which a pattern is judged the same in every run.
+
+Each row is one run on 2026-12-29 with `--threads 24 --memory 32GB` and both reports, on a Core Ultra 9 285
+limited to 65 W on average over 56 seconds. With the final program, all six started at 16:38 and Ofcom alone at
+17:03, local time. With the first they started at 05:31 and 06:03, with the second at 11:33 and 12:03:
+
+| Rule sets | Program | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| all six rule sets | final | 15m44.61s (944.61 s) | 190.6 | 18,089 core-s | 19.1 | 3.94 GiB (`4,133,432` KiB) | 1 |
+| all six rule sets | first | 15m48.50s (948.50 s) | 189.8 | 18,134 core-s | 19.1 | 3.90 GiB (`4,086,088` KiB) | 1 |
+| all six rule sets | second | 15m30.88s (930.88 s) | 193.4 | 18,009 core-s | 19.3 | 3.84 GiB (`4,025,700` KiB) | 1 |
+| Ofcom Annex 1 (`--rule-set ofcom-2017`) | final | 11m01.45s (661.45 s) | 272.1 | 11,346 core-s | 17.2 | 2.13 GiB (`2,234,740` KiB) | 1 |
+| Ofcom Annex 1 (`--rule-set ofcom-2017`) | first | 11m41.34s (701.34 s) | 256.6 | 11,464 core-s | 16.3 | 2.07 GiB (`2,172,864` KiB) | 1 |
+| Ofcom Annex 1 (`--rule-set ofcom-2017`) | second | 11m00.66s (660.66 s) | 272.4 | 11,314 core-s | 17.1 | 2.10 GiB (`2,200,260` KiB) | 1 |
+
+The runs of all six lie within 17.6 s of each other and those of Ofcom alone within 40.7 s. The highest peak of all
+six is 2.7% above the lowest. One run each can't show which program is faster or needs less memory, or what the
+differences come from. All three programs wrote the same JSON and HTML reports byte for byte.
+
+All runs in the table are within the limits of
+[ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md).
+With the final program, all six end 15.4 s before their 16 minutes and Ofcom 3m58.55s before its 15. The peak of all
+six is then 192 MiB below the 4.13 GiB (4,229 MiB) that
+[ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
+aims for. The JSON reports have 54.7 and 6.5 MB, the HTML report of all six has 6.0 GB.
+
+Other work took 0.42, 0.55 and 0.15 processors on average beside all six, and 0.15, 1.93 and 0.13 beside Ofcom, in
+the order final, first and second program. It can only slow a check down. With one run each, another run can still take
+some seconds more or less. Some starts on that day were stopped, because other work took more than three processors
+for a minute. They gave no time.
+
+**Beside more other work, all six took longer than 16 minutes.** Earlier that afternoon the final program took
+16m27.94s with all six and a peak of 3.94 GiB (`4,129,644` KiB), beside 1.44 processors of other work. Ofcom took
+12m01.26s with a peak of 1.97 GiB (`2,066,388` KiB), beside 1.86 processors. So both ran again, this time with at most
+0.6 processors of other work as the condition, and the table has those runs. On the day before, with `mimalloc` 3.7.2
+and slightly older code, all six took 15m53.19s with 0.15 processors of other work and 16m01.35s with 0.40.
+
+| Machine during the run | All six, final | All six, first | All six, second | Ofcom, final | Ofcom, first | Ofcom, second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory available at the start | 20.8 GiB | 19.7 GiB | 21.5 GiB | 21.2 GiB | 21.4 GiB | 21.4 GiB |
+| Mean clock, performance and efficient cores | 3.16 and 3.12 GHz | 3.17 and 3.13 GHz | 3.17 and 3.13 GHz | 3.42 and 3.35 GHz | 3.34 and 3.30 GHz | 3.43 and 3.35 GHz |
+| Temperature of the processor, mean and highest | 86 and 101 °C | 86 and 100 °C | 86 and 103 °C | 86 and 101 °C | 86 and 100 °C | 86 and 100 °C |
+| Time throttled because of the temperature | 13.2 s | 16.9 s | 15.1 s | 17.2 s | 21.4 s | 12.1 s |
+
+Against the archive of [version 0.7.0](#full-dominion-at-version-070), the final program takes 22% less time, 19% less
+CPU time and 46% less memory with all six. Ofcom takes 33% less time, 15% less CPU time and 57% less
+memory. The runs were on different days, and this compares one of each.
+
+[ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md) compares the film with musl's own allocator. It also
+has a check of the whole film under all six rule sets with the memory that a computer with 8 GB has free, on 8 threads:
+35m08s with a peak of 2.53 GiB, while up to 627 MiB lay in swap. It ran with
+[the program of the ProRes checks](#one-hour-of-hd-prores), which has the first of the three later changes, in a group
+of processes with a memory limit and not on a real computer with 8 GB.
+
 ### Reproducing the full Dominion measurements
 
-To reproduce the 1080p *Dominion* timings anchored at
-[6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b)
-and verify byte-identical reports on a Linux machine:
+These steps time a check of the whole film on a Linux machine and compare the reports. They serve two
+purposes, which need different programs:
+
+- **The time limits of version 1.0.0**
+  ([ADR 0693](adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)):
+  the Linux archive that people download, on the Core Ultra 9 285 machine.
+- **The pinned baseline**
+  [6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b),
+  or a candidate for the next one: a glibc build, as the baseline was.
+
+A musl build and a glibc build have different allocators, so the difference between their times is not
+that of the code alone.
 
 1. **Fetch and verify the input file.** Download the publisher's 1080p MP4 from
    [dominionmovement.com/download](https://dominionmovement.com/download) (CC BY 4.0), keep the
@@ -716,7 +805,17 @@ and verify byte-identical reports on a Linux machine:
    # c8b26b838d869c274d66ae10c141ade54ea71622b8ed999b864ddc96b33e018c
    ```
 
-2. **Build and export an uninstrumented release binary.** Either build natively on the host with
+2. **Get an uninstrumented release program.** For the time limits, take the archive for Linux x86-64
+   from the release page, or build it as the release does and unpack it
+   ([Releasing](releasing.md)):
+
+   ```sh
+   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+   ```
+
+   Write down the commit, the SHA-256 of the program, and its allocator with the settings.
+
+   For the baseline, make a glibc build. Either build natively on the host with
    the pinned toolchain (`cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli`,
    yielding `target/release/seizurecheck`) or build inside `ci/run` and copy the executable out of
    the container's target volume onto the host:
@@ -727,15 +826,30 @@ and verify byte-identical reports on a Linux machine:
    ci/run sh -c 'mkdir -p /work/target/perfbin && cp /var/cache/seizurecheck/target/release/seizurecheck /work/target/perfbin/'
    ```
 
-3. **Check host load, RAM and cooling before starting.** Record 1-minute load average
+3. **Check the program before it gets the machine.** A run takes the whole machine for about a quarter of
+   an hour, so find mistakes first. The complete checks have passed on the commit. JSON, HTML and exit
+   codes are the same as those of the program it is compared with, on several stream-copy excerpts from
+   all over the film (step 7), with 24 threads and enough memory for the full parallel pass. At least one
+   excerpt has pattern failures, so that the detailed replay runs.
+
+4. **Check host load, RAM and cooling before starting.** No build, test or other measurement runs, and
+   none starts until the run has ended. Wait until the processors are less than 12% busy for 40
+   seconds. Record 1-minute load average
    (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
    (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). The 24-thread all-six
-   1080p25 analysis holds up to 8 decoded frames ahead and 24 before the analysis (ADR 0684). At version
-   0.7.0 it peaks at 9.15 GiB RSS with glibc and 7.28 GiB with musl. It takes the full parallel pass only from 16.8 GB of available
+   1080p25 analysis holds up to 8 decoded frames ahead and 24 before the analysis (ADR 0684). The archive
+   of version 1.0.0 peaks at 3.94 GiB RSS, that of 0.7.0 at 7.28 GiB. It takes the full parallel pass only from 16.8 GB of available
    memory, so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
-   concurrent builds or tests. Warm the OS page cache once
+   concurrent builds or tests. State `--memory 32GB`, as the figures of version 1.0.0 did. Then the
+   program takes the full parallel pass whatever the other programs hold at the start. Warm the OS page cache once
    (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk
    seek latency does not distort the first run.
+
+   Record what else runs, at least every 30 seconds. The processor time of the whole machine less that
+   of the program is the other work. The runs of 2026-12-29 above had between 0.13 and
+   1.93 cores of it on average. Stop a run and repeat it when other work takes more than 3 cores for a minute.
+   When a run ends above a time limit beside other work, repeat it with less of it, at most 0.6 cores on
+   average, before it says anything about the program.
 
    Record the clock for the whole run as well: once a second the mean of
    `/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq`, separately for the 8 performance cores and the
@@ -753,22 +867,22 @@ and verify byte-identical reports on a Linux machine:
      idle cores can still save much time, but less than the number of cores suggests. Compare the elapsed
      time and the instructions. Core-seconds also rise when the clock falls.
 
-4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
+5. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
    outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
    all-six HTML report embeds still frames for every failure and had 5.51 GB before
    [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md). The pictures in it, each
    counted once, had 2.9 GB, and they wait in a temporary file in the same directory while the command
-   runs. Both are larger since, by estimate 5.8 to 6.1 GB and 3.1 to 3.2 GB):
+   runs. Both are larger since: at version 1.0.0 the report has 6.0 GB, the pictures by estimate 3.1 to 3.2 GB):
 
    ```sh
    out="$(mktemp -d)"
-   bin="$PWD/target/perfbin/seizurecheck" # or target/release/seizurecheck for a native build
+   bin=/path/to/seizurecheck # the program of step 2
    film=/path/to/Dominion_2018_1080p.mp4
 
-   /usr/bin/time -v "$bin" --threads 24 --rule-set ofcom-2017 \
+   /usr/bin/time -v "$bin" --threads 24 --memory 32GB --rule-set ofcom-2017 \
      --json "$out/ofcom.json" --html "$out/ofcom.html" "$film"
 
-   /usr/bin/time -v "$bin" --threads 24 \
+   /usr/bin/time -v "$bin" --threads 24 --memory 32GB \
      --json "$out/all6.json" --html "$out/all6.html" "$film"
    ```
 
@@ -776,15 +890,19 @@ and verify byte-identical reports on a Linux machine:
    (`(user + sys) / wall`), maximum resident set size, exit code (`1` for both), and post-run load
    average and CPU temperature.
 
-5. **Verify bit-exact parity against a reference build.** On the same crate version and input
+   To compare two programs, run both under the same rule sets before the other choice, and repeat in the
+   order A, B, B, A when the difference is small. Runs on different days, or with other work beside one
+   of them, don't show a small difference.
+
+6. **Verify bit-exact parity against a reference build.** On the same crate version and input
    basename (`Dominion_2018_1080p.mp4`), compare JSON byte for byte (`cmp`). Across crate versions
    or release tags, normalize `tool_version` in JSON and HTML as well as the ADR 0161 documentation
    link ref (`blob/<ref>/docs/`) in HTML before comparing byte for byte. The images in the HTML differ
    on the two sides of [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md), so
    decode them there and compare their pixels.
 
-6. **Rapid local iteration before full-film runs.** During optimisation work, avoid running the
-   full film, about 20 minutes at version 0.7.0, after every small edit. Use
+7. **Rapid local iteration before full-film runs.** During optimisation work, avoid running the
+   full film, about 16 minutes at version 1.0.0, after every small edit. Use
    `cargo xtask benchmark --against-baseline --suite film`
    plus standalone stream-copy excerpts (`ffmpeg -ss <start> -t <seconds> -i Dominion_2018_1080p.mp4 -c copy excerpt.mp4`)
    analysed without `--from`/`--to` (time-range flags disable frame-threaded decoding and parallel
@@ -798,7 +916,7 @@ measured about 15 minutes for HardingFPA Desktop 6.2.1 to check one hour of HD P
 under Ofcom on a Xeon E5-1620 v3. That rate would give 30 minutes for two hours. The test
 doesn't give an exact frame rate or raster, and the machine here is different. The next two sections
 have ProRes on this machine: an hour that repeats ten minutes six times, and a real half hour. By the
-half hour, an hour of *Dominion* takes about 20 minutes on the Core Ultra 9 285, not 15.
+half hour, an hour of *Dominion* takes about 20 minutes with version 1.0.0 on the Core Ultra 9 285, not 15.
 
 In [Itochu's separate UHD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/01/6946/),
 one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon W-2133.
@@ -818,9 +936,9 @@ hour of HD ProRes 422 under Ofcom. **By a real half hour, an hour of *Dominion* 
 5 minutes.** The file of this section stays under 15 minutes, but it repeats the same ten minutes six times.
 The real half hour, in [the next section](#a-real-half-hour-of-hd-prores), gives about 20 minutes for an hour.
 
-Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
-24 threads, both reports written, and no other job on the machine. The programs are builds for glibc, made in
-the CI container, not the musl build of the release archives:
+All rows were measured on the Intel Core Ultra 9 285 with 24 threads and both reports written. The first four are of
+2026-12-25, with no other job on the machine and with builds for glibc, made in the CI container, not the musl build
+of the release archives. The last one is of 2026-12-29, with 0.83 processors of other work on average:
 
 | Program | Rule sets | Elapsed | Frames/s | CPU time | Effective cores | Peak RSS |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -828,12 +946,24 @@ the CI container, not the musl build of the release archives:
 | The same with [#992](https://github.com/martinfrancois/seizurecheck/pull/992), several decoder threads | Ofcom | 15m05.02s | 99.4 | 15,942.1 core-s | 17.6 | 2.73 GiB |
 | Version 0.7.0 | Ofcom | 14m52.19s | 100.9 | 15,645.0 core-s | 17.5 | 2.61 GiB |
 | `4eb6cd07` with #992 | All six | 36m53.48s | 40.7 | 39,118.6 core-s | 17.7 | 6.49 GiB |
+| Version 1.0.0, shortly before the release | Ofcom | 14m37.55s | 102.6 | 14,944.0 core-s | 17.0 | 1.85 GiB |
+
+**The program of version 1.0.0** in this section and the next was made with `cargo xtask dist`, like the archive for
+Linux x86-64, so it is a musl build. It still calls itself 0.7.1. Its SHA-256 is
+`de22a79ee8e8ba5fdf26f27b86e3fb4437722d65d02b2705e3ca8884a23f6f9a`. Two things changed after it. The
+[small parallel pass](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) now starts
+at 175 bytes per pixel above the estimate instead of 145. None of these runs had an amount of memory near that
+limit. And [issue 1214](https://github.com/martinfrancois/seizurecheck/issues/1214) was repaired. The runs here
+weren't repeated with that. On two passages of *Dominion* of one minute each, the mean times of four runs with and
+without the repair differed by less than 0.5%.
 
 * **Ofcom alone:** decoding on several threads takes 37% off the time, for 14% more CPU time. Version 0.7.0
-  is just under 15 minutes on this repeated file. It didn't run on a longer stretch of ProRes without
-  repeats. A later trial did, and gives about 20 minutes for an hour ([the next section](#a-real-half-hour-of-hd-prores)).
-* **All six:** the hour takes about 37 minutes, 2.4 times as long as Ofcom alone. Decoding on several
-  threads hardly helps here, because the analysis sets the pace. The minute below shows it.
+  is just under 15 minutes on this repeated file, and version 1.0.0 took 14.6 s less than that. That is one run of
+  each, on different days and with different C libraries. The peak memory is 29% lower. Without repeats an hour takes
+  about 20 minutes ([the next section](#a-real-half-hour-of-hd-prores)).
+* **All six:** the hour took about 37 minutes, 2.4 times as long as Ofcom alone. Decoding on several
+  threads hardly helps here, because the analysis sets the pace. The minute below shows it. The program of version
+  1.0.0 didn't run the hour under all six.
 
 Each program ran the hour once. How much a run varies comes from one minute of the same film, three
 runs for each program in turning order, as median and range:
@@ -848,6 +978,17 @@ minute and for the hour under Ofcom. Version 0.7.0 gives the same two reports fo
 hour under all six rule sets ran only with #992, because the minute shows so little difference between
 the programs.
 
+The same minute on 2026-12-29, with the archive of version 0.7.0 for Linux x86-64 and the program of version 1.0.0,
+again three runs each in turn. The time is median and range, the peak the highest of the three:
+
+| Rule sets | 0.7.0 | 1.0.0 | Difference of the medians | Peak RSS, 0.7.0 and 1.0.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Ofcom | 13.87 s (13.70 to 14.33) | 11.05 s (10.85 to 11.44) | -20.3% | 1.66 and 1.26 GiB |
+| All six | 33.61 s (33.55 to 33.95) | 29.45 s (29.32 to 29.61) | -12.4% | 4.13 and 2.04 GiB |
+
+For the hour under Ofcom and for the minute, the JSON reports of the two versions differ only in the version numbers
+and in the names of the rule sets and of their interpretations.
+
 **The files.** Both are ProRes 422 standard, 1920 by 1080, 25 frames a second, progressive, 10-bit 4:2:2
 (`yuv422p10le`), BT.709, with a time base of 1/12800, converted from the 1080p copy of *Dominion* with
 `ffmpeg -c:v prores_ks -profile:v standard`. The minute (seconds 1,000 to 1,060 of the film) has
@@ -859,8 +1000,9 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 
 * The scenes repeat.
 * The program reads the whole file for its fingerprint before the analysis, and once more at the end. The two
-  took about 40 s together here, 0.47 GB/s. For a real hour they take about 4 minutes, by the half hour
-  in the next section.
+  took about 40 s together with the programs of 2026-12-25, 0.47 GB/s. For a real hour they take about 4 minutes, by
+  the half hour in the next section. Version 1.0.0 hashes a file as small as the repeated one
+  [beside the analysis](#the-fingerprint-beside-the-analysis), but not a real hour on this machine.
 * From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
   read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
 
@@ -872,49 +1014,44 @@ the fast paths of the analysis
 ### A real half hour of HD ProRes
 
 The half hour is 45,000 different frames: seconds 1,000 to 2,800 of *Dominion*, converted like the files of
-the section above, 27,275,217,936 bytes. Measured on 2026-12-28 on the same machine, with 24 threads, both reports
-written, no other heavy job, `--memory 6GB` and Ofcom alone. Just before the two runs of the half hour, other work
-took 50% and 2% of one processor. The half hour wasn't in the page cache at the start of either run.
+the section above, 27,275,217,936 bytes. Measured on 2026-12-29 on the same machine with
+[the program of version 1.0.0](#one-hour-of-hd-prores), 24 threads, both reports written, `--memory 6GB` and Ofcom
+alone. The half hour wasn't in the page cache at the start of either run. Version 0.7.0 didn't run on it.
 
-The program was a trial, not a release: a musl build with mimalloc 3.7.2 as its allocator, which gave freed memory
-back at once in the replay. Its code was [state 11](#states-of-the-code-between-070-and-100), but with earlier forms
-of [#1201](https://github.com/martinfrancois/seizurecheck/pull/1201) and
-[#1202](https://github.com/martinfrancois/seizurecheck/pull/1202) in place of the final ones. Version 0.7.0 didn't run on
-the half hour.
+| Run | Elapsed | CPU time | Peak RSS | Other work on average |
+| --- | ---: | ---: | ---: | ---: |
+| First | 9m58.53s | 7,444 core-s | 1.78 GiB | 0.53 processors |
+| Second | 9m57.30s | 7,518 core-s | 1.78 GiB | 0.68 processors |
 
-| File | Run | Elapsed | CPU time | Peak RSS |
-| --- | --- | ---: | ---: | ---: |
-| Repeated hour | only one | 14m19.75s | 14,926.8 core-s | 1.83 GiB |
-| Real half hour | first | 10m03.23s | 7,516 core-s | 1.83 GiB |
-| Real half hour | second | 10m00.36s | 7,430 core-s | 1.80 GiB |
-
-**By this, an hour takes about 20 minutes 4 seconds**, twice the mean of the two runs. The rule was
+**By this, an hour takes about 19 minutes 56 seconds**, twice the mean of the two runs. The rule was
 fixed before the runs: the whole time counts twice, because the hashing and the analysis both grow with the
-length. No real hour was measured. The two runs gave the same JSON and HTML reports byte for byte.
+length. No real hour was measured. The two runs gave the same JSON and HTML reports byte for byte. A trial program of
+the day before gave 20 minutes 4 seconds in the same way, but on the repeated hour it took 14m19.75s, 17.8 s less than
+version 1.0.0. These runs can't tell the two apart.
 
 Where the time of the half hour goes, in seconds:
 
 | Part | First run | Second run | Mean | Processors busy |
 | --- | ---: | ---: | ---: | ---: |
-| Hashing before the analysis | 59.4 | 58.4 | 58.9 | 0.7 |
-| First pass | 391.7 | 392.4 | 392.1 | 18 |
-| Still frames and first part of the replay | 22.4 | 22.5 | 22.4 | 5 |
-| Rest of the replay, one long stretch with one reader | 67.6 | 67.9 | 67.7 | 2 |
-| Hashing at the end | 62.1 | 59.2 | 60.7 | 0.7 |
+| Hashing before the analysis | 60.3 | 59.3 | 59.8 | 0.7 |
+| First pass | 399.5 | 399.1 | 399.3 | 18 |
+| Still frames and first part of the replay | 21.0 | 21.4 | 21.2 | 5 |
+| Rest of the replay, one long stretch with one reader | 59.4 | 59.4 | 59.4 | 2.5 |
+| Hashing at the end | 58.3 | 58.2 | 58.2 | 0.7 |
 
 The two rows of the replay come from the positions in the file and the processor time while the program
 ran, not from a log of the program.
 
 * **The replay may grow differently.** It depends on what the scenes show, so another half hour can have more
   or less of it. But even with no still frames and no replay at all, and a first pass like this one, an
-  hour would take 17 minutes 3 seconds.
+  hour would take 17 minutes 15 seconds.
 * **The hashing takes a fifth of the time.** This file is larger than half of the free memory, so it doesn't get
   the shorter way of [the next section](#the-fingerprint-beside-the-analysis). A real hour of 55.4 GB would need
   about 111 GB of free memory for it, the repeated hour of 9.24 GB only 18.5 GB.
   [Issue 1203](https://github.com/martinfrancois/seizurecheck/issues/1203) has two ideas for such files.
-* **Version 0.7.0** took 32 s longer than this trial on the repeated hour. Nothing here suggests that it would
-  check a real hour faster than the trial. Part of the 32 s is probably the shorter hashing, which a file of
-  55 GB doesn't get on this machine. The two builds also differ in their C library and allocator.
+* **Version 0.7.0** took 14.6 s longer on the repeated hour. The shorter hashing of that file may account for all of
+  it, and a file of 55 GB doesn't get it on this machine. The two builds also differ in their C library and allocator.
+  So the repeated hour doesn't show which version would check a real hour faster.
 
 ### The fingerprint beside the analysis
 
@@ -3368,8 +3505,8 @@ free left 2.5 to 3.5 GB. Since [ADR 0684](adr/0684-the-queues-of-the-first-pass-
 takes 0.1 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
 again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
 them wait on the disk. Pictures on the disk no longer count as memory
-([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
-change yet.
+([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The
+[final check of the film](#full-dominion-at-version-100) has this change, but its steps were not timed.
 
 ### A rising red share from the code values
 

@@ -3,7 +3,8 @@
 Methodology and empirical lessons from cutting full two-hour 1080p *Dominion* analysis from a
 projected 4h52m to 14m53.78s (all six rule sets) and 12m05.83s (Ofcom Annex 1 alone) at the pinned
 baseline, with 100% bit-exact JSON and HTML parity.
-[Version 0.7.0 takes longer](../performance.md#full-dominion-at-version-070). Read this page before
+[Version 1.0.0](../performance.md#full-dominion-at-version-100) takes 15m44.61s and 11m01.45s with the
+Linux archive. [Version 0.7.0](../performance.md#full-dominion-at-version-070) took longer. Read this page before
 changing hot analysis/decoding paths, investigating a speed regression, reproducing full-film numbers,
 or updating `docs/performance-baseline.toml`.
 
@@ -104,6 +105,9 @@ SSE2). Remeasure before generalizing cache-size thresholds to ARM64 or other cac
   ([ADR 0607](../adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
 - Update `docs/performance-baseline.toml` only after clean, uninstrumented back-to-back full
   *Dominion* runs (Ofcom-only followed by all six, `--json` and `--html`) confirm both stay under
-  15 minutes with byte-identical reports. Move `programs` together with `commit`: to the same commit
+  15 minutes with byte-identical reports. For all six rule sets that is stricter than the limit
+  of 16 minutes for version 1.0.0
+  ([ADR 0693](../adr/0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md)).
+  Move `programs` together with `commit`: to the same commit
   when it has all three examples. The exact reproduction procedure is in
   [Reproducing the full Dominion measurements](../performance.md#reproducing-the-full-dominion-measurements).

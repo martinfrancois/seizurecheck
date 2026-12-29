@@ -1263,9 +1263,8 @@ machine with that much memory available
 A run that writes an HTML report keeps the pictures for it in a temporary file until the reports are
 written, so it needs room for the pictures and the reports at the same time. The pictures usually
 take about three quarters of the size of the HTML report, or less when several rule sets fail at the
-same frames. For a film of two hours under all six rule sets that is about 3.2 GB, beside a report
-of 5.8 to 6.1 GB, estimated from
-[a measured film](performance.md#reproducing-the-full-dominion-measurements). It can be more, because the
+same frames. For a film of two hours under all six rule sets that is by estimate about 3.2 GB, beside a
+report of 6.0 GB in [a measured film](performance.md#full-dominion-at-version-100). It can be more, because the
 file also keeps pictures of frames that no failure needs in the end. A run with `--no-html`,
 or with `--json -` and no `--html`, keeps no pictures.
 

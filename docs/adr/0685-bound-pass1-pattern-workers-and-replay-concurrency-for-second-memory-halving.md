@@ -97,8 +97,8 @@ passage by `138` MiB and the 111m40s to 116m40s passage by `66` MiB (the full fi
 measured with that build). All of those Pass-1 and full-film peaks were measured under the tighter
 Pass-1 queue (`20..=24`) and burst-worker (`1`/`0`) limits before those Pass-1 limits were restored
 to recover `+18.9%` first-pass elapsed overhead and paired with early `lum_q` return (`OracleOnly`)
-and `MAX_LUM_Q_SPARES = 20` (peaks for the restored Pass-1 state with early `lum_q` return have not
-yet been measured on the full film).
+and `MAX_LUM_Q_SPARES = 20` (peaks for the restored Pass-1 state with early `lum_q` return had not
+yet been measured on the full film then. The [consequences](#consequences) have the peak of version 1.0.0).
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
 (capping parallel replay workers to 3 instead of up to 4), narrows
@@ -215,7 +215,9 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
   all seven combinations.
 * Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
-  `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
+  `4.34` GiB peak come from 2 workers with batches of 6. Later changes lowered the peak again: with 3
+  workers and batches of 2, version 1.0.0 holds at most `3.94` GiB on the film
+  ([the figures](../performance.md#full-dominion-at-version-100)), so the goal of `4.13` GiB is met.
 * Good, because on the passages measured the replay stays within the memory of the small parallel pass. With
   `--memory 4.1GB` the 580-second passage peaked at 4.82 GB with 3 workers
   ([state 7](../performance.md#states-of-the-code-between-070-and-100)) and at 3.61 GB with 2
