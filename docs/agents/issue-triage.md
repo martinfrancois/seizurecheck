@@ -82,12 +82,13 @@ account claims an available issue with `/take`, as
 issue has `help wanted` and nobody holds it, and otherwise replies with the
 reason. `ci/issue.sh start <number> "<note>"` writes that `/take` comment for such an account,
 with the note on the next line. Put into the note what a reader should know, for example that a
-coding agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you
-learned in a comment of your own.
+coding agent does the work. `ci/issue.sh stop` writes the `/untake` comment that gives the issue
+back. Add what you learned in a comment of your own.
 
 The claim bots change only the assignee, and the workflow of
 [What the workflow corrects](#what-the-workflow-corrects) does the rest in the run that follows
-theirs. If a contributor stops before the inactivity timeout, a maintainer can unassign them.
+theirs. If a contributor stops before the inactivity timeout, they can comment `/untake`, or a
+maintainer can unassign them.
 The contributor label stays through assignment and release.
 
 ## What the workflow corrects

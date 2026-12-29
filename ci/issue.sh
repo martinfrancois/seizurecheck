@@ -20,6 +20,7 @@ usage: ci/issue.sh start <number> [note]         take an issue: assign yourself,
 
 An account that may not change the issue gets a comment on it from `start` and `stop` instead.
 `start` writes `/take`, which the claim workflow answers, and the note on the next line.
+`stop` writes `/untake`, which the claim workflow answers too.
 EOF
   exit 2
 }
@@ -141,8 +142,8 @@ stop() {
   local number=$1
   load_issue "$number"
   if [ "$may_set" != true ]; then
-    gh issue comment "$number" --repo "$repo" --body "I've stopped working on this."
-    echo "#$number: a comment says that you stopped. Write there what you learned and what is left."
+    gh issue comment "$number" --repo "$repo" --body "/untake"
+    echo "#$number: a /untake comment gives the issue back. Write there what you learned and what is left."
     return
   fi
   gh issue edit "$number" --repo "$repo" --remove-assignee @me >/dev/null
