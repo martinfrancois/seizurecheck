@@ -727,6 +727,16 @@ impl Ledger {
         }
     }
 
+    /// The last frame that the replay from memory may read of a stretch that is still open, when
+    /// `frames` frames were taken in. The patterns of a frame are measured only if the frame waits
+    /// for them when it is read, so a frame can't be read before that is decided. Its bounds can come
+    /// many frames later than the frame itself.
+    fn last_to_read(&self, stretch: &Stretch, frames: u32) -> u32 {
+        (stretch.last_inconclusive + 1)
+            .min(frames.saturating_sub(1))
+            .min(self.finalized_frame())
+    }
+
     /// Promotes a deferred restart candidate before window eviction can discard its predecessor.
     fn promote_candidate(&mut self, oldest: u32, bands: &Bands) {
         if self.stretches.is_empty()
@@ -1499,10 +1509,15 @@ impl Analyzer {
             if !closed && start > oldest + 64 {
                 return;
             }
-            let last = if !closed && last + 40 >= frames {
-                stretch.last_inconclusive.min(frames.saturating_sub(1))
-            } else {
+            let last = if closed {
                 last
+            } else {
+                let last = ledger.last_to_read(stretch, frames);
+                if last + 40 >= frames {
+                    last.min(stretch.last_inconclusive)
+                } else {
+                    last
+                }
             };
             if let WindowEnd::Finished(stated) = end {
                 ledger.stated = stated;
@@ -1904,9 +1919,13 @@ fn roll_phase_parts(
         || ledger.restart.as_ref().map_or(1, |(n, _)| *n),
         |s| s.from,
     );
+    // The roll ends more than 200 frames before the newest frame, and at most 80 frames wait for
+    // their bounds unless a caller sets a longer queue. So the last frame that is decided is the
+    // nearer end only with such a queue. No clip is known that gets another result without this.
     let trial_cap = active
         .and_then(|s| s.trials.first())
-        .map_or(u32::MAX, |(t, _)| t.saturating_sub(1));
+        .map_or(u32::MAX, |(t, _)| t.saturating_sub(1))
+        .min(ledger.finalized_frame());
     let pattern_meta: Vec<RollPatternMeta> = patterns
         .iter()
         .map(|stage| RollPatternMeta {
@@ -3046,10 +3065,15 @@ fn read_window_parts(
         if !closed && start > oldest + 64 {
             break;
         }
-        let last = if !closed && last + 40 >= frames {
-            stretch.last_inconclusive.min(frames.saturating_sub(1))
-        } else {
+        let last = if closed {
             last
+        } else {
+            let last = ledger.last_to_read(stretch, frames);
+            if last + 40 >= frames {
+                last.min(stretch.last_inconclusive)
+            } else {
+                last
+            }
         };
         let mut replayed_count = 0_usize;
         let budget: usize = if start <= oldest + 48 { usize::MAX } else { 4 };
@@ -3904,8 +3928,7 @@ impl Analyzer {
             let snap_last = if was_closed {
                 raw_last.min(frames)
             } else {
-                let finalized = ledger.finalized_frame();
-                raw_last.min(frames.saturating_sub(1)).min(finalized)
+                ledger.last_to_read(stretch, frames)
             };
             let start = ledger.run.as_ref().map_or(first, |r| r.expected);
             let can_start = start <= snap_last && start >= oldest;

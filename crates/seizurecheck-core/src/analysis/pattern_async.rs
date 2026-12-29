@@ -1202,6 +1202,8 @@ pub(super) enum ScansSeen {
     All,
     /// None.
     None,
+    /// Every scan that has begun, except those of this many newest frames.
+    Behind(usize),
 }
 
 /// Dynamic frame-parallel task scheduler + ordered sequencer for pattern bounds on shared [`Bands`].
@@ -1377,14 +1379,18 @@ impl AsyncPatternBounds {
     /// look at the scans that have ended.
     #[cfg(test)]
     fn may_look(&mut self) -> bool {
-        if self.seen == ScansSeen::All {
-            while self.pending.len() < self.in_flight {
-                let done = self.rx.recv_timeout(core::time::Duration::from_mins(1));
-                let done = done.expect("every scan ends");
-                self.pending.insert(done.number, done);
-            }
+        let looks = match self.seen {
+            ScansSeen::AsTheyEnd => return true,
+            ScansSeen::All => true,
+            ScansSeen::None => false,
+            ScansSeen::Behind(frames) => self.in_flight > frames,
+        };
+        while looks && self.pending.len() < self.in_flight {
+            let done = self.rx.recv_timeout(core::time::Duration::from_mins(1));
+            let done = done.expect("every scan ends");
+            self.pending.insert(done.number, done);
         }
-        self.seen != ScansSeen::None
+        looks
     }
 
     /// Sets an explicit frame-count backpressure cap, disabling the default luminance byte cap.

@@ -1473,9 +1473,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::analysis::Verdict;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, FieldOrder, Pixels, StripeLines, TimeBase};
-    use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, WCAG_2_3_1};
+    use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, WCAG_2_3_1};
 
     const RULES: [RuleSet; 3] = [OFCOM_ANNEX_1, WCAG_2_3_1, ITU_R_BT1702_3];
 
@@ -2190,6 +2191,92 @@ mod tests {
                 }
             })
             .unwrap();
+    }
+
+    /// What the analysis with frames in memory gives when the pattern bounds stay `behind` frames
+    /// behind the frames taken in.
+    fn with_late_bounds(rules: &[RuleSet], frames: &[Frame], behind: usize) -> Analysis {
+        let options = ParallelOptions {
+            threads: NonZeroUsize::new(4).unwrap(),
+            pattern_bounds: true,
+            pattern_queue: Some(1_000),
+            recent_bytes: 1 << 30,
+            ..ParallelOptions::default()
+        };
+        let format = *frames[0].format();
+        let mut analysis =
+            ParallelAnalyzer::with_options(rules, ViewingCondition::Default, format, options)
+                .unwrap();
+        analysis.see_scans(crate::analysis::pattern_async::ScansSeen::Behind(behind));
+        source(&mut analysis, frames);
+        analysis.replay_recent(None, |_, _| {});
+        for (first, last) in analysis.replay_stretches(None) {
+            for position in first..=last {
+                analysis.replay(position, &frames[usize::try_from(position).unwrap()]);
+            }
+        }
+        analysis.finish(None).unwrap().expect("a result")
+    }
+
+    /// Stripes on the left `width` of 128 columns that stand still, swap light and dark once in
+    /// frame number `swap`, and are gone in the frame after it. 25 frames a second.
+    fn stripes_that_swap_once(width: usize, from: i64, swap: i64) -> Vec<Frame> {
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 25).unwrap();
+        (1..=150_i64)
+            .map(|number| {
+                let light = usize::from(number == swap);
+                let shown = (from..=swap).contains(&number);
+                let rgb: Vec<u16> = (0..128 * 64_usize)
+                    .flat_map(|i| {
+                        let striped = shown && i % 128 < width;
+                        let grey = if !striped {
+                            100
+                        } else if (i / 128 / 4) % 2 == light {
+                            180
+                        } else {
+                            60
+                        };
+                        [grey; 3]
+                    })
+                    .collect();
+                let timestamp = Timestamp {
+                    pts: number - 1,
+                    time_base,
+                };
+                Frame::new(format, timestamp, Pixels::PackedRgb(rgb)).unwrap()
+            })
+            .collect()
+    }
+
+    /// How far the pattern bounds are behind the frames depends on the threads. The replay from
+    /// memory once read a frame before its bounds had said that it needs the detailed measurement,
+    /// and the frame then kept the motion of the frame before it. In the clip of one swap no other
+    /// frame fails, and the video passed.
+    #[test]
+    fn late_pattern_bounds_give_the_result_of_the_detailed_measurement() {
+        let one_swap = stripes_that_swap_once(40, 65, 83);
+        let turning = crate::analysis::plain::varied::turning(2, 150).frames;
+        for (rules, frames) in [
+            (&[OFCOM_ANNEX_1][..], &one_swap),
+            (&RULE_SETS, &one_swap),
+            (&[OFCOM_ANNEX_1], &turning),
+        ] {
+            let format = *frames[0].format();
+            let mut detailed = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+            for frame in frames {
+                detailed.push(frame).unwrap();
+            }
+            let expected = detailed.finish().unwrap();
+            for (rules, result) in rules.iter().zip(&expected.results) {
+                let fails = result.verdict == Verdict::Fail;
+                assert_eq!(fails, rules.pattern.is_some(), "{}", rules.short_name);
+            }
+            for behind in 0..80 {
+                let found = with_late_bounds(rules, frames, behind);
+                assert_eq!(found, expected, "{behind} frames behind");
+            }
+        }
     }
 
     #[test]

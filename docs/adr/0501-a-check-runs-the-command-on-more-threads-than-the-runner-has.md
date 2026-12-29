@@ -151,3 +151,11 @@ They run the library on 8 threads, with the latest frames kept
 [ADR 0497](0497-the-release-check-sees-the-shared-pattern-scan-run.md) decided the same question for
 the shared pattern scan and gives the reasons for a hidden option. Look at this again when the command
 chooses its threads or its memory in another way.
+
+This check did not find
+[issue 1214](https://github.com/martinfrancois/seizurecheck/issues/1214), a wrong pass from version
+0.3.0 to 0.7.1 that came up only when the bounds of one frame arrived late. Its clips compare numbers of threads,
+and that fault needs a certain order of threads, which even the same number gives in few runs. So
+`late_pattern_bounds_give_the_result_of_the_detailed_measurement` in
+`crates/seizurecheck-core/src/analysis/parallel.rs` holds the bounds back by every number of frames up to 79,
+and gives the wrong pass in every run without the repair.
