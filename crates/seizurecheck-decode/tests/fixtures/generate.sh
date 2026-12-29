@@ -1718,6 +1718,23 @@ packets_before=$((ts_packets / 2))
   head -c $((packets_before * 188)) "$scratch/long.ts"
   tail -c $(((ts_packets - packets_before - 1) * 188)) "$scratch/long.ts"
 } >"$media/damaged-lost-packet.ts"
+# MPEG-2 video whose last transport packet is a second program map table that names H.264, code
+# 0x1b, for the same stream. The packets state their length, so FFmpeg has the whole last picture
+# before that table and still holds it when the file ends. A failed assertion of FFmpeg ended the
+# program there before patch 0008 of the FFmpeg build. The workspace's own test picture does not
+# reach that assertion.
+ff -f lavfi -i testsrc2=size=64x32:rate=25 -frames:v 3 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -pix_fmt yuv420p -c:v mpeg2video -q:v 2 -g 9 \
+  -omit_video_pes_length 0 "$scratch/mpeg2-stated-lengths.ts"
+log not-read-codec-change-in-the-last-packet.ts
+{
+  cat "$scratch/mpeg2-stated-lengths.ts"
+  # The table with version 1 and its CRC-32, ISO/IEC 13818-1 2.4.4.8, then stuffing up to the 188
+  # bytes of a transport packet.
+  printf '%b' '\x47\x50\x00\x11\x00\x02\xb0\x12\x00\x01\xc3\x00\x00\xe1\x00\xf0\x00' \
+    '\x1b\xe1\x00\xf0\x00\x1a\x50\x8b\x5a'
+  head -c 162 /dev/zero | tr '\0' '\377'
+} >"$media/not-read-codec-change-in-the-last-packet.ts"
 # A list of other files to play, which FFmpeg would read as one video. seizurecheck opens only
 # containers that hold their video themselves.
 log playlist.ffconcat
