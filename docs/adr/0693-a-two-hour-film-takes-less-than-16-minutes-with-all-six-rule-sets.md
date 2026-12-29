@@ -94,7 +94,8 @@ The measured result:
 * **Memory:** the peak of all six is 192 MiB below the 4.13 GiB that
   [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md) aims for.
   So both aims are met together.
-* **Less than 15 minutes for all six:** 44.6 s are missing, so point 4 asks for an issue.
+* **Less than 15 minutes for all six:** 44.6 s are missing, so point 4 asks for an issue:
+  [issue 1215](https://github.com/martinfrancois/seizurecheck/issues/1215).
 
 This narrows ADR 0405: its 15 minutes no longer apply to all six rule sets in version 1.0.0. Its rule
 for the baseline stays. `docs/performance-baseline.toml` moves to a new commit only when both choices

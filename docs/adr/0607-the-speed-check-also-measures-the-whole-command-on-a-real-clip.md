@@ -129,14 +129,16 @@ The check of ADR 0405 passes [the code with the fault](https://github.com/martin
 [0.7.0](https://github.com/martinfrancois/seizurecheck/actions/runs/52145485387) (99.0% and 95.3%).
 
 **What the check no longer catches:** under all six rule sets, a busiest thread that takes up to 29%
-longer than today, while the time and the processor time stay within their limits. That is the room the
-thirteen runs left it. It depends on the processor: on the 9V45 it was 2% to 10%. The row without a
+longer than in these thirteen runs, while the time and the processor time stay within their limits. That is
+the room they left it. It depends on the processor: on the 9V45 it was 2% to 10%. The row without a
 limit still shows such a loss to whoever reads the table. Under Ofcom the busiest thread had room for
 20% to 38%.
 
-Under all six rule sets the busiest thread could get its limit back once the archive's program gives
-freed memory back to the system less often. In the unchanged code one of the worker threads spends 80 to
-90 ms more on that than in the baseline on the 9V45. [A trial with mimalloc
+Under all six rule sets the busiest thread could get its limit back, now that the archive's program gives
+freed memory back to the system less often. It allocates with mimalloc 3.7.3
+([ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md)). The runs above still had musl's allocator. In
+their unchanged code one of the worker threads spent 80 to 90 ms more on giving memory back than in the
+baseline on the 9V45. [A trial with mimalloc
 3.7.2](https://github.com/martinfrancois/seizurecheck/actions/runs/52166522925) in place of musl's
 allocator, set to give blocks of up to 4 GiB back only after a delay, took that away. Each value is the
 median of three blocks:
@@ -148,7 +150,8 @@ median of three blocks:
 | 9V45 | 108.9% | 101.9% |
 | Intel Xeon Platinum 8573C | 104.2% | 99.9% |
 
-One of the four still lies close to the limit, so that needs a proof of its own with that program.
+One of the four still lies close to the limit. So the busiest thread has no limit there until runs with today's
+program prove that it can keep one.
 
 The kernel counts processor time per thread in `/proc`. The comparison reads it every 5 ms, so it
 runs on Linux alone. Each run gets `--threads 24` and 20 GB on every machine, because the command
@@ -161,8 +164,8 @@ beside `benchmark.yml`.
 A hosted runner has four processors. It can't show that 24 threads keep fewer processors busy than
 before. [Releasing](../releasing.md#cut-a-release) therefore has a step that checks a whole film on a
 machine with 24 threads. All six rule sets have to end within 16 minutes there and Ofcom within 15, the
-targets of
-[ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md).
+limits of
+[ADR 0693](0693-a-two-hour-film-takes-less-than-16-minutes-with-all-six-rule-sets.md).
 
 The limits count from the baseline and not from the change before. Under Ofcom the unchanged code
 takes 83% to 89% of the baseline's processor time. A loss spread evenly over all threads therefore

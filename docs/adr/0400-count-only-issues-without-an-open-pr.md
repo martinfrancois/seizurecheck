@@ -43,7 +43,7 @@ to the issue being claimed. A closed pull request no longer covers an open issue
 
 ### Confirmation
 
-Check the pinned [shared workflow tests](https://github.com/martinfrancois/.github/blob/v1.5.0/tests/claims.test.mjs).
+Check the pinned [shared workflow tests](https://github.com/martinfrancois/.github/blob/v1.6.0/tests/claims.test.mjs).
 Six covered issues leave three slots. A fourth uncovered claim fails, while a
 matching pull request still lets its author claim the issue. Existing checks
 for assignees, blockers and competing pull requests still apply.
