@@ -309,7 +309,12 @@ mod tests {
         for stated in [Transfer::Gamma22, Transfer::Gamma28] {
             assert_eq!(
                 ids(&measured_again(&every, stated, &[], Transfer::SdrVideo)),
-                ["wcag-2-3-1", "trace", "itu-r-bt1702", "nhk-jba"],
+                [
+                    "wcag-2-2-sc-2-3-1",
+                    "trace-2024",
+                    "itu-r-bt1702-3",
+                    "nhk-jba-2020"
+                ],
                 "{stated}"
             );
             let ofcom_curve: Vec<RuleSet> = every
@@ -344,7 +349,12 @@ mod tests {
             again,
             [
                 all.clone(),
-                vec!["wcag-2-3-1", "trace", "itu-r-bt1702", "nhk-jba"],
+                vec![
+                    "wcag-2-2-sc-2-3-1",
+                    "trace-2024",
+                    "itu-r-bt1702-3",
+                    "nhk-jba-2020"
+                ],
                 all,
             ]
         );

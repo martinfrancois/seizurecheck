@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0732](0732-the-report-of-version-1-0-0-has-schema-version-5-0.md)
 date: 2026-12-28
 decision-makers: [implementing coding agent]
 consulted: [coding agent that coordinates the milestones to version 1.0.0 for martinfrancois]
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # The report of version 1.0.0 has schema version 4.1
+
+Superseded by [ADR 0732](0732-the-report-of-version-1-0-0-has-schema-version-5-0.md): the identifiers of the
+rule sets changed before the release, so the version is 5.0.
 
 ## Context and Problem Statement
 

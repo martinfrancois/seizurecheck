@@ -194,7 +194,7 @@ fn the_example_sorts_videos_into_four_outcomes() {
     let warned = run(&example, &directory, &video);
     assert_eq!(warned["outcome"], "pass that needs attention", "{warned}");
     assert_eq!(warned["message"], NO_VIOLATIONS);
-    for rule_set in ["wcag-2-3-1", "trace"] {
+    for rule_set in ["wcag-2-2-sc-2-3-1", "trace-2024"] {
         let warning = format!("{rule_set}: warning moving_flash at 0.");
         assert!(
             reasons(&warned)
@@ -216,7 +216,10 @@ fn the_example_sorts_videos_into_four_outcomes() {
     write_apng(&video, 20, alternating(&black, &white, 20).iter());
     let fails = run(&example, &directory, &video);
     assert_eq!(fails["outcome"], "fail", "{fails}");
-    assert_eq!(reasons(&fails), ["fails wcag-2-3-1", "fails trace"]);
+    assert_eq!(
+        reasons(&fails),
+        ["fails wcag-2-2-sc-2-3-1", "fails trace-2024"]
+    );
     assert!(fails.get("message").is_none(), "{fails}");
 
     // Reports of a pass, left by an earlier run where a program would look for this one's.
@@ -248,12 +251,12 @@ fn the_example_gives_no_verdict_when_the_check_did_not_finish() {
         ("256 * 1024 * 1024", "100", "ENOBUFS"),
         // A report of a version whose fields the program was not written for.
         (
+            "REPORT_VERSION = '5'",
             "REPORT_VERSION = '4'",
-            "REPORT_VERSION = '3'",
             "schema_version",
         ),
         // A report that says nothing of a rule set the service relies on.
-        ("RULE_SETS.join(',')", "RULE_SETS[0]", "wcag-2-3-1"),
+        ("RULE_SETS.join(',')", "RULE_SETS[0]", "wcag-2-2-sc-2-3-1"),
         // A report that contradicts the exit code.
         ("(code === 0)", "(code === 1)", "exit code"),
     ] {

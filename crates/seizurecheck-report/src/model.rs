@@ -13,9 +13,9 @@ use crate::not_covered::{self, FieldsMeasured, NotCovered};
 
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
-/// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`. Why 4.1:
-/// `docs/adr/0720-the-report-of-version-1-0-0-has-schema-version-4-1.md`.
-pub const SCHEMA_VERSION: &str = "4.1";
+/// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`. Why 5.0:
+/// `docs/adr/0732-the-report-of-version-1-0-0-has-schema-version-5-0.md`.
+pub const SCHEMA_VERSION: &str = "5.0";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -70,8 +70,9 @@ pub struct Report {
     /// version 4.0.
     pub(crate) interpretation_count: u64,
     /// One entry per analysed rule set. The command writes them in seizurecheck's order of rule
-    /// sets: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. A caller that
-    /// looks for one rule set finds it by its `id`; the order is for reading.
+    /// sets: WCAG 2.2 SC 2.3.1, Trace 2024 proposal, ISO 9241-391:2016, ITU-R BT.1702-3, Ofcom 2017,
+    /// NHK/JBA 2020. A caller that looks for one rule set finds it by its `id`; the order is for
+    /// reading.
     pub(crate) rule_sets: Vec<RuleSetResult>,
 }
 
@@ -474,7 +475,7 @@ pub struct Video {
     /// The pictures FFmpeg dropped inside an HEVC or VVC video, as where a file joins two recordings.
     /// The verdicts say nothing about them. In a VVC video, pictures that the stream marks as not to be
     /// shown count too. Null when none was dropped, and for any other codec. In the report for VVC
-    /// since schema version 4.1: before it, null says nothing about a VVC video.
+    /// since schema version 5.0: before it, null says nothing about a VVC video.
     pub dropped_pictures: Option<DroppedPictures>,
 }
 
@@ -519,7 +520,7 @@ pub enum Scan {
     /// Every frame is interlaced, its bottom field shown first.
     BottomFieldFirst,
     /// Every frame is interlaced, and the file does not say which field is shown first. In the report
-    /// since schema version 4.1.
+    /// since schema version 5.0.
     Interlaced,
     /// The frames do not all state the same: progressive and interlaced material, or both
     /// field orders, in one stream.
@@ -774,15 +775,15 @@ impl ViewingCondition {
 /// The result of one rule set.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct RuleSetResult {
-    /// Identifier of the rule set, for example `itu-r-bt1702`. It keeps its meaning in every later
-    /// release, also when the rule set follows a new edition of its text.
+    /// Identifier of the rule set, for example `itu-r-bt1702-3`. It names one edition of the text
+    /// and never moves to another: a later edition gets an identifier of its own.
     pub id: String,
     /// The standard, or the proposal, as a reader knows it. For people, as `edition` and
     /// `short_name` are; a program finds a rule set by its `id`.
     pub name: String,
     /// The edition of the text the rule set follows, such as `issue of 18 July 2017`.
     pub edition: String,
-    /// The short name a reader knows the rule set by, such as `WCAG 2.3.1`, as the summary, the
+    /// The short name a reader knows the rule set by, such as `Ofcom 2017`, as the summary, the
     /// HTML report's list of verdicts and `--help` give it.
     pub short_name: String,
     /// Whether the rule set is a published standard or a proposal.
@@ -2959,10 +2960,10 @@ pub enum FieldOrderOrigin {
     /// The decoder's retained per-picture flags.
     DecoderOutput,
     /// The order that each picture states in its header, for a codec whose decoder flags none. In the
-    /// report since schema version 4.1.
+    /// report since schema version 5.0.
     PictureHeader,
     /// The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't
-    /// say which field is shown first. In the report since schema version 4.1.
+    /// say which field is shown first. In the report since schema version 5.0.
     CodedOrder,
 }
 

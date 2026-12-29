@@ -623,7 +623,9 @@ The program:
   report's generated schema and what counts as a breaking change, narrowed by ADR 0329 and
   ADR 0631
 - [ADR 0720](adr/0720-the-report-of-version-1-0-0-has-schema-version-4-1.md): the report of version 1.0.0
-  has schema version 4.1
+  has schema version 4.1, superseded by ADR 0732
+- [ADR 0732](adr/0732-the-report-of-version-1-0-0-has-schema-version-5-0.md): the report of version 1.0.0
+  has schema version 5.0, because the identifiers of the rule sets changed
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
@@ -634,9 +636,11 @@ The program:
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356,
-  ADR 0369, ADR 0370, ADR 0521 and ADR 0523
+  ADR 0369, ADR 0370, ADR 0521, ADR 0523 and ADR 0731
 - [ADR 0523](adr/0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): an identifier
-  of a rule set names the document and the rule and stands for the current edition, and `--rule-set` selects by it
+  of a rule set names the document and the rule, and `--rule-set` selects by it, narrowed by ADR 0731
+- [ADR 0731](adr/0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md): an identifier
+  of a rule set names one edition, such as `ofcom-2017`, and never moves to another
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
   ADR 0356, ADR 0413, ADR 0503, ADR 0520 and ADR 0521
@@ -1313,6 +1317,7 @@ How the work is run:
   superseded by ADR 0295
 - [ADR 0318](adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md):
   no compatibility with an earlier seizurecheck before the first release, narrowed by ADR 0357
+  and ADR 0731
 - [ADR 0329](adr/0329-the-version-numbers-restart-at-the-first-release.md): `schema_version`, the
   analysis versions and the release results format restart at 1.0, 1 and 1 at the first release,
   narrowed by ADR 0357

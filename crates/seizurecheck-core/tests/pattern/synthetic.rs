@@ -79,7 +79,7 @@ fn missing_warnings<'a>(
     test.warns
         .iter()
         .map(|&warning| expected_kind(warning))
-        .filter(|&kind| !(kind == PatternWarningKind::ShortPattern && id == "iso-9241-391"))
+        .filter(|&kind| !(kind == PatternWarningKind::ShortPattern && id == "iso-9241-391-2016"))
         .filter(|kind| !raised.contains(kind))
         .map(|kind| (id, kind))
         .collect()

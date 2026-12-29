@@ -968,7 +968,7 @@ pub fn report_digest(code: Option<i32>, stdout: &str) -> Result<Option<String>, 
     }
 }
 
-/// An observation in one line, such as `itu-r-bt1702 pass (3), wcag-2-3-1 fail (2)`.
+/// An observation in one line, such as `itu-r-bt1702-3 pass (3), wcag-2-2-sc-2-3-1 fail (2)`.
 #[must_use]
 pub fn describe(observation: &Observation) -> String {
     match observation {
@@ -1982,24 +1982,25 @@ time_ranges = [
         let now = observed(&[(
             "meadow.mp4",
             verdicts(&[
-                ("itu-r-bt1702", Verdict::Pass, 3),
-                ("wcag-2-3-1", Verdict::Fail, 2),
+                ("itu-r-bt1702-3", Verdict::Pass, 3),
+                ("wcag-2-2-sc-2-3-1", Verdict::Fail, 2),
             ]),
         )]);
         assert_eq!(
             list("").unexplained(&clips(), &now),
             vec![String::from(
-                "meadow.mp4: wcag-2-3-1 is not pass, and no finding in docs/reference-set/real-footage.toml says why"
+                "meadow.mp4: wcag-2-2-sc-2-3-1 is not pass, and no finding in docs/reference-set/real-footage.toml says why"
             )]
         );
-        let explained =
-            list("[[finding]]\nclip = \"meadow.mp4\"\nrule_set = \"wcag-2-3-1\"\nnote = \"n\"\n");
+        let explained = list(
+            "[[finding]]\nclip = \"meadow.mp4\"\nrule_set = \"wcag-2-2-sc-2-3-1\"\nnote = \"n\"\n",
+        );
         assert_eq!(explained.unexplained(&clips(), &now), Vec::<String>::new());
     }
 
     #[test]
     fn a_flashing_clip_may_fail_but_needs_a_finding_for_no_verdict() {
-        let failing = observed(&[("storm.webm", verdicts(&[("ofcom", Verdict::Fail, 3)]))]);
+        let failing = observed(&[("storm.webm", verdicts(&[("ofcom-2017", Verdict::Fail, 3)]))]);
         assert_eq!(
             list("").unexplained(&clips(), &failing),
             Vec::<String>::new()
@@ -2042,7 +2043,7 @@ size = 40
 md5 = "d41d8cd98f00b204e9800998ecf8427e"
 sha3_256 = "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
 shows = "a small square"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 screens = [{ screen = "480x360mm", distance = "914mm" }]
 "#;
 
@@ -2064,14 +2065,14 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     fn a_published_clip_needs_a_finding_where_it_differs_from_what_its_makers_expect() {
         let finding = |clip: &str| {
             format!(
-                "{PUBLISHED}\n[[finding]]\nclip = \"{clip}\"\nrule_set = \"wcag-2-3-1\"\nnote = \"n\"\n"
+                "{PUBLISHED}\n[[finding]]\nclip = \"{clip}\"\nrule_set = \"wcag-2-2-sc-2-3-1\"\nnote = \"n\"\n"
             )
         };
         let results = |wcag| {
             verdicts(&[
-                ("wcag-2-3-1", wcag, 5),
+                ("wcag-2-2-sc-2-3-1", wcag, 5),
                 // The makers expect nothing under the other rule sets.
-                ("trace", Verdict::Fail, 4),
+                ("trace-2024", Verdict::Fail, 4),
             ])
         };
         let now = observed(&[
@@ -2083,15 +2084,15 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             let clips = list.clips(MANIFEST).expect("valid");
             list.unexplained(&clips, &now)
         };
-        let missing = "square.mp4: wcag-2-3-1 is not pass, and no finding in docs/reference-set/real-footage.toml says why";
+        let missing = "square.mp4: wcag-2-2-sc-2-3-1 is not pass, and no finding in docs/reference-set/real-footage.toml says why";
         let stale = format!(
-            "{SQUARE_ON_A_SCREEN}: the finding about wcag-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
+            "{SQUARE_ON_A_SCREEN}: the finding about wcag-2-2-sc-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
         );
         assert_eq!(unexplained(PUBLISHED), [missing]);
         assert_eq!(unexplained(&finding("square.mp4")), Vec::<String>::new());
         assert_eq!(unexplained(&finding(SQUARE_ON_A_SCREEN)), [missing, &stale]);
         // A rule set that no report has would leave the clip compared with nothing.
-        let unknown = PUBLISHED.replace("wcag-2-3-1", "wcag-2-3");
+        let unknown = PUBLISHED.replace("wcag-2-2-sc-2-3-1", "wcag-2-3");
         assert_ne!(unknown, PUBLISHED);
         assert_eq!(
             unexplained(&unknown),
@@ -2104,7 +2105,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     #[test]
     fn refuses_a_published_clip_without_an_expected_verdict_or_an_https_address() {
         for (from, to) in [
-            ("{ wcag-2-3-1 = \"pass\" }", "{}"),
+            ("{ wcag-2-2-sc-2-3-1 = \"pass\" }", "{}"),
             (
                 "https://example.org/clips/square",
                 "http://example.org/square",
@@ -2118,13 +2119,17 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
 
     #[test]
     fn a_finding_that_no_longer_matches_must_go_but_one_about_a_skipped_clip_stays() {
-        let findings =
-            list("[[finding]]\nclip = \"meadow.mp4\"\nrule_set = \"wcag-2-3-1\"\nnote = \"n\"\n");
-        let passing = observed(&[("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 3)]))]);
+        let findings = list(
+            "[[finding]]\nclip = \"meadow.mp4\"\nrule_set = \"wcag-2-2-sc-2-3-1\"\nnote = \"n\"\n",
+        );
+        let passing = observed(&[(
+            "meadow.mp4",
+            verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 3)]),
+        )]);
         assert_eq!(
             findings.unexplained(&clips(), &passing),
             vec![String::from(
-                "meadow.mp4: the finding about wcag-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
+                "meadow.mp4: the finding about wcag-2-2-sc-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
             )]
         );
         assert_eq!(
@@ -2140,15 +2145,18 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
                 (
                     "meadow.mp4",
                     verdicts(&[
-                        ("itu-r-bt1702", Verdict::Pass, 3),
-                        ("wcag-2-3-1", Verdict::Fail, 2),
+                        ("itu-r-bt1702-3", Verdict::Pass, 3),
+                        ("wcag-2-2-sc-2-3-1", Verdict::Fail, 2),
                     ]),
                 ),
                 (
                     "clock.webp",
-                    verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]),
+                    verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
                 ),
-                ("gone.mp4", verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)])),
+                (
+                    "gone.mp4",
+                    verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
+                ),
             ]),
             &[],
         );
@@ -2156,13 +2164,13 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             (
                 "meadow.mp4",
                 verdicts(&[
-                    ("itu-r-bt1702", Verdict::Pass, 3),
-                    ("wcag-2-3-1", Verdict::Pass, 3),
+                    ("itu-r-bt1702-3", Verdict::Pass, 3),
+                    ("wcag-2-2-sc-2-3-1", Verdict::Pass, 3),
                 ]),
             ),
             (
                 "clock.webp",
-                verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]),
+                verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
             ),
             (
                 "storm.webm",
@@ -2175,7 +2183,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             pinned.differences(&clips(), &results(now, &[])),
             vec![
                 "gone.mp4: pinned in docs/reference-set/real-footage-results.toml but no longer in the list".to_owned(),
-                "meadow.mp4: pinned itu-r-bt1702 pass (3), wcag-2-3-1 fail (2), now itu-r-bt1702 pass (3), wcag-2-3-1 pass (3)".to_owned(),
+                "meadow.mp4: pinned itu-r-bt1702-3 pass (3), wcag-2-2-sc-2-3-1 fail (2), now itu-r-bt1702-3 pass (3), wcag-2-2-sc-2-3-1 pass (3)".to_owned(),
                 "storm.webm: no result pinned in docs/reference-set/real-footage-results.toml".to_owned(),
             ]
         );
@@ -2185,19 +2193,37 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     fn recording_replaces_the_observed_clips_keeps_skipped_ones_and_drops_unlisted_ones() {
         let pinned = results(
             observed(&[
-                ("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)])),
-                ("clock.webp", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
-                ("gone.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
+                (
+                    "meadow.mp4",
+                    verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Fail, 2)]),
+                ),
+                (
+                    "clock.webp",
+                    verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 2)]),
+                ),
+                (
+                    "gone.mp4",
+                    verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 2)]),
+                ),
             ]),
             &[],
         );
-        let now = observed(&[("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 3)]))]);
+        let now = observed(&[(
+            "meadow.mp4",
+            verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 3)]),
+        )]);
         assert_eq!(
             pinned.recorded(&clips(), &results(now, &[])),
             results(
                 observed(&[
-                    ("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 3)])),
-                    ("clock.webp", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
+                    (
+                        "meadow.mp4",
+                        verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 3)])
+                    ),
+                    (
+                        "clock.webp",
+                        verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 2)])
+                    ),
                 ]),
                 &[],
             )
@@ -2211,8 +2237,8 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
                 (
                     "meadow.mp4",
                     verdicts(&[
-                        ("itu-r-bt1702", Verdict::Pass, 3),
-                        ("wcag-2-3-1", Verdict::Fail, 2),
+                        ("itu-r-bt1702-3", Verdict::Pass, 3),
+                        ("wcag-2-2-sc-2-3-1", Verdict::Fail, 2),
                     ]),
                 ),
                 (
@@ -2227,7 +2253,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
         let text = written.to_text();
         assert!(
             text.contains(
-                "\n[clips.\"meadow.mp4\"]\nitu-r-bt1702 = { verdict = \"pass\", analysis_version = 3 }\n"
+                "\n[clips.\"meadow.mp4\"]\nitu-r-bt1702-3 = { verdict = \"pass\", analysis_version = 3 }\n"
             ),
             "{text}"
         );
@@ -2242,7 +2268,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
 
     #[test]
     fn a_whole_file_whose_report_digest_differs_or_is_not_pinned_is_a_change() {
-        let passing = || verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]);
+        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
         let pinned = results(
             observed(&[
                 ("meadow.mp4", passing()),
@@ -2279,7 +2305,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
 
     #[test]
     fn recording_replaces_the_report_digests_of_the_observed_files_and_keeps_skipped_ones() {
-        let passing = || verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]);
+        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
         let pinned = results(
             observed(&[
                 ("meadow.mp4", passing()),
@@ -2332,13 +2358,13 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     fn the_report_digest_leaves_out_the_tool_version_and_a_refusal_has_none() {
         let report = |tool: &str, verdict: &str| {
             format!(
-                r#"{{"tool_version": "{tool}", "rule_sets": [{{"id": "wcag-2-3-1", "verdict": "{verdict}", "analysis_version": 2}}]}}"#
+                r#"{{"tool_version": "{tool}", "rule_sets": [{{"id": "wcag-2-2-sc-2-3-1", "verdict": "{verdict}", "analysis_version": 2}}]}}"#
             )
         };
-        // The SHA3-256 digests of `{"rule_sets":[{"analysis_version":2,"id":"wcag-2-3-1",
+        // The SHA3-256 digests of `{"rule_sets":[{"analysis_version":2,"id":"wcag-2-2-sc-2-3-1",
         // "verdict":"pass"}]}` and of the same text with "fail".
-        let passing = "b7e88f95b9e4edc5728cef03030352b7547d519f102e320ea287fb74f964c9b1";
-        let failing = "e5bc24bd84efe38e865b04725340246fa36bc52bdc178af12a0fd5e05eb2f6cc";
+        let passing = "4652583d1bf0c87f2739a47106276275507b4b01d51e58dc1f5b1b45c2aa34a8";
+        let failing = "8517b28ec7eef98a3b92991bbd63d7ff919345a6b47eb8199f0052daf4776a7a";
         let digest = |code, text: &str| report_digest(Some(code), text);
         assert_eq!(
             digest(0, &report("0.1.0", "pass")),
@@ -2358,22 +2384,22 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     #[test]
     fn reads_the_verdicts_of_a_json_report() {
         let report = r#"{"schema_version": "1.0", "video": {"duration": null}, "rule_sets": [
-            {"id": "itu-r-bt1702", "verdict": "pass", "analysis_version": 3, "failures": [],
+            {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": [],
              "warnings": []},
-            {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [
+            {"id": "wcag-2-2-sc-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [
                 {"start": {"numerator": 1, "denominator": 2}, "end": {"numerator": 1, "denominator": 1}}
             ], "warnings": []}
         ]}"#;
         assert_eq!(
             observation(Some(1), report, "", "/cache/meadow.mp4", "meadow.mp4"),
             Ok(verdicts(&[
-                ("itu-r-bt1702", Verdict::Pass, 3),
-                ("wcag-2-3-1", Verdict::Fail, 2),
+                ("itu-r-bt1702-3", Verdict::Pass, 3),
+                ("wcag-2-2-sc-2-3-1", Verdict::Fail, 2),
             ]))
         );
         // seizurecheck always writes both lists, so a report without them is not one of its own.
         let without_lists = r#"{"video": {"duration": null}, "rule_sets": [
-            {"id": "wcag-2-3-1", "verdict": "pass", "analysis_version": 2}
+            {"id": "wcag-2-2-sc-2-3-1", "verdict": "pass", "analysis_version": 2}
         ]}"#;
         assert_eq!(
             observation(
@@ -2384,7 +2410,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
                 "meadow.mp4"
             ),
             Err(
-                "cannot read seizurecheck's JSON report: missing field `failures` at line 2 column 74"
+                "cannot read seizurecheck's JSON report: missing field `failures` at line 2 column 81"
                     .to_owned()
             )
         );
@@ -2682,10 +2708,15 @@ size = 30"#,
         // From 40 to 45.5 s.
         let range = &storm(&clips).time_ranges[1];
         let verdict = |start, end| {
-            let whole =
-                report_with(&[("wcag-2-3-1", "fail", 16, vec![event(start, end, 9)], vec![])]);
+            let whole = report_with(&[(
+                "wcag-2-2-sc-2-3-1",
+                "fail",
+                16,
+                vec![event(start, end, 9)],
+                vec![],
+            )]);
             match whole.range_observation(range) {
-                Ok(Observation::Verdicts(results)) => results["wcag-2-3-1"].verdict,
+                Ok(Observation::Verdicts(results)) => results["wcag-2-2-sc-2-3-1"].verdict,
                 other => panic!("no verdict: {other:?}"),
             }
         };
@@ -2721,14 +2752,14 @@ size = 30"#,
         // A warning fails nothing, and every rule set keeps its analysis version.
         let whole = report_with(&[
             (
-                "trace",
+                "trace-2024",
                 "pass",
                 12,
                 vec![],
                 vec![event((41, 1), (42, 1), 9)],
             ),
             (
-                "nhk-jba",
+                "nhk-jba-2020",
                 "fail",
                 33,
                 vec![event((2, 1), (3, 1), 9)],
@@ -2738,8 +2769,8 @@ size = 30"#,
         assert_eq!(
             whole.range_observation(range),
             Ok(verdicts(&[
-                ("trace", Verdict::Pass, 12),
-                ("nhk-jba", Verdict::Pass, 33),
+                ("trace-2024", Verdict::Pass, 12),
+                ("nhk-jba-2020", Verdict::Pass, 33),
             ]))
         );
     }
@@ -2749,13 +2780,13 @@ size = 30"#,
         let clips = clips();
         let storm = storm(&clips);
         let whole = ran(report_with(&[(
-            "wcag-2-3-1",
+            "wcag-2-2-sc-2-3-1",
             "fail",
             16,
             vec![event((42, 1), (43, 1), 9)],
             vec![],
         )]));
-        let failing = verdicts(&[("wcag-2-3-1", Verdict::Fail, 16)]);
+        let failing = verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Fail, 16)]);
         let mut now = Results::default();
         now.insert(
             &storm.parts()[0],
@@ -2770,14 +2801,16 @@ size = 30"#,
                 ("storm.webm", failing),
                 (
                     "storm.webm from 40 to 45.5",
-                    verdicts(&[("wcag-2-3-1", Verdict::Pass, 16)]),
+                    verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 16)]),
                 ),
             ]),
             &[("storm.webm", DIGEST_A)],
         );
         assert_eq!(
             pinned.differences(&clips, &now),
-            ["storm.webm from 40 to 45.5: pinned wcag-2-3-1 pass (16), now wcag-2-3-1 fail (16)"]
+            [
+                "storm.webm from 40 to 45.5: pinned wcag-2-2-sc-2-3-1 pass (16), now wcag-2-2-sc-2-3-1 fail (16)"
+            ]
         );
     }
 
@@ -2816,7 +2849,7 @@ size = 30"#,
     #[test]
     fn a_range_seizurecheck_would_refuse_gets_no_derived_verdict() {
         // The file ends at 60 s.
-        let whole = report_with(&[("wcag-2-3-1", "pass", 16, vec![], vec![])]);
+        let whole = report_with(&[("wcag-2-2-sc-2-3-1", "pass", 16, vec![], vec![])]);
         let refusal = |from: &str, to: &str| {
             whole
                 .range_observation(&TimeRange {
@@ -2852,7 +2885,7 @@ size = 30"#,
                 what: String::new(),
                 own_run: false,
             }),
-            Ok(verdicts(&[("wcag-2-3-1", Verdict::Pass, 16)]))
+            Ok(verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Pass, 16)]))
         );
     }
 
@@ -2863,7 +2896,7 @@ size = 30"#,
         let part = storm(&clips).parts()[1];
         let whole = ran(report_with(&[
             (
-                "wcag-2-3-1",
+                "wcag-2-2-sc-2-3-1",
                 "fail",
                 16,
                 vec![event((5, 2), (4, 1), 12)],
@@ -2871,7 +2904,7 @@ size = 30"#,
             ),
             // Fails the whole file only outside the range.
             (
-                "trace",
+                "trace-2024",
                 "fail",
                 12,
                 vec![event((41, 1), (42, 1), 9)],
@@ -2888,8 +2921,8 @@ size = 30"#,
         let refused = || refused_because("error: no decoder");
         let run = |wcag: &str, failures: Vec<String>| {
             ran(report_with(&[
-                ("wcag-2-3-1", wcag, 16, failures, vec![]),
-                ("trace", "pass", 12, vec![], vec![]),
+                ("wcag-2-2-sc-2-3-1", wcag, 16, failures, vec![]),
+                ("trace-2024", "pass", 12, vec![], vec![]),
             ]))
         };
         let differences = [
@@ -2907,15 +2940,15 @@ size = 30"#,
             [
                 Ok(None),
                 Ok(Some(format!(
-                    "{label}: the run gives trace pass (12), wcag-2-3-1 pass (16) and the whole file trace pass (12), wcag-2-3-1 fail (16)"
+                    "{label}: the run gives trace-2024 pass (12), wcag-2-2-sc-2-3-1 pass (16) and the whole file trace-2024 pass (12), wcag-2-2-sc-2-3-1 fail (16)"
                 ))),
                 Ok(Some(format!(
-                    "{label}: the run gives no verdict: error: no decoder and the whole file trace pass (12), wcag-2-3-1 fail (16)"
+                    "{label}: the run gives no verdict: error: no decoder and the whole file trace-2024 pass (12), wcag-2-2-sc-2-3-1 fail (16)"
                 ))),
                 Ok(None),
                 Ok(None),
                 Ok(Some(format!(
-                    "{label}: the run gives trace pass (12), wcag-2-3-1 pass (16) and the whole file no verdict: error: no decoder"
+                    "{label}: the run gives trace-2024 pass (12), wcag-2-2-sc-2-3-1 pass (16) and the whole file no verdict: error: no decoder"
                 ))),
             ]
         );
@@ -2961,8 +2994,8 @@ size = 30"#,
 
     #[test]
     fn a_time_range_no_longer_in_the_list_is_dropped_by_a_record_and_reported_by_a_check() {
-        let whole = verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)]);
-        let range = verdicts(&[("wcag-2-3-1", Verdict::Fail, 3)]);
+        let whole = verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Fail, 2)]);
+        let range = verdicts(&[("wcag-2-2-sc-2-3-1", Verdict::Fail, 3)]);
         let pinned = results(
             observed(&[
                 ("storm.webm", whole.clone()),

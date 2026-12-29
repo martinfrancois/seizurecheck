@@ -49,7 +49,7 @@ fn a_count_goes_to_the_frame_after_the_last_failing_one() {
     let output = seizurecheck([
         fixture("dnxhr-lb-flash.mxf").as_os_str(),
         "--rule-set".as_ref(),
-        "itu-r-bt1702".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
@@ -76,7 +76,7 @@ fn a_count_that_goes_on_at_the_end_of_a_range_stops_at_that_end() {
     let output = seizurecheck([
         fixture("dnxhr-lb-flash.mxf").as_os_str(),
         "--rule-set".as_ref(),
-        "itu-r-bt1702".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
         "--to".as_ref(),
         "26f".as_ref(),
         "--json".as_ref(),

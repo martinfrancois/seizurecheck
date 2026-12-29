@@ -182,7 +182,7 @@ fn a_selection_without_a_rule_set_or_with_one_twice_gets_no_verdict() {
     );
     assert_eq!(
         reason(vec![RuleSetId::Wcag2_3_1; 2]),
-        "the rule set WCAG 2.3.1 is selected more than once. Nothing was checked. \
+        "the rule set WCAG 2.2 SC 2.3.1 is selected more than once. Nothing was checked. \
          There is no verdict."
     );
 }
@@ -231,7 +231,7 @@ fn a_range_of_distances_gives_the_report_of_the_command() {
     let output = seizurecheck_as_given([
         path.as_os_str(),
         "--rule-set".as_ref(),
-        "wcag-2-3-1".as_ref(),
+        "wcag-2-2-sc-2-3-1".as_ref(),
         "--screen".as_ref(),
         "480x270mm".as_ref(),
         "--distance".as_ref(),

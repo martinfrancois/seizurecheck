@@ -225,7 +225,7 @@ mod tests {
         };
         assert_eq!(
             problem(&fields, &[]),
-            "the frame check has no matching result for wcag-2-3-1 at position 1"
+            "the frame check has no matching result for wcag-2-2-sc-2-3-1 at position 1"
         );
         fields[0].stills[0].frame.frame = 7;
         assert_eq!(
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(
             problem(&fields, &frames),
             format!(
-                "the field check for wcag-2-3-1 needs one still frame per failure. \
+                "the field check for wcag-2-2-sc-2-3-1 needs one still frame per failure. \
                  The still frame count was 0 instead of {failures}"
             )
         );

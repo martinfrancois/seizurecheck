@@ -777,7 +777,7 @@ mod tests {
             .collect();
         let verdict = if failures.is_empty() { "pass" } else { "fail" };
         let text = format!(
-            r#"{{"tool_version": "0.1.0", "video": {{"duration": {{"numerator": 60, "denominator": 1}}}}, "rule_sets": [{{"id": "wcag-2-3-1", "verdict": "{verdict}", "analysis_version": 16, "failures": [{}], "warnings": []}}]}}"#,
+            r#"{{"tool_version": "0.1.0", "video": {{"duration": {{"numerator": 60, "denominator": 1}}}}, "rule_sets": [{{"id": "wcag-2-2-sc-2-3-1", "verdict": "{verdict}", "analysis_version": 16, "failures": [{}], "warnings": []}}]}}"#,
             failures.join(", ")
         );
         let code = Some(i32::from(!failures.is_empty()));
@@ -871,15 +871,15 @@ mod tests {
         assert_eq!(
             described,
             [
-                "wcag-2-3-1 fail (16)",
-                "wcag-2-3-1 pass (16)",
-                "wcag-2-3-1 fail (16)"
+                "wcag-2-2-sc-2-3-1 fail (16)",
+                "wcag-2-2-sc-2-3-1 pass (16)",
+                "wcag-2-2-sc-2-3-1 fail (16)"
             ]
         );
         assert_eq!(
             observed.problems,
             [
-                "storm.webm from 1 to 3: the run gives wcag-2-3-1 pass (16) and the whole file wcag-2-3-1 fail (16)"
+                "storm.webm from 1 to 3: the run gives wcag-2-2-sc-2-3-1 pass (16) and the whole file wcag-2-2-sc-2-3-1 fail (16)"
             ]
         );
         // The range's run alone, as when the run of its whole file failed.

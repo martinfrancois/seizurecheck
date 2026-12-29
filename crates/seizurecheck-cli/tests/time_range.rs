@@ -138,11 +138,18 @@ fn a_failure_that_starts_before_the_range_is_reported_from_where_the_range_start
 
     let (code, range) = json_of(
         &video,
-        &["--rule-set", "itu-r-bt1702", "--from", "3.5", "--to", "4.5"],
+        &[
+            "--rule-set",
+            "itu-r-bt1702-3",
+            "--from",
+            "3.5",
+            "--to",
+            "4.5",
+        ],
     );
 
     assert_eq!(code, Some(1));
-    let failures = rule_set(&range, "itu-r-bt1702")["failures"]
+    let failures = rule_set(&range, "itu-r-bt1702-3")["failures"]
         .as_array()
         .expect("a list of failures");
     assert_eq!(failures.len(), 1);
@@ -161,7 +168,7 @@ fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_sce
     // changes.
     let output = seizurecheck([
         OsStr::new("--rule-set"),
-        OsStr::new("nhk-jba"),
+        OsStr::new("nhk-jba-2020"),
         OsStr::new("--from"),
         OsStr::new("4.7"),
         OsStr::new("--to"),
@@ -177,7 +184,7 @@ fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_sce
     let report: Value =
         serde_json::from_str(&std::fs::read_to_string(&json).expect("the JSON report is written"))
             .expect("the report is JSON");
-    let failures = rule_set(&report, "nhk-jba")["failures"]
+    let failures = rule_set(&report, "nhk-jba-2020")["failures"]
         .as_array()
         .expect("a list of failures");
     let [failure] = failures.as_slice() else {
@@ -189,7 +196,7 @@ fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_sce
     let largest = "Largest scene change: 100% of the frame";
     let page = std::fs::read_to_string(&html).expect("the HTML report is written");
     assert!(page.contains(largest), "{page}");
-    let (span, words) = row_of(&stdout(&output), "NHK/JBA", "scene changes");
+    let (span, words) = row_of(&stdout(&output), "NHK/JBA 2020", "scene changes");
     assert_eq!(span, "0:04.70–0:04.80");
     assert!(
         words.contains(", largest scene change 100% of the frame (80% or more makes one)"),
@@ -468,7 +475,7 @@ fn a_range_given_by_timecode_or_frame_checks_the_same_frames() {
     // 25 frames a second from 10:00:00:00: 10:00:01:19 is frame 44, at 1.76 s, and
     // 10:00:02:24 is frame 74, at 2.96 s.
     let video = fixture("timecode-10h-flash.mxf");
-    let standard = ["--rule-set", "itu-r-bt1702"];
+    let standard = ["--rule-set", "itu-r-bt1702-3"];
     let (code, seconds) = json_of(
         &video,
         &[&standard[..], &["--from", "1.76", "--to", "2.96"]].concat(),

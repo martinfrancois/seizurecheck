@@ -154,12 +154,12 @@ The command prints a short summary and writes the details into the
 ```text
 ✔ Passes 6 of 6 rule sets  exit code 0
 
-✔ WCAG 2.3.1           pass
+✔ WCAG 2.2 SC 2.3.1    pass
 ✔ Trace 2024 proposal  pass
-✔ ISO 9241-391         pass
+✔ ISO 9241-391:2016    pass
 ✔ ITU-R BT.1702-3      pass
-✔ Ofcom                pass
-✔ NHK/JBA              pass
+✔ Ofcom 2017           pass
+✔ NHK/JBA 2020         pass
 
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
@@ -172,9 +172,9 @@ Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/readi
 
 The first line is the answer: ✘ and "Fails" when at least one rule set fails, ✔ and "Passes"
 when all pass, how many of the rule sets you checked, and the exit code. Then each rule set has
-one row, in this order: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA.
-`--help` lists the same short names with the full name and edition of each, and the reports give
-both.
+one row, in this order: WCAG 2.2 SC 2.3.1, Trace 2024 proposal, ISO 9241-391:2016,
+ITU-R BT.1702-3, Ofcom 2017, NHK/JBA 2020. Each name holds the edition that is checked. `--help`
+lists the same short names with the full name and edition of each, and the reports give both.
 
 A rule set that fails shows its first failure in time on its row: the time span, what failed,
 and each measured value with its limit in parentheses. A line under it gives the frames it

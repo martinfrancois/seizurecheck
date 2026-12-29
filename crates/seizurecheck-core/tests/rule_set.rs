@@ -92,12 +92,12 @@ fn each_rule_set_has_the_short_name_of_the_readme() {
     assert_eq!(
         names,
         [
-            "WCAG 2.3.1",
+            "WCAG 2.2 SC 2.3.1",
             "Trace 2024 proposal",
-            "ISO 9241-391",
+            "ISO 9241-391:2016",
             "ITU-R BT.1702-3",
-            "Ofcom",
-            "NHK/JBA",
+            "Ofcom 2017",
+            "NHK/JBA 2020",
         ]
     );
 }
@@ -992,12 +992,12 @@ fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
     assert_eq!(
         identifiers,
         [
-            "wcag-2-3-1",
-            "trace",
-            "iso-9241-391",
-            "itu-r-bt1702",
-            "ofcom",
-            "nhk-jba",
+            "wcag-2-2-sc-2-3-1",
+            "trace-2024",
+            "iso-9241-391-2016",
+            "itu-r-bt1702-3",
+            "ofcom-2017",
+            "nhk-jba-2020",
         ]
     );
 }

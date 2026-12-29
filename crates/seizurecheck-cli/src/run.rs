@@ -3414,7 +3414,7 @@ mod tests {
             (format.width, format.height) = (width, height);
             info.format = format;
             for (threads, bytes) in [(1, 64 * gib), (4, gib)] {
-                let check = whole_file(Some("trace"), threads);
+                let check = whole_file(Some("trace-2024"), threads);
                 let (_, _, frames_ahead) =
                     super::analyzer_for_with(&check, format, &info, true, 1, Some(bytes))
                         .expect("analyzer builds");
@@ -3443,7 +3443,7 @@ mod tests {
     fn the_pictures_that_wait_in_memory_leave_room_for_those_of_the_decoder_threads() {
         let left = |name: &str, decode_threads, left| {
             let info = fixture_info(name);
-            let check = whole_file(Some("trace"), 4);
+            let check = whole_file(Some("trace-2024"), 4);
             super::left_beside_the_decoders(&check, &info, decode_threads, left)
         };
         // Four pictures of 8 bytes on each of 128 pixels.
@@ -3520,10 +3520,10 @@ mod tests {
         // on each of 128 pixels.
         let prores = fixture_info("prores-4444-alpha.mov");
         assert_eq!((prores.format.width, prores.format.height), (16, 8));
-        assert_eq!(threads_with("trace", &prores, 160_035_456), 2);
-        assert_eq!(threads_with("trace", &prores, 160_035_455), 1);
+        assert_eq!(threads_with("trace-2024", &prores, 160_035_456), 2);
+        assert_eq!(threads_with("trace-2024", &prores, 160_035_455), 1);
         // On a stated screen the Trace proposal measures two more fields, 190 bytes each.
-        let mut check = whole_file(Some("trace"), 4);
+        let mut check = whole_file(Some("trace-2024"), 4);
         check.viewing_condition =
             ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
                 .expect("a screen and a distance");
@@ -3536,11 +3536,11 @@ mod tests {
         }
         // The estimate counts the pictures of the other codecs already.
         assert_eq!(
-            threads_with("trace", &fixture_info("h264-at-30.h264"), 1),
+            threads_with("trace-2024", &fixture_info("h264-at-30.h264"), 1),
             2
         );
         // A system that does not say what it has.
-        let check = whole_file(Some("trace"), 4);
+        let check = whole_file(Some("trace-2024"), 4);
         assert_eq!(super::decoder_threads(&check, &prores, true, 2, None), 2);
 
         // The fields of video with 50 pictures a second come at 100, and above 60 the estimate grows
@@ -3555,14 +3555,20 @@ mod tests {
         let (width, height) = interlaced.shown_size();
         let pixels = u64::from(width) * u64::from(height);
         let progressive_needs = 160_000_000 + (50 + 190 + 5 + 4 * 8) * pixels;
-        assert_eq!(threads_with("trace", &progressive, progressive_needs), 2);
         assert_eq!(
-            threads_with("trace", &progressive, progressive_needs - 1),
+            threads_with("trace-2024", &progressive, progressive_needs),
+            2
+        );
+        assert_eq!(
+            threads_with("trace-2024", &progressive, progressive_needs - 1),
             1
         );
         let interlaced_needs = progressive_needs + 160 * pixels;
-        assert_eq!(threads_with("trace", &interlaced, interlaced_needs), 2);
-        assert_eq!(threads_with("trace", &interlaced, interlaced_needs - 1), 1);
+        assert_eq!(threads_with("trace-2024", &interlaced, interlaced_needs), 2);
+        assert_eq!(
+            threads_with("trace-2024", &interlaced, interlaced_needs - 1),
+            1
+        );
     }
 
     /// Notes whether a check started again because of an error on several decoder threads.
@@ -3592,7 +3598,7 @@ mod tests {
             .info()
             .clone();
 
-        let mut check = whole_file(Some("trace"), 4);
+        let mut check = whole_file(Some("trace-2024"), 4);
         check.file = clip;
         let (width, height) = info.shown_size();
         let rate = super::frames_per_second(&info, 1);
@@ -3614,7 +3620,7 @@ mod tests {
     fn the_pictures_of_the_decoder_threads_never_cost_the_parallel_pass() {
         let prores = fixture_info("prores-4444-alpha.mov");
         let run_on = |threads, offered, memory, parallel| {
-            let mut check = whole_file(Some("ofcom"), threads);
+            let mut check = whole_file(Some("ofcom-2017"), threads);
             check.memory = Some(memory);
             let threads = super::decoder_threads(&check, &prores, parallel, offered, None);
             let (analyzer, _, _) =
@@ -3697,12 +3703,12 @@ mod tests {
         // pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_040_832, 320_188_160, false),
-            ("trace", 160_031_872, 320_170_240, false),
-            ("iso-9241-391", 160_079_872, 320_266_240, true),
-            ("itu-r-bt1702", 160_065_152, 320_236_800, true),
-            ("ofcom", 160_065_792, 320_238_080, true),
-            ("nhk-jba", 160_070_272, 320_247_040, true),
+            ("wcag-2-2-sc-2-3-1", 160_040_832, 320_188_160, false),
+            ("trace-2024", 160_031_872, 320_170_240, false),
+            ("iso-9241-391-2016", 160_079_872, 320_266_240, true),
+            ("itu-r-bt1702-3", 160_065_152, 320_236_800, true),
+            ("ofcom-2017", 160_065_792, 320_238_080, true),
+            ("nhk-jba-2020", 160_070_272, 320_247_040, true),
         ];
         assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
         for (id, estimate, reserve, eligible) in cases {
@@ -4117,25 +4123,36 @@ mod tests {
             analyzer.shares_a_count_until()
         };
         let all = [
-            "wcag-2-3-1",
-            "trace",
-            "iso-9241-391",
-            "itu-r-bt1702",
-            "ofcom",
-            "nhk-jba",
+            "wcag-2-2-sc-2-3-1",
+            "trace-2024",
+            "iso-9241-391-2016",
+            "itu-r-bt1702-3",
+            "ofcom-2017",
+            "nhk-jba-2020",
         ];
         let iso = Some(seizurecheck_core::rule_set::Interval::fraction(1, 65));
         assert_eq!(until(&all), iso);
-        assert_eq!(until(&["iso-9241-391", "ofcom"]), iso);
-        assert_eq!(until(&["iso-9241-391"]), None);
+        assert_eq!(until(&["iso-9241-391-2016", "ofcom-2017"]), iso);
+        assert_eq!(until(&["iso-9241-391-2016"]), None);
         // The Trace proposal counts on its own from the first frame, and on SDR video only Ofcom uses the
         // display that ISO 9241-391 uses.
         assert_eq!(
-            until(&["wcag-2-3-1", "trace", "itu-r-bt1702", "ofcom", "nhk-jba"]),
+            until(&[
+                "wcag-2-2-sc-2-3-1",
+                "trace-2024",
+                "itu-r-bt1702-3",
+                "ofcom-2017",
+                "nhk-jba-2020"
+            ]),
             None
         );
         assert_eq!(
-            until(&["wcag-2-3-1", "iso-9241-391", "itu-r-bt1702", "nhk-jba"]),
+            until(&[
+                "wcag-2-2-sc-2-3-1",
+                "iso-9241-391-2016",
+                "itu-r-bt1702-3",
+                "nhk-jba-2020"
+            ]),
             None
         );
     }
@@ -4542,7 +4559,7 @@ mod tests {
                 budget: 0,
             },
             ScheduleExpect {
-                asks: (Some("trace"), 24, None),
+                asks: (Some("trace-2024"), 24, None),
                 ram_gib: 1,
                 bounds: false,
                 ahead: 8,
@@ -4590,7 +4607,7 @@ mod tests {
             },
             // 24t and 12t Ofcom: the schedule raises the pattern workers from 2 to 8 and 6.
             ScheduleExpect {
-                asks: (Some("ofcom"), 24, None),
+                asks: (Some("ofcom-2017"), 24, None),
                 ram_gib: 16,
                 bounds: true,
                 ahead: 8,
@@ -4600,7 +4617,7 @@ mod tests {
                 budget: window,
             },
             ScheduleExpect {
-                asks: (Some("ofcom"), 12, None),
+                asks: (Some("ofcom-2017"), 12, None),
                 ram_gib: 16,
                 bounds: true,
                 ahead: 8,

@@ -95,19 +95,18 @@ pub enum RuleSetId {
 
 impl RuleSetId {
     /// The identifier the command line takes and the reports write. It names
-    /// the document and the rule, and means the current edition, so a script
-    /// that selects a rule set by it keeps working when the standard gets a
-    /// newer edition. [`RuleSet::edition`] names the edition. Why:
-    /// `docs/adr/0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md`.
+    /// one edition of the document and never moves to another: a newer
+    /// edition is a rule set of its own, with an identifier of its own. Why:
+    /// `docs/adr/0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ItuRBt1702 => "itu-r-bt1702",
-            Self::OfcomAnnex1 => "ofcom",
-            Self::Iso9241_391 => "iso-9241-391",
-            Self::Wcag2_3_1 => "wcag-2-3-1",
-            Self::Trace2024 => "trace",
-            Self::NhkJba => "nhk-jba",
+            Self::ItuRBt1702 => "itu-r-bt1702-3",
+            Self::OfcomAnnex1 => "ofcom-2017",
+            Self::Iso9241_391 => "iso-9241-391-2016",
+            Self::Wcag2_3_1 => "wcag-2-2-sc-2-3-1",
+            Self::Trace2024 => "trace-2024",
+            Self::NhkJba => "nhk-jba-2020",
         }
     }
 
@@ -1244,8 +1243,8 @@ pub struct RuleSet {
     /// The standard's name with its version, as a report prints it.
     pub standard: &'static str,
     /// The name a reader knows the rule set by, as short as it can be and still name one rule
-    /// set, such as "WCAG 2.3.1". The summary, the HTML report, the JSON report and `--help` use
-    /// it; the edition and the full name are in the reports.
+    /// set, such as "Ofcom 2017". It holds the edition, as [`RuleSetId::as_str`] does. The
+    /// summary, the HTML report, the JSON report and `--help` use it; the full name is in the reports.
     pub short_name: &'static str,
     /// The edition of the text the limits come from.
     pub edition: &'static str,

@@ -247,7 +247,7 @@ fn itu_transition_counts() -> Vec<CountStretch> {
 
 pub fn itu() -> RuleSetResult {
     RuleSetResult {
-        id: "itu-r-bt1702".to_owned(),
+        id: "itu-r-bt1702-3".to_owned(),
         name: "ITU-R BT.1702-3".to_owned(),
         short_name: "ITU-R BT.1702-3".to_owned(),
         edition: "11/2023".to_owned(),
@@ -337,9 +337,9 @@ pub fn itu() -> RuleSetResult {
 
 pub fn wcag() -> RuleSetResult {
     RuleSetResult {
-        id: "wcag-2-3-1".to_owned(),
+        id: "wcag-2-2-sc-2-3-1".to_owned(),
         name: "WCAG 2.2 Success Criterion 2.3.1".to_owned(),
-        short_name: "WCAG 2.3.1".to_owned(),
+        short_name: "WCAG 2.2 SC 2.3.1".to_owned(),
         edition: "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula"
             .to_owned(),
         kind: RuleSetKind::Standard,
@@ -412,9 +412,9 @@ pub fn wcag() -> RuleSetResult {
 
 pub fn nhk() -> RuleSetResult {
     RuleSetResult {
-        id: "nhk-jba".to_owned(),
+        id: "nhk-jba-2020".to_owned(),
         name: "NHK/JBA guideline, revision of 1 April 2020".to_owned(),
-        short_name: "NHK/JBA".to_owned(),
+        short_name: "NHK/JBA 2020".to_owned(),
         edition: "revision of 1 April 2020".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
@@ -583,9 +583,9 @@ pub fn nhk_failing() -> RuleSetResult {
 /// The ISO rule set; here a pass with an extended-flashing warning.
 pub fn iso() -> RuleSetResult {
     RuleSetResult {
-        id: "iso-9241-391".to_owned(),
+        id: "iso-9241-391-2016".to_owned(),
         name: "ISO 9241-391:2016".to_owned(),
-        short_name: "ISO 9241-391".to_owned(),
+        short_name: "ISO 9241-391:2016".to_owned(),
         edition: "first edition of 1 February 2016".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,

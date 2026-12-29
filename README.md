@@ -34,12 +34,12 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 $ seizurecheck intro.mp4
 ✔ Passes 6 of 6 rule sets  exit code 0
 
-✔ WCAG 2.3.1           pass
+✔ WCAG 2.2 SC 2.3.1    pass
 ✔ Trace 2024 proposal  pass
-✔ ISO 9241-391         pass
+✔ ISO 9241-391:2016    pass
 ✔ ITU-R BT.1702-3      pass
-✔ Ofcom                pass
-✔ NHK/JBA              pass
+✔ Ofcom 2017           pass
+✔ NHK/JBA 2020         pass
 
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
@@ -54,22 +54,22 @@ Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/readi
 $ seizurecheck teaser.mp4
 ✘ Fails 6 of 6 rule sets                                                              exit code 1
 
-✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 13 transitions a second (max 6),
+✘ WCAG 2.2 SC 2.3.1    fail  0:01.44–0:04.96  luminance flashes: 13 transitions a second (max 6),
                                               100% of a 23×18 px window (max 23.369565%)
                                               frames 36–124 (89 frames)  +1 more failure
 ✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (any pixel over the count fails)
                                               frames 36–124 (89 frames)  +1 more failure
-✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
+✘ ISO 9241-391:2016    fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
 ✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
-✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
+✘ Ofcom 2017           fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
-✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 13 transitions a
+✘ NHK/JBA 2020         fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 13 transitions a
                                               second (more than 6), runs of more than 40 cd/m2 on
                                               55.4% of the frame (max 25%)
                                               frames 36–88 (53 frames)  +3 more failures
@@ -234,7 +234,7 @@ on Linux or macOS, or `.\seizurecheck.exe` in Windows PowerShell.
 
 ```sh
 seizurecheck video.mp4                                   # every rule set, summary on screen, HTML report
-seizurecheck --rule-set wcag-2-3-1,trace video.mp4       # only these rule sets
+seizurecheck --rule-set ofcom-2017,trace-2024 video.mp4  # only these rule sets
 seizurecheck --screen 27in --distance 70cm video.mp4     # a known screen, seen from 70 cm
 seizurecheck --screen 55in --distance 2m..5m video.mp4   # viewers from 2 to 5 m away
 seizurecheck --shown-at 300x200px banner.gif             # a GIF a web page shows at 300 by 200 CSS pixels
@@ -319,18 +319,19 @@ The codes of a run that checks a file. With 2 and 3, standard error says why.
 
 Pick the rule set your platform, broadcaster or contract names; without one, all six run, each
 with its own verdict ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md),
-[ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)). All six check luminance and
-red flashes, SDR and HDR. Their texts leave
+[ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)). An identifier names one edition
+and never moves to another ([ADR 0731](docs/adr/0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md)).
+All six check luminance and red flashes, SDR and HDR. Their texts leave
 [questions open](docs/open-questions-in-the-standards.md), each with the reading seizurecheck applies.
 
 | Identifier | Rule set and edition | Who it is for | Patterns | Also |
 | --- | --- | --- | --- | --- |
-| `wcag-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three, red flashes as WCAG 2.2 defines them ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)); a pass can fail [the red formula of WCAG 2.0](docs/what-a-pass-does-not-cover.md#red-flashes-under-the-wcag-2-0-formula) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | Success Criterion 2.3.1 is Level A; 2.3.2, 2.2.2 and 2.3.3 are not checked ([issue 393](https://github.com/martinfrancois/seizurecheck/issues/393)) |
-| `trace` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
-| `iso-9241-391` | [ISO 9241-391:2016](https://www.iso.org/standard/56350.html), first edition of 1 February 2016 | Any screen content; it names games ([digest](docs/standards/iso-9241-391-2016.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `itu-r-bt1702` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `ofcom` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf#page=19), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `nhk-jba` | [NHK/JBA guideline](https://j-ba.or.jp/stance/jba103852.html), revision of 1 April 2020 | Japanese television, animation included ([digest](docs/standards/nhk-jba-2020.md)) | ✅&nbsp;Yes | Scene changes |
+| `wcag-2-2-sc-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three, red flashes as WCAG 2.2 defines them ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)); a pass can fail [the red formula of WCAG 2.0](docs/what-a-pass-does-not-cover.md#red-flashes-under-the-wcag-2-0-formula) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | Success Criterion 2.3.1 is Level A; 2.3.2, 2.2.2 and 2.3.3 are not checked ([issue 393](https://github.com/martinfrancois/seizurecheck/issues/393)) |
+| `trace-2024` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
+| `iso-9241-391-2016` | [ISO 9241-391:2016](https://www.iso.org/standard/56350.html), first edition of 1 February 2016 | Any screen content; it names games ([digest](docs/standards/iso-9241-391-2016.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `itu-r-bt1702-3` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `ofcom-2017` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf#page=19), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `nhk-jba-2020` | [NHK/JBA guideline](https://j-ba.or.jp/stance/jba103852.html), revision of 1 April 2020 | Japanese television, animation included ([digest](docs/standards/nhk-jba-2020.md)) | ✅&nbsp;Yes | Scene changes |
 
 ¹ When flashing near the limit fills 80% of any five seconds; it changes no verdict
 ([ADR 0035](docs/adr/0035-extended-flashing-is-a-warning.md)).
@@ -358,7 +359,7 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 | Rule sets | Elapsed time&nbsp;¹ | Playback speed | Frames/s |
 | --- | ---: | ---: | ---: |
 | All six rule sets (default) | 20m 12s | 5.9× | 148 |
-| Ofcom Annex 1 (`--rule-set ofcom`) | 16m 24s | 7.3× | 183 |
+| Ofcom Annex 1 (`--rule-set ofcom-2017`) | 16m 24s | 7.3× | 183 |
 
 ¹ Measured on 25 December 2026 with the Linux program of version 0.7.0, 24 threads and an HTML and a JSON
 report, on a 24-core Intel Core Ultra 9 285 desktop checking the two-hour 1080p H.264 copy of

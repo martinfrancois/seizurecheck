@@ -32,7 +32,7 @@
       ]
     },
     "rule_sets": {
-      "description": "One entry per analysed rule set. The command writes them in seizurecheck's order of rule\nsets: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. A caller that\nlooks for one rule set finds it by its `id`; the order is for reading.",
+      "description": "One entry per analysed rule set. The command writes them in seizurecheck's order of rule\nsets: WCAG 2.2 SC 2.3.1, Trace 2024 proposal, ISO 9241-391:2016, ITU-R BT.1702-3, Ofcom 2017,\nNHK/JBA 2020. A caller that looks for one rule set finds it by its `id`; the order is for\nreading.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/RuleSetResult"
@@ -41,7 +41,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "4.1"
+      "const": "5.0"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -663,12 +663,12 @@
           "const": "decoder_output"
         },
         {
-          "description": "The order that each picture states in its header, for a codec whose decoder flags none. In the\nreport since schema version 4.1.",
+          "description": "The order that each picture states in its header, for a codec whose decoder flags none. In the\nreport since schema version 5.0.",
           "type": "string",
           "const": "picture_header"
         },
         {
-          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't\nsay which field is shown first. In the report since schema version 4.1.",
+          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't\nsay which field is shown first. In the report since schema version 5.0.",
           "type": "string",
           "const": "coded_order"
         }
@@ -1587,7 +1587,7 @@
           ]
         },
         "id": {
-          "description": "Identifier of the rule set, for example `itu-r-bt1702`. It keeps its meaning in every later\nrelease, also when the rule set follows a new edition of its text.",
+          "description": "Identifier of the rule set, for example `itu-r-bt1702-3`. It names one edition of the text\nand never moves to another: a later edition gets an identifier of its own.",
           "type": "string"
         },
         "interpretations": {
@@ -1631,7 +1631,7 @@
           "$ref": "#/$defs/PhotometricModel"
         },
         "short_name": {
-          "description": "The short name a reader knows the rule set by, such as `WCAG 2.3.1`, as the summary, the\nHTML report's list of verdicts and `--help` give it.",
+          "description": "The short name a reader knows the rule set by, such as `Ofcom 2017`, as the summary, the\nHTML report's list of verdicts and `--help` give it.",
           "type": "string"
         },
         "transition_counts": {
@@ -1716,7 +1716,7 @@
           "const": "bottom_field_first"
         },
         {
-          "description": "Every frame is interlaced, and the file does not say which field is shown first. In the report\nsince schema version 4.1.",
+          "description": "Every frame is interlaced, and the file does not say which field is shown first. In the report\nsince schema version 5.0.",
           "type": "string",
           "const": "interlaced"
         },
@@ -2047,7 +2047,7 @@
           "type": "string"
         },
         "dropped_pictures": {
-          "description": "The pictures FFmpeg dropped inside an HEVC or VVC video, as where a file joins two recordings.\nThe verdicts say nothing about them. In a VVC video, pictures that the stream marks as not to be\nshown count too. Null when none was dropped, and for any other codec. In the report for VVC\nsince schema version 4.1: before it, null says nothing about a VVC video.",
+          "description": "The pictures FFmpeg dropped inside an HEVC or VVC video, as where a file joins two recordings.\nThe verdicts say nothing about them. In a VVC video, pictures that the stream marks as not to be\nshown count too. Null when none was dropped, and for any other codec. In the report for VVC\nsince schema version 5.0: before it, null says nothing about a VVC video.",
           "anyOf": [
             {
               "$ref": "#/$defs/DroppedPictures"

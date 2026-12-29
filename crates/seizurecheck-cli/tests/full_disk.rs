@@ -73,7 +73,7 @@ fn run_to(summary: impl Into<Stdio>, folder: &Path, video: &Path, arguments: &[&
     Command::new(env!("CARGO_BIN_EXE_seizurecheck"))
         .current_dir(folder)
         .env("TMPDIR", folder.join("no such folder"))
-        .args(["--rule-set", "itu-r-bt1702", "--threads", "4"])
+        .args(["--rule-set", "itu-r-bt1702-3", "--threads", "4"])
         .args(arguments)
         .arg(video)
         .stdout(summary)

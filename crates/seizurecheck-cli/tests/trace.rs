@@ -35,12 +35,12 @@ const LAST_FRAME_HOLD_TICKS: u16 = 151;
 /// The identifier `--rule-set` takes for a rule set of Trace's lists.
 fn identifier(rule_set: TraceRuleSet) -> &'static str {
     match rule_set {
-        TraceRuleSet::ItuR => "itu-r-bt1702",
-        TraceRuleSet::Ofcom => "ofcom",
-        TraceRuleSet::Iso => "iso-9241-391",
-        TraceRuleSet::Wcag => "wcag-2-3-1",
-        TraceRuleSet::Trace2024 => "trace",
-        TraceRuleSet::NhkJba => "nhk-jba",
+        TraceRuleSet::ItuR => "itu-r-bt1702-3",
+        TraceRuleSet::Ofcom => "ofcom-2017",
+        TraceRuleSet::Iso => "iso-9241-391-2016",
+        TraceRuleSet::Wcag => "wcag-2-2-sc-2-3-1",
+        TraceRuleSet::Trace2024 => "trace-2024",
+        TraceRuleSet::NhkJba => "nhk-jba-2020",
     }
 }
 

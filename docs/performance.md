@@ -4,6 +4,10 @@ How fast the analysis runs and how much memory it holds, how to measure it, and 
 latest measurement. [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)
 says why seizurecheck has a benchmark instead of a speed target.
 
+A command that a measurement ran is given as it was run. From version 0.6.0 to 0.7.1 the identifiers
+of the rule sets had no edition, so its `--rule-set ofcom` is `--rule-set ofcom-2017` today
+([ADR 0731](adr/0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md)).
+
 ## How to measure
 
 The `analysis_speed` example of `seizurecheck-core` analyses generated frames and prints, per run, the
@@ -761,7 +765,7 @@ and verify byte-identical reports on a Linux machine:
    bin="$PWD/target/perfbin/seizurecheck" # or target/release/seizurecheck for a native build
    film=/path/to/Dominion_2018_1080p.mp4
 
-   /usr/bin/time -v "$bin" --threads 24 --rule-set ofcom \
+   /usr/bin/time -v "$bin" --threads 24 --rule-set ofcom-2017 \
      --json "$out/ofcom.json" --html "$out/ofcom.html" "$film"
 
    /usr/bin/time -v "$bin" --threads 24 \
@@ -801,7 +805,7 @@ one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon 
 The HD rate gives little guidance for those inputs.
 
 To measure the cost of selecting all six rule sets, run the CLI twice on the same file
-with both reports enabled. Add `--rule-set ofcom` only to the second command.
+with both reports enabled. Add `--rule-set ofcom-2017` only to the second command.
 On 6,512 frames from *Dominion*, one experimental build took 74.430 s for all six and
 42.094 s for Ofcom alone. The extra rules added 77% on these excerpts. The sample covers
 the first 100 seconds, 100 seconds starting at second 1,000 and 60 seconds starting at

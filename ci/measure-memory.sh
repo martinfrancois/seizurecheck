@@ -88,7 +88,7 @@ for group; do
       ;;
     alone)
       stripes 1920 1080 60 2 uneven
-      for rule_set in itu-r-bt1702 ofcom wcag-2-3-1 iso-9241-391 trace nhk-jba; do
+      for rule_set in itu-r-bt1702-3 ofcom-2017 wcag-2-2-sc-2-3-1 iso-9241-391-2016 trace-2024 nhk-jba-2020; do
         peak "$clip" --rule-set $rule_set
       done
       ;;
@@ -99,8 +99,8 @@ for group; do
         peak "$clip"
       done
       stripes 3840 2160 60 2 uneven
-      peak "$clip" --rule-set iso-9241-391
-      peak "$clip" --rule-set nhk-jba
+      peak "$clip" --rule-set iso-9241-391-2016
+      peak "$clip" --rule-set nhk-jba-2020
       ;;
     lengths)
       for seconds in 2 6 15 60; do
@@ -120,7 +120,7 @@ for group; do
       stripes 1280 720 60 2 uneven
       for distance in 711mm 500mm..711mm; do
         peak "$clip" --screen 509x286mm --distance $distance
-        peak "$clip" --screen 509x286mm --distance $distance --rule-set trace
+        peak "$clip" --screen 509x286mm --distance $distance --rule-set trace-2024
       done
       ;;
     hdr)
@@ -134,7 +134,7 @@ for group; do
     few)
       # Without Ofcom no rule set has a count that ISO 9241-391 can read on SDR video.
       stripes 1280 720 60 2 even
-      peak "$clip" --rule-set wcag-2-3-1 --rule-set iso-9241-391 --rule-set itu-r-bt1702 --rule-set nhk-jba
+      peak "$clip" --rule-set wcag-2-2-sc-2-3-1 --rule-set iso-9241-391-2016 --rule-set itu-r-bt1702-3 --rule-set nhk-jba-2020
       ;;
     real)
       footage=${SEIZURECHECK_FOOTAGE:?names the directory with the real clips}

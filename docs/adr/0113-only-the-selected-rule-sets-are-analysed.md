@@ -9,7 +9,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # Only the selected rule sets are analysed
 
 Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): the
-option is `--rule-set`, and the identifier in the example is `itu-r-bt1702`.
+option is `--rule-set`.
 
 ## Context and Problem Statement
 

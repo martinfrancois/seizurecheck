@@ -89,7 +89,7 @@ const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
 pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     id: RuleSetId::OfcomAnnex1,
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
-    short_name: "Ofcom",
+    short_name: "Ofcom 2017",
     edition: "issue of 18 July 2017",
     analysis_version: 8,
     // Footnotes 1 and 2 and the voltage table of the annex.

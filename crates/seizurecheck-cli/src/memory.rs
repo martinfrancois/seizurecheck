@@ -580,7 +580,7 @@ mod tests {
     fn the_estimate_adds_each_rule_set_to_the_shared_part() {
         // 160 MB, and 50 shared and 115 for WCAG on each of 2,073,600 pixels.
         assert_eq!(
-            needed(1920, 1080, Some(30), &only("wcag-2-3-1"), false),
+            needed(1920, 1080, Some(30), &only("wcag-2-2-sc-2-3-1"), false),
             502_144_000
         );
         // 50 + 265 + 290 + 325 + 115 + 45 + 315 = 1,405 bytes per pixel, held to 1,115.
@@ -598,12 +598,12 @@ mod tests {
     fn each_rule_set_alone_adds_its_own_figure() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702", 813_184_000),
-            ("ofcom", 865_024_000),
-            ("wcag-2-3-1", 502_144_000),
-            ("iso-9241-391", 937_600_000),
-            ("trace", 356_992_000),
-            ("nhk-jba", 916_864_000),
+            ("itu-r-bt1702-3", 813_184_000),
+            ("ofcom-2017", 865_024_000),
+            ("wcag-2-2-sc-2-3-1", 502_144_000),
+            ("iso-9241-391-2016", 937_600_000),
+            ("trace-2024", 356_992_000),
+            ("nhk-jba-2020", 916_864_000),
         ] {
             assert_eq!(
                 needed(1920, 1080, Some(30), &only(id), false),
@@ -612,7 +612,7 @@ mod tests {
             );
         }
         // 50 + 115 + 45 = 210 bytes per pixel, under the 1,115 that all six are held to.
-        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
+        let wcag_and_trace = [only("wcag-2-2-sc-2-3-1"), only("trace-2024")].concat();
         assert_eq!(
             needed(1920, 1080, Some(30), &wcag_and_trace, false),
             595_456_000
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!(per_pixel(Some(81), &all), 1460 + 13 * 21);
         assert_eq!(per_pixel(Some(120), &all), 1460 + 13 * 60);
         // The figure of a rule set alone counts everything it holds.
-        let iso_and_ofcom = [only("iso-9241-391"), only("ofcom")].concat();
+        let iso_and_ofcom = [only("iso-9241-391-2016"), only("ofcom-2017")].concat();
         assert_eq!(per_pixel(Some(60), &iso_and_ofcom), 50 + 565 + 455);
     }
 
@@ -667,7 +667,7 @@ mod tests {
         let warns = |beside, bytes| {
             super::close_frames_warning(
                 &planned,
-                "ISO 9241-391",
+                "ISO 9241-391:2016",
                 beside,
                 Allowed::Stated(bytes),
                 OPTIONS,
@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn the_flash_maps_add_5_bytes_per_pixel_for_each_rule_set_up_to_20() {
         // 502,144,000 and 802,816,000 bytes without a map, and 5 on each of 2,073,600 pixels.
-        let wcag = only("wcag-2-3-1");
+        let wcag = only("wcag-2-2-sc-2-3-1");
         assert_eq!(needed(1920, 1080, Some(30), &wcag, true), 512_512_000);
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag, true),
@@ -706,11 +706,11 @@ mod tests {
     fn each_estimate_is_a_tenth_above_the_highest_peak_measured() {
         let estimated = |peak: u64| (peak * 11).div_ceil(50) * 5;
         for (id, typical, flashing) in [
-            ("itu-r-bt1702", 288, 458),
-            ("ofcom", 312, 461),
-            ("wcag-2-3-1", 153, 282),
-            ("iso-9241-391", 343, 561),
-            ("nhk-jba", 333, 495),
+            ("itu-r-bt1702-3", 288, 458),
+            ("ofcom-2017", 312, 461),
+            ("wcag-2-2-sc-2-3-1", 153, 282),
+            ("iso-9241-391-2016", 343, 561),
+            ("nhk-jba-2020", 333, 495),
         ] {
             let rule_set = only(id);
             let planned = Planned {
@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn the_estimates_of_the_trace_proposal_cover_its_peaks_on_a_stated_screen() {
         let per_pixel = |viewing_condition| {
-            let rule_set = only("trace");
+            let rule_set = only("trace-2024");
             let planned = Planned {
                 maps: true,
                 ..seen(&rule_set, viewing_condition)
@@ -781,12 +781,12 @@ mod tests {
     fn the_second_estimate_covers_the_peaks_measured_at_240_frames_per_second() {
         const MEBIBYTE: u64 = 1_048_576;
         for (id, peak) in [
-            ("itu-r-bt1702", 1672),
-            ("ofcom", 1724),
-            ("wcag-2-3-1", 1099),
-            ("iso-9241-391", 1531),
-            ("trace", 790),
-            ("nhk-jba", 1762),
+            ("itu-r-bt1702-3", 1672),
+            ("ofcom-2017", 1724),
+            ("wcag-2-2-sc-2-3-1", 1099),
+            ("iso-9241-391-2016", 1531),
+            ("trace-2024", 790),
+            ("nhk-jba-2020", 1762),
         ] {
             let at_most = needed_at_most(1920, 1080, Some(240), &only(id), true);
             assert!(
@@ -803,12 +803,12 @@ mod tests {
     fn the_estimate_for_video_that_flashes_over_the_whole_frame_has_its_own_figures() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702", 1_196_800_000),
-            ("ofcom", 1_207_168_000),
-            ("wcag-2-3-1", 802_816_000),
-            ("iso-9241-391", 1_435_264_000),
-            ("trace", 657_664_000),
-            ("nhk-jba", 1_279_744_000),
+            ("itu-r-bt1702-3", 1_196_800_000),
+            ("ofcom-2017", 1_207_168_000),
+            ("wcag-2-2-sc-2-3-1", 802_816_000),
+            ("iso-9241-391-2016", 1_435_264_000),
+            ("trace-2024", 657_664_000),
+            ("nhk-jba-2020", 1_279_744_000),
         ] {
             assert_eq!(
                 needed_at_most(1920, 1080, Some(30), &only(id), false),
@@ -817,7 +817,7 @@ mod tests {
             );
         }
         // 50 + 260 + 190 = 500 bytes per pixel.
-        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
+        let wcag_and_trace = [only("wcag-2-2-sc-2-3-1"), only("trace-2024")].concat();
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag_and_trace, false),
             1_196_800_000
@@ -870,11 +870,11 @@ mod tests {
     fn a_stated_screen_counts_each_other_field_of_a_rule_set() {
         // WCAG measures one more field and the Trace proposal two, and each adds the rule set's
         // figure once more. The broadcast rule sets measure the whole frame.
-        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
+        let wcag_and_trace = [only("wcag-2-2-sc-2-3-1"), only("trace-2024")].concat();
         for (rule_sets, typical, at_most) in [
-            (only("itu-r-bt1702"), 50 + 265, 50 + 450),
-            (only("wcag-2-3-1"), 50 + 2 * 115, 50 + 2 * 260),
-            (only("trace"), 50 + 3 * 45, 50 + 3 * 190),
+            (only("itu-r-bt1702-3"), 50 + 265, 50 + 450),
+            (only("wcag-2-2-sc-2-3-1"), 50 + 2 * 115, 50 + 2 * 260),
+            (only("trace-2024"), 50 + 3 * 45, 50 + 3 * 190),
             (
                 wcag_and_trace,
                 50 + 2 * 115 + 3 * 45,
@@ -895,9 +895,9 @@ mod tests {
     fn a_range_of_distances_counts_every_field_from_both_ends() {
         // WCAG measures two fields from each end and the Trace proposal three.
         for (rule_sets, typical, at_most) in [
-            (only("itu-r-bt1702"), 50 + 265, 50 + 450),
-            (only("wcag-2-3-1"), 50 + 4 * 115, 50 + 4 * 260),
-            (only("trace"), 50 + 6 * 45, 50 + 6 * 190),
+            (only("itu-r-bt1702-3"), 50 + 265, 50 + 450),
+            (only("wcag-2-2-sc-2-3-1"), 50 + 4 * 115, 50 + 4 * 260),
+            (only("trace-2024"), 50 + 6 * 45, 50 + 6 * 190),
             (
                 offered_rule_sets(),
                 1115 + 3 * 115 + 5 * 45,
@@ -934,7 +934,7 @@ mod tests {
     fn the_warning_and_the_refusal_count_the_fields_of_a_stated_screen() {
         // WCAG alone at 1920 by 1080 needs 740,608,000 bytes on a stated screen, and up to
         // 1,341,952,000.
-        let rule_sets = only("wcag-2-3-1");
+        let rule_sets = only("wcag-2-2-sc-2-3-1");
         let planned = seen(&rule_sets, on_a_stated_screen());
         let at = |bytes| super::fit(&planned, Allowed::Available(bytes), OPTIONS);
 
@@ -959,7 +959,7 @@ mod tests {
     #[test]
     fn an_analysis_starts_when_typical_video_fits_and_warns_when_flashing_video_may_not() {
         // WCAG alone at 1920 by 1080 needs 502,144,000 bytes, and up to 802,816,000.
-        let rule_sets = only("wcag-2-3-1");
+        let rule_sets = only("wcag-2-2-sc-2-3-1");
         let at = |bytes| {
             fit(
                 1920,
@@ -980,7 +980,7 @@ mod tests {
 
     #[test]
     fn the_refusal_names_the_size_the_need_and_what_is_there() {
-        let rule_sets = only("wcag-2-3-1");
+        let rule_sets = only("wcag-2-2-sc-2-3-1");
 
         assert_eq!(
             fit(
@@ -1021,7 +1021,7 @@ mod tests {
 
     #[test]
     fn a_library_caller_reads_no_option_of_the_command() {
-        let rule_sets = only("wcag-2-3-1");
+        let rule_sets = only("wcag-2-2-sc-2-3-1");
         let names = SettingNames::default();
         let fit = |allowed| fit(1920, 1080, None, &rule_sets, false, allowed, names);
 
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn the_warning_names_both_needs_what_is_there_and_that_the_system_can_end_the_run() {
-        let rule_sets = only("wcag-2-3-1");
+        let rule_sets = only("wcag-2-2-sc-2-3-1");
 
         assert_eq!(
             fit(

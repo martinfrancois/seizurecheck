@@ -54,14 +54,14 @@ fn marks() -> Vec<Mark> {
         picture: MarkPicture::from(picture),
     };
     vec![
-        mark("wcag-2-3-1", 0, Ok(marked_picture())),
-        mark("itu-r-bt1702", 0, Err(NotMarked::NotCountedAgain(None))),
+        mark("wcag-2-2-sc-2-3-1", 0, Ok(marked_picture())),
+        mark("itu-r-bt1702-3", 0, Err(NotMarked::NotCountedAgain(None))),
     ]
 }
 
 /// A disc of pixels over the limit on the picture of [`still`].
 fn marked_picture() -> MarkedPicture {
-    let still = still("wcag-2-3-1", 0);
+    let still = still("wcag-2-2-sc-2-3-1", 0);
     let over: Vec<bool> = (0..36_i32)
         .flat_map(|row| {
             (0..64_i32).map(move |column| (column - 24).pow(2) + (row - 14).pow(2) < 80)
@@ -92,7 +92,9 @@ fn marked_picture_with_its_outline_outside() -> MarkedPicture {
 fn map_frame() -> MapFrame {
     MapFrame {
         time: time(67, 30),
-        data_uri: still("wcag-2-3-1", 0).image.encode_validated_png_data_uri(),
+        data_uri: still("wcag-2-2-sc-2-3-1", 0)
+            .image
+            .encode_validated_png_data_uri(),
     }
 }
 
@@ -193,7 +195,9 @@ fn opens_with_what_failed_and_why() {
     let summary = html
         .find("3 rule sets checked: 2 fail, 1 passes.")
         .expect("counts");
-    let first_detail = html.find("id=\"rule-set-itu-r-bt1702\"").expect("details");
+    let first_detail = html
+        .find("id=\"rule-set-itu-r-bt1702-3\"")
+        .expect("details");
 
     assert!(summary < first_detail);
     let itu_line = html.find(
@@ -352,7 +356,7 @@ fn a_fail_names_the_stricter_side_every_failure_rests_on() {
         vec![red],
     )
     .expect("the report is consistent")
-    .to_html(&[still("itu-r-bt1702", 0)])
+    .to_html(&[still("itu-r-bt1702-3", 0)])
     .expect("the still matches the failure");
     let sentence = "<p class=\"stricter-side\">Every failure rests on the stricter side \
                     seizurecheck takes where the text is silent: ISO&#39;s red flash definition, \
@@ -436,7 +440,7 @@ fn links_each_interpretation_to_its_record() {
 #[test]
 fn says_when_a_rule_set_is_a_proposal() {
     let mut trace = nhk();
-    trace.id = "trace".to_owned();
+    trace.id = "trace-2024".to_owned();
     trace.name = "Trace Center 2024 proposal".to_owned();
     trace.kind = seizurecheck_report::RuleSetKind::Proposal;
     let html = Report::new(
@@ -525,7 +529,7 @@ fn a_marked_picture_from_a_count_that_differs_gives_both_counts() {
             in_window,
         });
         let mark = Mark {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0,
             picture: Ok(marked).into(),
         };
@@ -710,7 +714,7 @@ fn a_failure_without_a_marked_picture_says_why() {
     ];
     for (reason, words) in reasons {
         let mark = Mark {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0,
             picture: Err(reason).into(),
         };
@@ -739,7 +743,7 @@ fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_i
     assert_eq!(
         refused(unknown),
         ReportError::StillForUnknownFailure {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 9,
         }
     );
@@ -748,7 +752,7 @@ fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_i
     assert_eq!(
         refused(outside),
         ReportError::OutlineOutsideStill {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0,
         }
     );
@@ -757,7 +761,7 @@ fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_i
 #[test]
 fn names_the_first_and_the_last_frame_of_a_failure() {
     let still_at = |numerator| {
-        let mut still = still("wcag-2-3-1", 0);
+        let mut still = still("wcag-2-2-sc-2-3-1", 0);
         still.time = time(numerator, 30);
         still
     };
@@ -786,7 +790,7 @@ fn calls_the_still_of_a_failure_of_one_frame_a_frame() {
         vec![one_frame],
     )
     .expect("a report with a failure of one frame");
-    let mut still = still("wcag-2-3-1", 0);
+    let mut still = still("wcag-2-2-sc-2-3-1", 0);
     still.time = time(67, 30);
 
     let html = report
@@ -803,13 +807,13 @@ fn calls_the_still_of_a_failure_of_one_frame_a_frame() {
 #[test]
 fn refuses_a_still_for_a_failure_that_does_not_exist() {
     let error = example()
-        .to_html(&[still("itu-r-bt1702", 2)])
+        .to_html(&[still("itu-r-bt1702-3", 2)])
         .expect_err("ITU-R has two failures");
 
     assert_eq!(
         error,
         ReportError::StillForUnknownFailure {
-            rule_set: "itu-r-bt1702".to_owned(),
+            rule_set: "itu-r-bt1702-3".to_owned(),
             failure: 2
         }
     );
@@ -827,7 +831,7 @@ fn refuses_a_still_for_a_failure_that_does_not_exist() {
 
 #[test]
 fn refuses_a_still_whose_pixels_do_not_match_its_size() {
-    let mut wrong = still("wcag-2-3-1", 0);
+    let mut wrong = still("wcag-2-2-sc-2-3-1", 0);
     wrong.image.rgb.pop();
 
     let error = example().to_html(&[wrong]).expect_err("size mismatch");
@@ -835,7 +839,7 @@ fn refuses_a_still_whose_pixels_do_not_match_its_size() {
     assert_eq!(
         error,
         ReportError::StillSizeMismatch {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0
         }
     );
@@ -843,7 +847,7 @@ fn refuses_a_still_whose_pixels_do_not_match_its_size() {
 
 #[test]
 fn refuses_an_outline_outside_the_still() {
-    let mut wrong = still("wcag-2-3-1", 0);
+    let mut wrong = still("wcag-2-2-sc-2-3-1", 0);
     let outline = wrong.outline.as_mut().expect("the fixture has an outline");
     // The still is 64 pixels wide: 40 + 32 reaches past it.
     outline.x = 40;
@@ -853,7 +857,7 @@ fn refuses_an_outline_outside_the_still() {
     assert_eq!(
         error,
         ReportError::OutlineOutsideStill {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0
         }
     );
@@ -1138,7 +1142,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 4.1"));
+    assert!(html.contains("JSON schema version 5.0"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -1234,7 +1238,7 @@ fn shows_the_other_windows_a_rule_set_measured_in_on_a_stated_screen() {
         vec![stated],
     )
     .expect("the report is consistent")
-    .to_html(&[still("wcag-2-3-1", 0)])
+    .to_html(&[still("wcag-2-2-sc-2-3-1", 0)])
     .expect("the stills match failures");
 
     assert!(html.contains(
@@ -2113,10 +2117,10 @@ fn map_part<'html>(html: &'html str, rule_set: &str) -> Option<&'html str> {
 #[test]
 fn shows_where_the_picture_flashed_for_each_rule_set_that_counted_transitions() {
     let html = html();
-    let wcag = map_part(&html, "wcag-2-3-1").expect("a map");
-    let itu = map_part(&html, "itu-r-bt1702").expect("a map");
+    let wcag = map_part(&html, "wcag-2-2-sc-2-3-1").expect("a map");
+    let itu = map_part(&html, "itu-r-bt1702-3").expect("a map");
 
-    assert_eq!(map_part(&html, "nhk-jba"), None);
+    assert_eq!(map_part(&html, "nhk-jba-2020"), None);
     assert_eq!(html.matches("<h3>Flash map</h3>").count(), 2);
     // The first map of the page holds the frame and the other one repeats it.
     assert_eq!(wcag.matches("data:image/png;base64,").count(), 1);
@@ -2146,7 +2150,7 @@ fn shows_where_the_picture_flashed_for_each_rule_set_that_counted_transitions() 
 #[test]
 fn a_flash_map_without_a_frame_lies_on_black() {
     let html = example().to_html(&[]).expect("a report");
-    let map = map_part(&html, "wcag-2-3-1").expect("a map");
+    let map = map_part(&html, "wcag-2-2-sc-2-3-1").expect("a map");
 
     assert!(!map.contains("<image"), "{map}");
     assert!(!map.contains("<use"), "{map}");

@@ -276,7 +276,7 @@ fn the_demo_clips_keep_their_verdicts() {
     let rule_sets = failure_kinds(&json(&teaser));
     assert_eq!(rule_sets.len(), 6, "{rule_sets:?}");
     for (id, kinds) in rule_sets {
-        let expected: &[&str] = if ["wcag-2-3-1", "trace"].contains(&id.as_str()) {
+        let expected: &[&str] = if ["wcag-2-2-sc-2-3-1", "trace-2024"].contains(&id.as_str()) {
             &["luminance_flash", "red_flash"]
         } else {
             &["luminance_flash"]

@@ -16,14 +16,14 @@ const TWO_CLIPS: &[Clip] = &[
     Clip {
         name: "one",
         video: b"",
-        pass: &["ofcom"],
-        fail: &["trace"],
+        pass: &["ofcom-2017"],
+        fail: &["trace-2024"],
     },
     Clip {
         name: "two",
         video: b"",
         pass: &[],
-        fail: &["ofcom"],
+        fail: &["ofcom-2017"],
     },
 ];
 
@@ -43,8 +43,8 @@ fn outcome(answers: &[Answer; 2]) -> Outcome {
 #[test]
 fn every_expected_verdict_gives_one_line_and_code_0() {
     let outcome = outcome(&[
-        verdicts(&[("ofcom", true), ("trace", false)]),
-        verdicts(&[("ofcom", false)]),
+        verdicts(&[("ofcom-2017", true), ("trace-2024", false)]),
+        verdicts(&[("ofcom-2017", false)]),
     ]);
     assert_eq!(
         outcome.text,
@@ -55,7 +55,10 @@ fn every_expected_verdict_gives_one_line_and_code_0() {
 
 #[test]
 fn another_verdict_is_listed_and_gives_code_1() {
-    let outcome = outcome(&[verdicts(&[("ofcom", false)]), verdicts(&[("ofcom", false)])]);
+    let outcome = outcome(&[
+        verdicts(&[("ofcom-2017", false)]),
+        verdicts(&[("ofcom-2017", false)]),
+    ]);
     let mut lines = outcome.text.lines();
     assert_eq!(
         lines.next(),
@@ -63,18 +66,18 @@ fn another_verdict_is_listed_and_gives_code_1() {
     );
     assert_eq!(
         lines.next(),
-        Some("  one under ofcom: expected pass, got fail")
+        Some("  one under ofcom-2017: expected pass, got fail")
     );
     assert_eq!(
         lines.next(),
-        Some("  one under trace: expected fail, got no verdict")
+        Some("  one under trace-2024: expected fail, got no verdict")
     );
     assert_eq!(outcome.exit_code, 1);
 }
 
 #[test]
 fn a_refused_clip_gives_code_1_and_an_unfinished_check_alone_gives_code_3() {
-    let good = verdicts(&[("ofcom", true), ("trace", false)]);
+    let good = verdicts(&[("ofcom-2017", true), ("trace-2024", false)]);
     let refused = Answer::Wrong("damaged".to_owned());
     let unfinished = Answer::Unfinished("too little memory".to_owned());
 
@@ -94,12 +97,12 @@ fn a_refused_clip_gives_code_1_and_an_unfinished_check_alone_gives_code_3() {
         "{two:?}"
     );
 
-    let other_verdict = verdicts(&[("ofcom", false), ("trace", false)]);
+    let other_verdict = verdicts(&[("ofcom-2017", false), ("trace-2024", false)]);
     for (wrong, line) in [
         (refused, "  one: no verdict. damaged\n"),
         (
             other_verdict,
-            "  one under ofcom: expected pass, got fail\n",
+            "  one under ofcom-2017: expected pass, got fail\n",
         ),
     ] {
         let both = outcome(&[wrong, unfinished.clone()]);
@@ -133,13 +136,19 @@ fn answer_to(status: ExitStatus, stdout: &[u8]) -> Answer {
     })
 }
 
-const PASS: &[u8] = br#"{"rule_sets":[{"id":"ofcom","verdict":"pass"}]}"#;
-const FAIL: &[u8] = br#"{"rule_sets":[{"id":"ofcom","verdict":"fail"}]}"#;
+const PASS: &[u8] = br#"{"rule_sets":[{"id":"ofcom-2017","verdict":"pass"}]}"#;
+const FAIL: &[u8] = br#"{"rule_sets":[{"id":"ofcom-2017","verdict":"fail"}]}"#;
 
 #[test]
 fn the_exit_code_of_a_check_has_to_agree_with_its_report() {
-    assert_eq!(answer_to(exited(0), PASS), verdicts(&[("ofcom", true)]));
-    assert_eq!(answer_to(exited(1), FAIL), verdicts(&[("ofcom", false)]));
+    assert_eq!(
+        answer_to(exited(0), PASS),
+        verdicts(&[("ofcom-2017", true)])
+    );
+    assert_eq!(
+        answer_to(exited(1), FAIL),
+        verdicts(&[("ofcom-2017", false)])
+    );
     for (code, report) in [(0, FAIL), (1, PASS), (0, b"{}"), (1, b"")] {
         let answer = answer_to(exited(code), report);
         assert!(matches!(answer, Answer::Wrong(_)), "{code}: {answer:?}");
@@ -194,12 +203,12 @@ fn trace_name(clip: &Clip) -> Option<(&'static str, &'static str)> {
 
 fn identifier(rule_set: TraceRuleSet) -> &'static str {
     match rule_set {
-        TraceRuleSet::ItuR => "itu-r-bt1702",
-        TraceRuleSet::Ofcom => "ofcom",
-        TraceRuleSet::Iso => "iso-9241-391",
-        TraceRuleSet::Wcag => "wcag-2-3-1",
-        TraceRuleSet::Trace2024 => "trace",
-        TraceRuleSet::NhkJba => "nhk-jba",
+        TraceRuleSet::ItuR => "itu-r-bt1702-3",
+        TraceRuleSet::Ofcom => "ofcom-2017",
+        TraceRuleSet::Iso => "iso-9241-391-2016",
+        TraceRuleSet::Wcag => "wcag-2-2-sc-2-3-1",
+        TraceRuleSet::Trace2024 => "trace-2024",
+        TraceRuleSet::NhkJba => "nhk-jba-2020",
     }
 }
 
@@ -228,10 +237,10 @@ fn the_expected_verdicts_are_those_of_the_reference_lists() {
             let id = clip.name.strip_prefix("pattern-").expect("a pattern clip");
             let expected = patterns.get(id).expect("a test of the pattern set").expect;
             [
-                ("itu-r-bt1702", expected.itu),
-                ("ofcom", expected.ofcom),
-                ("iso-9241-391", expected.iso),
-                ("nhk-jba", expected.nhk),
+                ("itu-r-bt1702-3", expected.itu),
+                ("ofcom-2017", expected.ofcom),
+                ("iso-9241-391-2016", expected.iso),
+                ("nhk-jba-2020", expected.nhk),
             ]
             .into_iter()
             .map(|(rule_set, verdict)| (rule_set, verdict == Verdict::Pass))

@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An identifier of a rule set names the document and the rule
 
+Narrowed by [ADR 0731](0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md): each
+identifier names one edition as well and never stands for another. That record also has the whole
+rule for the suggestion in the message about an unknown identifier.
+
 ## Context and Problem Statement
 
 Scripts select rule sets by identifier, and programs find a verdict in the JSON report by it. The

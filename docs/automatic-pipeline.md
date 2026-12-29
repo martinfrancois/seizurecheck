@@ -54,11 +54,11 @@ PATH.
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
-const RULE_SETS = ['wcag-2-3-1', 'trace']
+const RULE_SETS = ['wcag-2-2-sc-2-3-1', 'trace-2024']
 const OPTIONS = ['--rule-set', RULE_SETS.join(','), '--memory', '5GB']
 const TIME_LIMIT_MS = 60 * 60 * 1000
 // The number before the dot of the schema_version this program was written for.
-const REPORT_VERSION = '4'
+const REPORT_VERSION = '5'
 // The ids in not_covered that your service accepts in a pass. Any other needs attention, also one
 // that an update of seizurecheck adds.
 const ACCEPTED_IDS = ['moving-flashes']
@@ -140,7 +140,7 @@ SHA3-256 is in the `record`. Before you use the program, set these to what your 
 - `RULE_SETS`: the [rule sets](../README.md#rule-sets) your viewers, customers or laws ask for. The
   two in the example are WCAG 2.3.1 and the Trace Center 2024 proposal, which is a proposal and not
   a standard. Neither has a limit on regular patterns, so a video full of stripes can get `pass`. To
-  check for them, add `itu-r-bt1702`, `ofcom`, `iso-9241-391` or `nhk-jba`.
+  check for them, add `itu-r-bt1702-3`, `ofcom-2017`, `iso-9241-391-2016` or `nhk-jba-2020`.
 - `--memory`: what one check may take ([how much a check needs](reading-the-output.md#how-much-memory-the-analysis-takes)).
 - `TIME_LIMIT_MS`: seizurecheck has no time limit of its own. Measure your longest video on the
   machine that checks it ([how long a film takes](../README.md#how-long-a-film-takes)).
@@ -213,7 +213,7 @@ podman run --rm --network none --read-only --user 65534:65534 \
   --memory 6g --memory-swap 6g --pids-limit 256 \
   --volume "$PWD/seizurecheck:/seizurecheck:ro" --volume "$PWD/video.mp4:/video:ro" \
   docker.io/library/debian:trixie-slim \
-  /seizurecheck --rule-set wcag-2-3-1,trace --memory 5GB --json - /video
+  /seizurecheck --rule-set wcag-2-2-sc-2-3-1,trace-2024 --memory 5GB --json - /video
 ```
 
 The user in the container has to be allowed to read the video. If not, the run ends with exit code 3.

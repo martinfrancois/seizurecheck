@@ -6,12 +6,12 @@
 
 use super::Clip;
 
-const ITU: &str = "itu-r-bt1702";
-const OFCOM: &str = "ofcom";
-const ISO: &str = "iso-9241-391";
-const WCAG: &str = "wcag-2-3-1";
-const TRACE: &str = "trace";
-const NHK: &str = "nhk-jba";
+const ITU: &str = "itu-r-bt1702-3";
+const OFCOM: &str = "ofcom-2017";
+const ISO: &str = "iso-9241-391-2016";
+const WCAG: &str = "wcag-2-2-sc-2-3-1";
+const TRACE: &str = "trace-2024";
+const NHK: &str = "nhk-jba-2020";
 
 /// The rule sets of Trace's broadcast lists.
 const BROADCAST: &[&str] = &[ITU, OFCOM, ISO];

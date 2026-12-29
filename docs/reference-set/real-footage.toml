@@ -215,7 +215,7 @@ size = 33463
 md5 = "70f713a4e13bbe0da7c581cc34ba0e54"
 sha3_256 = "46b3fabbfc7dcb47e137ac3df34b40206ac2c183770cb1e934ef5c31ac0dd1f5"
 shows = "the paper's video 1, three flashes a second at most"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 
 [[published.clip]]
 file = "luma-test_case_2.mp4"
@@ -224,7 +224,7 @@ size = 24488
 md5 = "e927c3a3a5a21d5f3e4cfaffaafc85fd"
 sha3_256 = "e94a885459ad1f9737f65d83c6cfd01ff424079bf2a16bc37a5bf666f4b95199"
 shows = "the paper's video 2, a luminance change under 10%"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 
 [[published.clip]]
 file = "luma-test_case_3.mp4"
@@ -233,7 +233,7 @@ size = 30378
 md5 = "6e47ec030ce0b9c25008a70526a44c71"
 sha3_256 = "fdbd822e7762303d8a75ef89da7edcf4109b21dd2b16d77916964c351dc5d308"
 shows = "the paper's video 3, the darker state above 0.8"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 
 [[published.clip]]
 file = "luma-test_case_4.mp4"
@@ -242,7 +242,7 @@ size = 35070
 md5 = "df65e2cdc46a847aac9d88f2c61e9111"
 sha3_256 = "6b14850560e6e894e6abf05e7b919f519a9857a0e053e0290a4afae16fefd237"
 shows = "the paper's video 4, a flashing area of 65 by 45 pixels, under a quarter of the paper's window of 160 by 120"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 screens = [{ screen = "480x360mm", distance = "914mm" }]
 
 [[published.clip]]
@@ -252,7 +252,7 @@ size = 42758
 md5 = "5cfa3e3ed20cadb80363755e1717a3a8"
 sha3_256 = "2011af948ad0a0e697eb637768ba494f5c225feabe37070406740f5d1f8ee01d"
 shows = "the paper's video 5, a flashing area of 110 by 90 pixels"
-expected = { wcag-2-3-1 = "fail" }
+expected = { wcag-2-2-sc-2-3-1 = "fail" }
 screens = [{ screen = "480x360mm", distance = "914mm" }]
 
 [[published.clip]]
@@ -262,7 +262,7 @@ size = 95252
 md5 = "e90fa76a419829e2e50989754afc8809"
 sha3_256 = "2f221d4dedea117869fdd43d687175355e802db030d79fda425d64503f4050be"
 shows = "the paper's video 6, a flashing strip of 440 by 22 pixels, under a quarter of the paper's window wherever it lies"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 screens = [{ screen = "480x360mm", distance = "914mm" }]
 
 [[published.clip]]
@@ -272,7 +272,7 @@ size = 47301
 md5 = "bdc61c0e0c8f834b1915b0484bb44cf8"
 sha3_256 = "ae307a3f4a55269d8ed0a551d0a59b6c05d44e174aadff3b77cff0cd4e87dfc9"
 shows = "the paper's video 7, a checkerboard of two squares, over 110 by 90 pixels"
-expected = { wcag-2-3-1 = "fail" }
+expected = { wcag-2-2-sc-2-3-1 = "fail" }
 screens = [{ screen = "480x360mm", distance = "914mm" }]
 
 [[published.clip]]
@@ -282,7 +282,7 @@ size = 28980
 md5 = "c7753a274439c9003d7e6fab303dd655"
 sha3_256 = "85bf7506fbd018dc726c8f1ef3553f7bdff3cd5058a4a41ad930e9fc638a4aa8"
 shows = "the paper's video 9, a red flash whose red share stays under 0.8"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 
 [[published.clip]]
 file = "luma-test_case_9.mp4"
@@ -291,7 +291,7 @@ size = 33200
 md5 = "76629a6a0ce743015c6a0c2eb940617b"
 sha3_256 = "bef9d339cfa8aefca0245b76e5ef626a1f6f8bd152d60b4b4ce4ff9a8674d3b6"
 shows = "the paper's video 10, a red change under 20 by the formula of WCAG 2.0"
-expected = { wcag-2-3-1 = "pass" }
+expected = { wcag-2-2-sc-2-3-1 = "pass" }
 
 [[published.clip]]
 file = "luma-test_case_10.mp4"
@@ -300,132 +300,132 @@ size = 38271
 md5 = "d8ac505140129fe0be35938f72b7a1b1"
 sha3_256 = "b16ae2b1d451ebe56e868f36f382d9124652ae9ba4212233ee96fab275646290"
 shows = "the paper's video 11, a red flash by the formula of WCAG 2.0"
-expected = { wcag-2-3-1 = "fail" }
+expected = { wcag-2-2-sc-2-3-1 = "fail" }
 
 # Motion counts as flashing (issue #37). None of these clips flashes; the failing pixels see edges,
 # text or objects move across them. docs/reference-set/real-footage.md, finding 1, has the numbers.
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "itu-r-bt1702"
+rule_set = "itu-r-bt1702-3"
 note = "Scrolling credits: 34.9% of the frame from 0.92 s, at least 7 transitions in a second. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "ofcom"
+rule_set = "ofcom-2017"
 note = "Scrolling credits: 37.8% of the frame from 0.83 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "iso-9241-391"
+rule_set = "iso-9241-391-2016"
 note = "Scrolling credits: 37.8% of the frame from 0.83 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Scrolling credits: 47.8% of the window from 0.79 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "nhk-jba"
+rule_set = "nhk-jba-2020"
 note = "Scrolling credits: runs above 40 cd/m2 on 34.6% of the frame from 0.91 s, past the strength of the relaxed tier, and past the duration limit of 2 s from 2.04 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "itu-r-bt1702"
+rule_set = "itu-r-bt1702-3"
 note = "Tracking shot past railings and facades: 26.6% of the frame from 7.96 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "ofcom"
+rule_set = "ofcom-2017"
 note = "Tracking shot past railings and facades: 31.9% of the frame from 7.71 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "iso-9241-391"
+rule_set = "iso-9241-391-2016"
 note = "Tracking shot past railings and facades: 31.9% of the frame from 7.71 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Tracking shot past railings and facades: 81.0% of the window from 6.96 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "Tracking shot past railings and facades: 4.6% of the frame from 7.5 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "nhk-jba"
+rule_set = "nhk-jba-2020"
 note = "Tracking shot past railings and facades: runs above 40 cd/m2 on 26.4% of the frame from 7.95 s, past the strength of the relaxed tier. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-dark-interior.mov"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Pan across lamp rigs in the dark: 43.7% of the window at 2.33 s, 31.7% at 4.25 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-meadow-1080p60.mp4"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "A butterfly beats its wings in front of the rabbit: 43.4% of the window at 1.05 s, 34.3% at 7.90 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-meadow-1080p60.mp4"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "The same butterfly: up to 1.1% of the frame. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-forest-2160p60.mp4"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "A swinging branch and a bird in the forest: 1.1% of the frame at 2.32 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-fade-to-black-1080p30.mp4"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "A bow and arrow move through a close-up before the fade: 29.3% of the window at 1.97 s, 27.4% at 3.87 s. The fade itself passes. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-fade-to-black-1080p30.mp4"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "The same bow and arrow: 143 and 276 pixels. Issue #37."
 
 [[finding]]
 clip = "car-park-portrait-25fps.mpg"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "A handheld pan past a white car: up to 65.4% of the window from 0.76 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "car-park-portrait-25fps.mpg"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "The same pan: 355 pixels from 4.32 s and 655 from 4.8 s, of 921,600, since a change over two frames counts. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "sea-waves-pier.webm"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "A pan past a ferris wheel with waves below: 32.7% of the window at 5.27 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "dog-cart-1947-4x3.mpg"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "The spoked wheel of the cart turns in the lower left: 72.2% of the window from 2.13 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "dog-cart-1947-4x3.mpg"
-rule_set = "trace"
+rule_set = "trace-2024"
 note = "The same wheel: 0.4% of the frame from 3.23 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "luma-test_case_4.mp4"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Different reading: the default window. The flashes cover 29.8%, above the limit of 24.7%, of the window of 113.7 by 85.3 pixels that WCAG's 341 by 256 CSS pixels make when the video fills a 1920 by 1080 display (ADR 0021). The paper takes a third of the frame each way. On a stated screen that makes its window about as wide, the verdicts agree."
 
 [[finding]]
 clip = "luma-test_case_6.mp4"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Different reading: the default window. The flashes cover 25.6%, above the limit of 24.7%, of the same window, a strip along its whole width (ADR 0021). On the stated screen the verdicts agree."
 
 [[finding]]
 clip = "luma-test_case_10.mp4"
-rule_set = "wcag-2-3-1"
+rule_set = "wcag-2-2-sc-2-3-1"
 note = "Different edition: the red flash. seizurecheck measures the red and the grey it alternates with 0.197 apart in the CIE 1976 UCS diagram, under the 0.2 that the current WCAG 2.1 and 2.2 ask for. The paper uses the formula of WCAG 2.0 and the 2018 edition of WCAG 2.1 (ADR 0010, issue #432). The file states no colours. Read with BT.709 primaries and the same BT.1886 curve, they would lie 0.211 apart and the clip would fail."

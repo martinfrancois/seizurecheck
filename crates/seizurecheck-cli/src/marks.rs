@@ -1096,9 +1096,9 @@ mod tests {
             marks: vec![
                 Mark {
                     picture: Err(NotMarked::Pattern).into(),
-                    ..mark("wcag-2-3-1")
+                    ..mark("wcag-2-2-sc-2-3-1")
                 },
-                mark("itu-r-bt1702"),
+                mark("itu-r-bt1702-3"),
                 mark("trace-2024"),
             ],
             wanted: failures

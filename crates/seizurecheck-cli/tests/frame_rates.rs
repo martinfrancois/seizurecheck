@@ -17,12 +17,12 @@ use support::{fixture, json, seizurecheck, stderr};
 
 /// The six rule sets the command checks when none is named, in the order of the report.
 const RULE_SETS: [&str; 6] = [
-    "wcag-2-3-1",
-    "trace",
-    "iso-9241-391",
-    "itu-r-bt1702",
-    "ofcom",
-    "nhk-jba",
+    "wcag-2-2-sc-2-3-1",
+    "trace-2024",
+    "iso-9241-391-2016",
+    "itu-r-bt1702-3",
+    "ofcom-2017",
+    "nhk-jba-2020",
 ];
 
 /// A fraction in lowest terms.
@@ -108,7 +108,7 @@ fn files_above_60_frames_per_second_fail_in_their_second_burst_only() {
                     })
                     .collect();
                 let mut expected = Vec::new();
-                if id == "nhk-jba" {
+                if id == "nhk-jba-2020" {
                     for (start, end) in scene_changes {
                         expected.push(("scene_change", at(start), at(end)));
                     }

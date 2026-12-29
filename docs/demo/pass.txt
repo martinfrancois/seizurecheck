@@ -1,12 +1,12 @@
 $ seizurecheck intro.mp4
 ✔ Passes 6 of 6 rule sets  exit code 0
 
-✔ WCAG 2.3.1           pass
+✔ WCAG 2.2 SC 2.3.1    pass
 ✔ Trace 2024 proposal  pass
-✔ ISO 9241-391         pass
+✔ ISO 9241-391:2016    pass
 ✔ ITU-R BT.1702-3      pass
-✔ Ofcom                pass
-✔ NHK/JBA              pass
+✔ Ofcom 2017           pass
+✔ NHK/JBA 2020         pass
 
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away

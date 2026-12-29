@@ -303,7 +303,7 @@ fn results_measured_in_two_ways_are_not_joined_over_two_colour_descriptions() {
             .to_string();
         assert_eq!(
             error,
-            "rule set wcag-2-3-1 was measured in two ways in two colour descriptions of the video"
+            "rule set wcag-2-2-sc-2-3-1 was measured in two ways in two colour descriptions of the video"
         );
     }
 }
@@ -696,7 +696,7 @@ fn presentation() -> PresentationReport {
         interval_origin: PresentationIntervalOrigin::AviStreamHeader,
         stopped: None,
         failures: vec![PresentationFailure {
-            rule_set: "wcag-2-3-1".to_owned(),
+            rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
             failure: 0,
             first: first.clone(),
             last: SourceSample {
@@ -804,7 +804,7 @@ fn presentation_compares_times_as_exact_fractions() {
 #[test]
 fn presentation_html_rejects_a_still_from_another_time() {
     let report = report(presentation()).unwrap();
-    let mut still = support::still("wcag-2-3-1", 0);
+    let mut still = support::still("wcag-2-2-sc-2-3-1", 0);
     assert!(report.to_html(&[still.clone()]).is_err());
     still.time = support::time(67, 30);
     assert!(report.to_html(&[still]).is_ok());
@@ -814,7 +814,7 @@ fn presentation_html_rejects_a_still_from_another_time() {
 fn presentation_html_names_the_source_of_the_first_and_the_last_still() {
     let report = report(presentation()).unwrap();
     let still_at = |numerator| {
-        let mut still = support::still("wcag-2-3-1", 0);
+        let mut still = support::still("wcag-2-2-sc-2-3-1", 0);
         still.time = support::time(numerator, 30);
         still
     };
@@ -866,7 +866,7 @@ fn presentation_rejects_two_times_for_one_sample() {
 #[test]
 fn presentation_html_names_counts_and_duration_provenance() {
     let report = report(presentation()).unwrap();
-    let mut still = support::still("wcag-2-3-1", 0);
+    let mut still = support::still("wcag-2-2-sc-2-3-1", 0);
     still.time = support::time(67, 30);
     let html = report.to_html(&[still]).unwrap();
     assert!(html.contains("100 source pictures; 200 presentation samples"));

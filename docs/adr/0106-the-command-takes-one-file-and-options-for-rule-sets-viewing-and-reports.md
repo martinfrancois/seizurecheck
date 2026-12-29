@@ -22,7 +22,10 @@ Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes
 request the command can't carry out ends with code 3.
 
 Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md):
-`--rule-set` selects the rule sets, by identifiers that stand for the current edition.
+`--rule-set` selects the rule sets by their identifiers.
+
+Narrowed by [ADR 0731](0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md): each
+identifier names one edition, such as `ofcom-2017`.
 
 ## Context and Problem Statement
 

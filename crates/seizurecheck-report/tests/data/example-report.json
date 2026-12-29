@@ -1,5 +1,5 @@
 {
-  "schema_version": "4.1",
+  "schema_version": "5.0",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -59,10 +59,10 @@
   "interpretation_count": 3,
   "rule_sets": [
     {
-      "id": "wcag-2-3-1",
+      "id": "wcag-2-2-sc-2-3-1",
       "name": "WCAG 2.2 Success Criterion 2.3.1",
       "edition": "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula",
-      "short_name": "WCAG 2.3.1",
+      "short_name": "WCAG 2.2 SC 2.3.1",
       "kind": "standard",
       "analysis_version": 1,
       "verdict": "fail",
@@ -777,7 +777,7 @@
       "pattern_rule": false
     },
     {
-      "id": "itu-r-bt1702",
+      "id": "itu-r-bt1702-3",
       "name": "ITU-R BT.1702-3",
       "edition": "11/2023",
       "short_name": "ITU-R BT.1702-3",
@@ -2210,10 +2210,10 @@
       "pattern_rule": true
     },
     {
-      "id": "nhk-jba",
+      "id": "nhk-jba-2020",
       "name": "NHK/JBA guideline, revision of 1 April 2020",
       "edition": "revision of 1 April 2020",
-      "short_name": "NHK/JBA",
+      "short_name": "NHK/JBA 2020",
       "kind": "standard",
       "analysis_version": 1,
       "verdict": "pass",

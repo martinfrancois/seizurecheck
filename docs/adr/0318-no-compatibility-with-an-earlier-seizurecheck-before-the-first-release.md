@@ -12,6 +12,9 @@ Narrowed by [ADR 0357](0357-breaking-changes-stay-allowed-until-1-0-0.md): the r
 the maintainer declares 1.0.0, not until the first release, and each breaking change is marked
 instead.
 
+Narrowed by [ADR 0731](0731-an-identifier-of-a-rule-set-names-one-edition-and-never-moves.md): for the release of
+version 1.0.0 the comparison of the results reads the identifiers of version 0.7.1.
+
 ## Context and Problem Statement
 
 seizurecheck has no release and no tag yet, and martinfrancois states that nobody else uses it. Still, parts

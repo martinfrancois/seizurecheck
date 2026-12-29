@@ -671,7 +671,7 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }
-    if rule_set.id == "wcag-2-3-1" {
+    if rule_set.id == "wcag-2-2-sc-2-3-1" {
         notes.push("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.");
     }
     notes.extend(verdict_under_lenient_readings(rule_set));

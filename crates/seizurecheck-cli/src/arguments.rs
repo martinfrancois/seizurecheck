@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
-use seizurecheck_core::rule_set::RuleSet;
+use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Distance, Screen, ViewingCondition,
 };
@@ -393,8 +393,8 @@ fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
                  before or after it. {listed}"
             ));
         }
-        let hint =
-            meant(identifier, &known).map_or_else(String::new, |id| format!("Did you mean {id}? "));
+        let hint = meant(identifier, &offered)
+            .map_or_else(String::new, |id| format!("Did you mean {id}? "));
         return Err(format!(
             "--rule-set {identifier}: no rule set has this identifier. {hint}{listed}"
         ));
@@ -409,26 +409,75 @@ fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
         .collect())
 }
 
-/// The one identifier that holds `typed` or that `typed` holds, by their letters and digits, such as
-/// `wcag-2-3-1` for `wcag` and `itu-r-bt1702` for `ITU-R BT.1702-3`, or `None` when none or several
-/// do. A message suggests it, and no run selects by it: `wcag` would mean two rule sets once a second
+/// Names of the rule set for WCAG that neither its identifier nor its full name holds: the success
+/// criterion without an edition, and the other two editions the rule set stands for.
+const OTHER_WCAG_NAMES: [&str; 3] = ["wcag-2-3-1", "wcag-2-0-sc-2-3-1", "wcag-2-1-sc-2-3-1"];
+
+/// The identifier of the one rule set that `typed` names, such as `ofcom-2017` for `ofcom`, or `None`
+/// when it names none or several. Text with a letter names a rule set when it is whole words and
+/// numbers of the identifier that follow each other, when the full name or one of
+/// [`OTHER_WCAG_NAMES`] begins with it, or when it holds the identifier. So a name without the edition
+/// gets the edition there is, and one with an edition that no rule set stands for gets none. A message
+/// suggests the identifier, and no run selects by it: `wcag` would mean two rule sets once a second
 /// criterion is checked.
-fn meant<'a>(typed: &str, known: &[&'a str]) -> Option<&'a str> {
-    let plain = |text: &str| {
-        text.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|character| character.to_ascii_lowercase())
-            .collect::<String>()
-    };
-    let typed = plain(typed);
-    let mut close = known.iter().filter(|id| {
-        let id = plain(id);
-        id.contains(&typed) || typed.contains(&id)
+fn meant(typed: &str, offered: &[RuleSet]) -> Option<&'static str> {
+    let typed = pieces(typed);
+    if !typed
+        .iter()
+        .any(|piece| piece.starts_with(|first: char| first.is_ascii_alphabetic()))
+    {
+        return None;
+    }
+    let mut named = offered.iter().filter(|rule_set| {
+        let others: &[&str] = match rule_set.id {
+            RuleSetId::Wcag2_3_1 => &OTHER_WCAG_NAMES,
+            _ => &[],
+        };
+        let id = pieces(rule_set.id.as_str());
+        holds(&id, &typed)
+            || holds(&typed, &id)
+            || [rule_set.standard]
+                .iter()
+                .chain(others)
+                .any(|name| begins(&pieces(name), &typed))
     });
-    match (close.next(), close.next()) {
-        (Some(id), None) => Some(id),
+    match (named.next(), named.next()) {
+        (Some(rule_set), None) => Some(rule_set.id.as_str()),
         _ => None,
     }
+}
+
+/// The words and the numbers of `text` in lower case, such as `bt` and `1702` for `BT.1702`.
+fn pieces(text: &str) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    let mut before = None;
+    for character in text.chars() {
+        let kind = character
+            .is_ascii_alphanumeric()
+            .then(|| character.is_ascii_digit());
+        if kind.is_some() {
+            if kind != before {
+                pieces.push(String::new());
+            }
+            if let Some(piece) = pieces.last_mut() {
+                piece.push(character.to_ascii_lowercase());
+            }
+        }
+        before = kind;
+    }
+    pieces
+}
+
+/// Whether some pieces of `whole` that follow each other read like `part`, whatever separates them:
+/// `nhkjba` is in `nhk-jba-2020`, and `iso-9241-39` is not in `iso-9241-391-2016`.
+fn holds(whole: &[String], part: &[String]) -> bool {
+    (0..whole.len()).any(|first| begins(&whole[first..], part))
+}
+
+/// Whether the first pieces of `whole` read like `part`, whatever separates them.
+fn begins(whole: &[String], part: &[String]) -> bool {
+    let part = part.concat();
+    (1..=whole.len()).any(|count| whole[..count].concat() == part)
 }
 
 /// The viewing condition `--screen` and `--distance` state, which come together, the size

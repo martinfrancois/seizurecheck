@@ -166,7 +166,7 @@ enum Side {
     Head,
 }
 
-/// The options of a run. The pinned baseline has other names for two of them than the head, so
+/// The options of a run. The pinned baseline has other names for some of them than the head, so
 /// `help`, what the program itself prints, decides.
 fn options(help: &str, rule_sets: RuleSets) -> Vec<String> {
     let mut options = vec!["--threads".to_owned(), THREADS.to_owned()];
@@ -177,7 +177,9 @@ fn options(help: &str, rule_sets: RuleSets) -> Vec<String> {
     }
     if rule_sets == RuleSets::Ofcom {
         options.extend(
-            if help.contains("--rule-set") {
+            if help.contains("ofcom-2017") {
+                ["--rule-set", "ofcom-2017"]
+            } else if help.contains("--rule-set") {
                 ["--rule-set", "ofcom"]
             } else {
                 ["--standard", "ofcom-annex-1"]
@@ -544,7 +546,8 @@ mod tests {
     #[test]
     fn each_program_gets_the_options_its_help_names() {
         let old = "--standard <ID>\n--memory-mb <MEGABYTES>\n";
-        let new = "--rule-set <ID>\n--memory <SIZE>\n";
+        let without_editions = "--rule-set <ID>\n--memory <SIZE>\n  ofcom  Ofcom: ";
+        let new = "--rule-set <ID>\n--memory <SIZE>\n  ofcom-2017  Ofcom 2017: ";
         assert_eq!(
             options(old, RuleSets::Ofcom),
             [
@@ -557,8 +560,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            options(new, RuleSets::Ofcom),
+            options(without_editions, RuleSets::Ofcom),
             ["--threads", "24", "--memory", "20GB", "--rule-set", "ofcom"]
+        );
+        assert_eq!(
+            options(new, RuleSets::Ofcom),
+            [
+                "--threads",
+                "24",
+                "--memory",
+                "20GB",
+                "--rule-set",
+                "ofcom-2017"
+            ]
         );
         assert_eq!(
             options(new, RuleSets::AllSix),
