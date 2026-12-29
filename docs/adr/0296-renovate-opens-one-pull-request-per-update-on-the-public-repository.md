@@ -20,6 +20,9 @@ Narrowed by [ADR 0458](0458-cargo-enforces-the-seven-day-wait.md), which adds a 
 maintenance pull request for dependencies pinned only in the lockfiles. It also requires
 review before a security update merges.
 
+Narrowed by [ADR 0654](0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md),
+which proposes the two images of the fuzzer together once a week.
+
 ## Context and Problem Statement
 
 [ADR 0005](0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md) set up

@@ -126,6 +126,7 @@ set status I_17 S_backlog" ]
 @test "the audit passes when every open issue keeps the rules" {
   issue 32 Todo 0 "enhancement,priority low,size S,help wanted" 0 ""
   issue 36 Backlog 0 "bug,needs triage" 0 ""
+  issue 37 Backlog 1 "bug,fuzzed" 0 ""
   issue 35 Todo 0 "bug,priority low,size S" 0 ""
   issue 33 "In review" 1 "bug,priority high,size M" 0 "OPEN"
   issue_sh audit

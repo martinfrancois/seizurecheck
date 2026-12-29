@@ -95,7 +95,9 @@ portable_checks() {
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-cli/self-test/generate.sh \
-    crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
+    crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh \
+    .clusterfuzzlite/build.sh scripts/fuzz-findings/run-clusterfuzzlite \
+    scripts/fuzz-findings/encrypt scripts/fuzz-findings/report
   step bats ci/tests
 }
 

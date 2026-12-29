@@ -14,6 +14,7 @@ which keeps the pins, the seven-day wait and the security exemption of
 | Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/seizurecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
 | Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
+| The images that build and run the fuzzer on GitHub | `.clusterfuzzlite/Dockerfile` and `scripts/fuzz-findings/run-clusterfuzzlite`, by digest |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
 | FFmpeg libraries | `crates/seizurecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
 | release-please | `.github/workflows/release-please.yml`, as the commit SHA of release-please-action, which bundles release-please |
@@ -118,6 +119,11 @@ Renovate opens one pull request per update, once the release is seven days old
   request that says what to do by hand. Do that, then run `ci/run`. These updates
   and a new crate can affect the whole build or its checks, so they get the complete check before
   the push.
+
+The two images of the fuzzer come in one pull request on Fridays, because OSS-Fuzz builds them every
+day ([ADR 0654](../adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md)).
+It merges on its own. If the next run of `.github/workflows/continuous-fuzzing.yml` on `main` then
+fails in the build, revert it.
 
 Security fixes arrive in their own pull requests at once. Review them before merging,
 including minor and patch releases. Check the [lockfiles](#updates-to-the-lockfiles) for

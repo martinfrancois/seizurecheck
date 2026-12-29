@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0654](0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md)
 date: 2026-11-17
 decision-makers: ["orchestrating and implementing coding agents, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
@@ -7,6 +7,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # The decoder is fuzzed on stable without a sanitizer and run by hand
+
+Superseded by
+[ADR 0654](0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md): GitHub
+fuzzes the decoder all the time, with AddressSanitizer.
 
 ## Context and Problem Statement
 

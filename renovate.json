@@ -3,7 +3,7 @@
   "description": [
     "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a routine minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
     "Absent is not passing. Renovate merges an update itself, and only once the CI jobs ran and passed: automergeType pr, platformAutomerge false and ignoreTests false make it wait for checks that ran, and statusCheckWhen stops Renovate's own age check from being the one green status that lets a merge through. This holds with or without the ruleset on main.",
-    "Renovate proposes each direct update and each major version separately without a schedule, rebases stale branches and opens a separate weekly pull request for lockfile maintenance."
+    "Renovate proposes each direct update and each major version separately without a schedule, except the two images of the fuzzer, which come together once a week. It rebases stale branches and opens a separate weekly pull request for lockfile maintenance."
   ],
   "extends": [
     "config:recommended",
@@ -23,8 +23,50 @@
       ],
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The image that the fuzz target is built in. docs/adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md says why it needs a datasource of its own.",
+      "managerFilePatterns": [
+        "/^\\.clusterfuzzlite/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "FROM (?<depName>gcr\\.io/oss-fuzz-base/base-builder-rust):(?<currentValue>v1)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "custom.oss-fuzz-base-builder-rust",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The image that runs the fuzz target. docs/adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md says why it needs a datasource of its own.",
+      "managerFilePatterns": [
+        "/^scripts/fuzz-findings/run-clusterfuzzlite$/"
+      ],
+      "matchStrings": [
+        "image=(?<depName>gcr\\.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers):(?<currentValue>v1)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "custom.oss-fuzz-clusterfuzzlite-run-fuzzers",
+      "versioningTemplate": "docker"
     }
   ],
+  "customDatasources": {
+    "oss-fuzz-base-builder-rust": {
+      "description": "gcr.io gives Renovate no release time, so timestamp-required would hold back every update of this image. Artifact Registry has the time of each build. This offers the newest build of the base-builder-rust image for Ubuntu 24.04 that is at least seven days old, and nothing when the newest one is not the one tagged v1. docs/adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md gives the reasons.",
+      "defaultRegistryUrlTemplate": "https://artifactregistry.googleapis.com/v1/projects/oss-fuzz-base/locations/us/repositories/gcr.io/packages/base-builder-rust/versions?view=FULL&orderBy=create_time+desc&pageSize=1000",
+      "format": "json",
+      "transformTemplates": [
+        "( $minimumAgeMs := 7 * 24 * 60 * 60 * 1000; $package := \"projects/oss-fuzz-base/locations/us/repositories/gcr.io/packages/base-builder-rust/\"; $tags := function($v) { $map($v.relatedTags, function($t) { $substringAfter($t.name, $package & \"tags/\") }) }; $build := function($tag) { $contains($tag, /^infrastructure-public-image-ubuntu-24-04-[0-9]{14}$/) }; $images := versions[metadata.mediaType = \"application/vnd.docker.distribution.manifest.v2+json\" and name = $package & \"versions/\" & $substringAfter(name, \"/versions/\") and $contains($substringAfter(name, \"/versions/\"), /^sha256:[0-9a-f]{64}$/)]; $lineage := $images[$count($tags($)[$build($)]) = 1 and $count($tags($)[$not($build($)) and $not($ in [\"v1\", \"latest\", \"ubuntu-24-04\"])]) = 0]; $newest := function($candidates) { ($time := $max($candidates.createTime.$toMillis($)); $candidates[$toMillis(createTime) = $time]) }; $head := $newest($lineage); $assert($count($head) = 1 and \"v1\" in $tags($head) and $count($images[\"v1\" in $tags($)]) = 1, \"Cannot identify the current base-builder-rust v1 build. See ADR 0654.\"); $release := $newest($lineage[$toMillis(createTime) <= $millis() - $minimumAgeMs]); $assert($count($release) <= 1, \"Ambiguous base-builder-rust v1 release. See ADR 0654.\"); {\"releases\": $exists($release) ? [{\"version\": \"v1\", \"releaseTimestamp\": $release.createTime, \"digest\": $substringAfter($release.name, \"/versions/\")}] : [], \"sourceUrl\": \"https://github.com/google/oss-fuzz\"} )"
+      ]
+    },
+    "oss-fuzz-clusterfuzzlite-run-fuzzers": {
+      "description": "gcr.io gives Renovate no release time, so timestamp-required would hold back every update of this image. Artifact Registry has the time of each build. This offers the newest build of the clusterfuzzlite-run-fuzzers image for Ubuntu 24.04 that is at least seven days old, and nothing when the newest one is not the one tagged v1. docs/adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md gives the reasons.",
+      "defaultRegistryUrlTemplate": "https://artifactregistry.googleapis.com/v1/projects/oss-fuzz-base/locations/us/repositories/gcr.io/packages/clusterfuzzlite-run-fuzzers/versions?view=FULL&orderBy=create_time+desc&pageSize=1000",
+      "format": "json",
+      "transformTemplates": [
+        "( $minimumAgeMs := 7 * 24 * 60 * 60 * 1000; $package := \"projects/oss-fuzz-base/locations/us/repositories/gcr.io/packages/clusterfuzzlite-run-fuzzers/\"; $tags := function($v) { $map($v.relatedTags, function($t) { $substringAfter($t.name, $package & \"tags/\") }) }; $build := function($tag) { $contains($tag, /^infrastructure-public-image-ubuntu-24-04-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/) }; $images := versions[metadata.mediaType = \"application/vnd.docker.distribution.manifest.v2+json\" and name = $package & \"versions/\" & $substringAfter(name, \"/versions/\") and $contains($substringAfter(name, \"/versions/\"), /^sha256:[0-9a-f]{64}$/)]; $lineage := $images[$count($tags($)[$build($)]) = 1 and $count($tags($)[$not($build($)) and $not($ in [\"v1\", \"latest\", \"ubuntu-24-04\", \"ubuntu-24-04-v1\"])]) = 0]; $newest := function($candidates) { ($time := $max($candidates.createTime.$toMillis($)); $candidates[$toMillis(createTime) = $time]) }; $head := $newest($lineage); $assert($count($head) = 1 and \"v1\" in $tags($head) and $count($images[\"v1\" in $tags($)]) = 1, \"Cannot identify the current clusterfuzzlite-run-fuzzers v1 build. See ADR 0654.\"); $release := $newest($lineage[$toMillis(createTime) <= $millis() - $minimumAgeMs]); $assert($count($release) <= 1, \"Ambiguous clusterfuzzlite-run-fuzzers v1 release. See ADR 0654.\"); {\"releases\": $exists($release) ? [{\"version\": \"v1\", \"releaseTimestamp\": $release.createTime, \"digest\": $substringAfter($release.name, \"/versions/\")}] : [], \"sourceUrl\": \"https://github.com/google/oss-fuzz\"} )"
+      ]
+    }
+  },
   "reviewers": [
     "martinfrancois"
   ],
@@ -141,6 +183,28 @@
       "prBodyNotes": [
         "Write release/THIRD-PARTY.txt again with the command in the section \"Third-party licences\" of docs/releasing.md, read what changed, commit it, and run `ci/run`."
       ]
+    },
+    {
+      "description": "The custom managers above read this line. The dockerfile manager would propose the same update a second time, without a release time.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "gcr.io/oss-fuzz-base/base-builder-rust"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "OSS-Fuzz builds these images every day, so without a schedule the pull request would change every day. No check of a pull request runs them. A build that does not work fails the next fuzzing run on main and nothing else. Both images belong to the same Ubuntu release, so they move together.",
+      "matchDatasources": [
+        "custom.oss-fuzz-base-builder-rust",
+        "custom.oss-fuzz-clusterfuzzlite-run-fuzzers"
+      ],
+      "groupName": "OSS-Fuzz images",
+      "schedule": [
+        "* * * * 5"
+      ],
+      "updateNotScheduled": false
     },
     {
       "description": "A major update is a maintainer's decision whatever the checks say: migration and rollback are choices. This rule sets automerge only, so the pull request is still opened.",

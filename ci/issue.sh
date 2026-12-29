@@ -240,7 +240,8 @@ audit() {
   found=$(open_issues '
     def rule(broken; text): if broken then text else empty end;
     . as $issue
-    | ($labels | index("needs triage") != null) as $intake
+    | ($labels | index("needs triage") != null or (index("fuzzed") != null and ($triaged | not)))
+      as $intake
     | ([$labels[] | select(IN("needs human review", "needs research", "needs public repository",
         "needs upstream", "needs real media"))] | length) as $reasons
     | [

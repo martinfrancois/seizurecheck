@@ -98,7 +98,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the decoder fixture generator, the Trace vendoring script, the release installer and the three scripts of the README's demo |
+| Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the decoder fixture generator, the Trace vendoring script, the release installer, the three scripts of the README's demo and the scripts of the fuzzer on GitHub |
 | CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone, releases that change only the version and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |

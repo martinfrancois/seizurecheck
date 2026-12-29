@@ -1,0 +1,147 @@
+name: Continuous fuzzing
+
+# Fuzzes the decoder on main around the clock with ClusterFuzzLite. A run fuzzes for five hours and
+# then starts the next one. The schedule and each push start it again after a run that failed.
+# Nothing here shows what a crash looks like. The reasons are in
+# docs/adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "43 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time and at most one waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  batch:
+    name: Fuzz the decoder
+    # Only workflow_dispatch lets the caller choose another ref.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the fuzz target
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: rust
+          # The check runs the target on a few inputs and prints what it finds into the public log.
+          bad-build-check: false
+          sanitizer: address
+          github-token: ${{ github.token }}
+
+      - name: Restore the corpus of the last run
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
+
+      - name: Start from that corpus and the fixtures of the decoder's tests
+        run: |
+          mkdir -p corpus cifuzz-corpus/decode
+          cp -R corpus/. crates/seizurecheck-decode/tests/fixtures/media/. cifuzz-corpus/decode/
+
+      - name: Fuzz
+        id: fuzz
+        env:
+          FUZZ_SECONDS: 18000
+          GITHUB_TOKEN: ${{ github.token }}
+          LANGUAGE: rust
+          MODE: batch
+          SANITIZER: address
+        run: scripts/fuzz-findings/run-clusterfuzzlite "$RUNNER_TEMP/output.log"
+
+      # libFuzzer's merge keeps the inputs that add coverage. It leaves out one that crashes or takes
+      # 10 seconds, goes on and reports success. A slow input can help an attacker too, but only a
+      # crash is a finding. With a limit of 6 seconds libFuzzer looks at the time every 4 seconds, so
+      # it notices every input that takes 10.
+      - name: Reduce the corpus
+        id: reduce
+        run: |
+          merge="$RUNNER_TEMP/merge"
+          rm -rf corpus
+          mkdir corpus "$merge"
+          build-out/decode -merge=1 -timeout=6 -rss_limit_mb=2560 -artifact_prefix="$merge/" \
+            corpus cifuzz-corpus/decode >"$merge/output.log" 2>&1
+          # Each input that ends the merge's worker costs one attempt, also when the worker was killed
+          # and wrote nothing. Only a timeout may do that.
+          timeouts="$(grep -ac 'SUMMARY: libFuzzer: timeout' "$merge/output.log" || true)"
+          if ! grep -aqF "MERGE-OUTER: successful in $((timeouts + 1)) attempt(s)" "$merge/output.log"; then
+            echo "::error::Reducing the corpus failed."
+            exit 1
+          fi
+          echo "The corpus has $(find corpus -type f | wc -l) inputs."
+
+      # Everyone can read a cache of main from a pull request. After a finding the corpus can hold
+      # inputs close to the one that crashed, so only a run without one saves it.
+      - name: Save the corpus
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Encrypt the finding
+        if: ${{ !cancelled() && (steps.fuzz.outcome == 'failure' || steps.reduce.outcome == 'failure') }}
+        run: >-
+          scripts/fuzz-findings/encrypt "$RUNNER_TEMP/finding.cms"
+          "$RUNNER_TEMP/output.log" "$RUNNER_TEMP/merge" out/artifacts
+
+      - name: Upload the encrypted finding
+        if: ${{ !cancelled() && (steps.fuzz.outcome == 'failure' || steps.reduce.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-finding-decode
+          path: ${{ runner.temp }}/finding.cms
+          if-no-files-found: error
+
+  # The only job that may write issues, so nothing that a fuzzer runs can use that access.
+  report-findings:
+    name: Open an issue for a new finding
+    if: ${{ always() && needs.batch.result != 'skipped' }}
+    needs: batch
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open an issue for a new finding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fuzz-findings/report
+
+  # Runs only when fuzzing succeeded, so a build that is broken does not start itself again.
+  fuzz-again:
+    name: Start the next run
+    needs: batch
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run continuous-fuzzing.yml --repo "$GITHUB_REPOSITORY" --ref main

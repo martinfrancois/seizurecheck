@@ -9,7 +9,7 @@ updates the setting's row here in the same pull request.
 
 | Where on GitHub | Setting | What depends on it |
 | --- | --- | --- |
-| General | Public, default branch `main` | `ci.yml` starts the macOS and Windows jobs without a manual start and `release-please.yml` runs on every push only when the repository is public. Both workflows and the ruleset act on `main` |
+| General | Public, default branch `main` | `ci.yml` starts the macOS and Windows jobs without a manual start and `release-please.yml` runs on every push only when the repository is public. `continuous-fuzzing.yml` runs all day, which costs nothing only in a public repository. Both workflows and the ruleset act on `main` |
 | General, Features | Issues on | Issues, and the `/take` claim workflows that assign them ([ADR 0327](../adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md)) |
 | General, Features | Discussions on, with the category Ideas | `CONTRIBUTING.md` and `.github/ISSUE_TEMPLATE/config.yml` link `discussions/categories/ideas` for feature ideas and Discussions for questions |
 | General, Pull Requests | Merge commits off, squash and rebase merging on | The ruleset below requires a linear history and allows squash and rebase merges only |

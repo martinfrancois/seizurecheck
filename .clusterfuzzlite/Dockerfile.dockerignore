@@ -1,0 +1,4 @@
+# Used instead of the .dockerignore of the repository root, which leaves the sources out.
+# A checkout that was built in holds gigabytes the image has no use for.
+.git
+**/target

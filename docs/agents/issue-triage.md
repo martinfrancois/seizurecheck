@@ -20,7 +20,7 @@ agents who work on issues still run the audit before they call their work done.
 | Open to take | `help wanted`, `good first issue` | see [Issues open to take](#issues-open-to-take) |
 | What a user sees | a label where one fits | `missed hazard`, `false rejection`, `no verdict`, `performance`, `accessibility` |
 | Area | a label where one fits | `flash`, `pattern`, `decoder`, `testing`, `release` |
-| Marks | a label where it holds | `documented limit`, `release blocker`, `needs triage`, `question` |
+| Marks | a label where it holds | `documented limit`, `release blocker`, `needs triage`, `question`, `fuzzed` |
 
 An issue that came in through an issue form carries `needs triage` and stays in Backlog without a
 priority or size until it is triaged, as
@@ -210,6 +210,13 @@ Decide whether the proposed change serves the project's users and fits its scope
    tell them why and point them to available work. See [ADR 0399](../adr/0399-volunteering-during-triage.md).
 6. Run `ci/issue.sh status <number>` and `ci/issue.sh audit`. The issue workflow also
    sets the status when the labels change.
+
+## Issues from the fuzzer
+
+`.github/workflows/continuous-fuzzing.yml` opens an issue with the labels `bug` and `fuzzed` when the
+fuzzer fails, and assigns it to martinfrancois. It stays in Backlog until he has read the finding and
+set a priority and a size. Never write in the issue what the crash looks like.
+[Testing](testing.md#fuzzing-the-decoder) says how to read a finding.
 
 ## Before version 1.0.0
 

@@ -272,12 +272,41 @@ it says how to regenerate and what the licence is.
 ## Fuzzing the decoder
 
 `crates/seizurecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file,
-opens that file as a user's file is opened, reads every frame and then `VideoFile::notes`. An error
-from the decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the
+opens that file as a user's file is opened, reads its frames, up to about 8 million pixels, and then
+`VideoFile::notes`. An error from the decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the
 target. The fuzz crate is a workspace of its own, so `cargo build` and `cargo test` in the root
 never build libFuzzer, and `ci/check.sh` checks only that it is formatted, that its lockfile is
-current and that it builds. Why it is built this way and run by hand:
-[ADR 0225](../adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md).
+current and that it builds.
+
+### On GitHub
+
+`.github/workflows/continuous-fuzzing.yml` fuzzes `main` all the time. ClusterFuzzLite builds the
+target with AddressSanitizer from `.clusterfuzzlite/`. A run takes about five hours and starts the
+next one. No pull request runs it. A crash can be a vulnerability that nobody has fixed yet, so the
+workflow only shows that it found one. The reasons are in
+[ADR 0654](../adr/0654-github-fuzzes-the-decoder-and-only-the-maintainer-can-read-a-finding.md).
+
+A run that finds something fails, uploads the artifact `fuzz-finding-decode` and opens an issue, unless
+one with the title "Fuzzing failed: decode" is still open. Only martinfrancois can decrypt the
+artifact:
+
+```sh
+gh run download <run id> --repo martinfrancois/seizurecheck --name fuzz-finding-decode
+openssl cms -decrypt -binary -inform DER -in finding.cms -inkey <private key> | tar -xz
+```
+
+- `home/runner/work/_temp/output.log` holds all the fuzzer printed.
+- `out/artifacts/decode/address/` holds the input that crashed, and beside it the same input made
+  smaller, with a name that ends in `-minimized`, when that worked.
+- `home/runner/work/_temp/merge/` is there when the run got as far as reducing the corpus. It holds a
+  log of its own and the inputs that crashed or took too long there.
+
+When there is no input, the logs say what failed.
+
+When a run fails, the push of the fix starts the next one, and the schedule does every six hours. To
+start one yourself: `gh workflow run continuous-fuzzing.yml`.
+
+### On your machine
 
 The fixtures seed a run, and the inputs it finds go to `corpus/decode`, which git ignores, so a
 later run on the same checkout starts from those as well:
@@ -291,25 +320,41 @@ ci/run bash -c 'cd crates/seizurecheck-decode/fuzz && mkdir -p corpus/decode \
 
 `-fork` sets how many processes run at once; on a machine that others share, keep it at 4 or
 below. With the three `-ignore_` flags a run goes on after a finding and keeps each failing
-input in `artifacts/decode`.
+input in `artifacts/decode`. To run one input again, name the file in the place of the two
+directories and leave out everything after `--`.
 
-`-s none` builds without a sanitizer, on the pinned stable toolchain, so three kinds of fault
-stay out of reach:
+`-s none` builds without a sanitizer, because the image of `ci/run` lacks the library that
+AddressSanitizer needs. So a read or write past a buffer in the unsafe code of
+`crates/seizurecheck-decode/src/ffi/` that does not crash goes unseen here. The runs on GitHub see it.
 
-- A read or write past a buffer in the unsafe code of `crates/seizurecheck-decode/src/ffi/` that
-  does not crash. AddressSanitizer (`-s address`) finds it, but it needs a nightly toolchain.
-- The same in FFmpeg's C code: the libraries `cargo xtask fetch-ffmpeg` fetches are built
-  without a sanitizer. Finding it takes a second build of FFmpeg with `-fsanitize=address`.
+To run a finding again with AddressSanitizer, build the target as GitHub does and give it the input:
+
+```sh
+mkdir -p target/fuzz-asan
+podman build --tag seizurecheck-fuzz --file .clusterfuzzlite/Dockerfile .
+podman run --rm --env FUZZING_ENGINE=libfuzzer --env SANITIZER=address --env ARCHITECTURE=x86_64 \
+  --env FUZZING_LANGUAGE=rust --env OUT=/out --volume "$PWD/target/fuzz-asan:/out" \
+  seizurecheck-fuzz compile
+target/fuzz-asan/decode <input>
+```
+
+### What stays out of reach
+
+- A read or write past a buffer in FFmpeg's C code that does not crash: the libraries that
+  `cargo xtask fetch-ffmpeg` fetches are built without a sanitizer. Finding it takes a second
+  build of FFmpeg with `-fsanitize=address`.
 - Coverage inside FFmpeg. libFuzzer steers by the code it instruments, which is the Rust code of
   the build and not FFmpeg's C code, so it reaches new code in a demuxer or a decoder only by
   chance and through the seeds. That needs the second FFmpeg build with `-fsanitize-coverage`.
 
 [Issue 226](https://github.com/martinfrancois/seizurecheck/issues/226) is about closing these gaps.
-ADR 0225 has the result of each run.
+
+### After a finding
 
 A finding in seizurecheck's own code gets a fix, a fixture made by `generate.sh` that triggers it,
 and a test, as any other decoder behaviour does. A finding whose fix needs a decision, such as a
-change of what a verdict covers, gets an issue that holds the failing input instead. A crash
+change of what a verdict covers, gets an issue that holds the failing input instead, but only when
+the input cannot harm anybody who opens it. A crash
 inside FFmpeg can be a security fault in FFmpeg: report it privately, as
 [FFmpeg's security page](https://ffmpeg.org/security.html) asks, and never in a public issue.
 
