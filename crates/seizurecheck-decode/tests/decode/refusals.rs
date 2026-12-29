@@ -308,6 +308,20 @@ fn damaged_container_structure_is_reported() {
 }
 
 #[test]
+fn a_codec_change_in_the_last_packet_ends_with_an_error_and_not_the_program() {
+    let (decoded, error) = error_of("not-read-codec-change-in-the-last-packet.ts");
+    let DecodeError::NotRead { position, reason } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(decoded, 0);
+    assert_eq!(position.frame, 0);
+    assert!(
+        reason.starts_with("an H.264 stream that starts inside a longer stream"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn damaged_frame_data_is_reported_also_when_ffmpeg_only_logs_it() {
     assert!(damage("damaged-frame-length.mp4").contains("Invalid NAL unit size"));
     assert!(damage("damaged-data-apng.apng").contains("CRC mismatch"));

@@ -93,7 +93,7 @@ analysis that does not fit
 Three levels of evidence, from the broadest to the narrowest.
 
 **In the build.** The pinned FFmpeg build has all of FFmpeg's own decoders, and AV1 through dav1d,
-as the [build's list of what it holds](https://github.com/martinfrancois/ffmpeg-decode-static/tree/v9.0.3-4#what-is-in-the-build)
+as the [build's list of what it holds](https://github.com/martinfrancois/ffmpeg-decode-static/tree/v9.0.3-5#what-is-in-the-build)
 says. A codec FFmpeg decodes is read in any container on the list, as long as its pictures are in
 a form seizurecheck measures (see [Refused on purpose](#refused-on-purpose)).
 

@@ -426,7 +426,7 @@ To tell:
 - seizurecheck: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - The [FFmpeg](https://ffmpeg.org) inside the program:
   [LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Its source with
-  the changes is on the [release page of the FFmpeg build](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-4) it uses, and you
+  the changes is on the [release page of the FFmpeg build](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-5) it uses, and you
   can [build seizurecheck with a changed FFmpeg](docs/releasing.md#build-with-a-changed-ffmpeg).
 - The self-test's clips from the Trace Center's test media: BSD 3-Clause, with the text in
   [NOTICE](NOTICE).

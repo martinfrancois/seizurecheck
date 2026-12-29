@@ -737,6 +737,7 @@ a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mpeg2.mxf
 5e25cb6b5f25ae0967245533d12fefd88aed0e6d675a8f4de2f2ae71f3d5fb47  mpeg4-field-patch-tff.mov
 f721fe72c4db023f63169152aa7010b2536c3e62d31c3e0135cf36d114df59e8  mpeg4.3gp
 a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mxf-unstated-footer.mxf
+refused  not-read-codec-change-in-the-last-packet.ts
 refused  not-read-coefficient-saturation.m2v
 refused  not-read-idct-arithmetic.m2v
 refused  pixel-format-changes.h264
