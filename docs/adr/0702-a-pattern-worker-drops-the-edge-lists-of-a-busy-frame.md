@@ -66,8 +66,8 @@ whole. The lists and the chains go only in such a check. In any other, both stay
   less and 1.0% more time. With 24 threads there, and musl's own allocator, they took 3.0% more.
 * Bad, because with glibc's allocator, 24 threads on four processors and `--memory` of 6 or 17 GB,
   the peak of a 1080p clip full of stripes rises by 3% to 7%. This was found only after the change
-  had been approved. These clips were not measured with musl's own allocator, and with glibc and as
-  many threads as processors only in part. See
+  had been approved. With mimalloc, which the Linux programs of a release use, it doesn't rise. With
+  glibc and as many threads as processors the clips were measured only in part. See
   [More threads than processors](#more-threads-than-processors).
 * Bad, because each worker can keep 8 MiB for the rest of the film. With 24 threads up to 17 sets of
   lists exist during a busy scene. Of the 8 helpers' sets only two wait for the next one, so 11 sets
@@ -194,9 +194,11 @@ processors and `--memory 17GB`. Time is the mean change of the pairs, peak the m
 | *Sintel* | 24 | musl's own | 4 | +2.5% | 2,997 MiB | 2,923 MiB |
 
 The feature film, its passage and the rows with mimalloc were measured with trial builds (musl,
-mimalloc 3.7.2). This revision doesn't have that allocator: a program for Linux released from it
-uses musl's own. The rows with musl's own allocator come from an earlier state of the code than
-those with mimalloc, so only the two programs within a row compare.
+mimalloc 3.7.2). A Linux program of a release uses 3.7.3
+([ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md)). The rows with musl's own allocator
+come from an earlier state of the code than those with mimalloc, so only the two programs within a
+row compare. Whole films with 24 threads on four processors were not measured with this change and
+mimalloc.
 
 The first 4 pairs of *Tears of Steel* with 4 threads gave +2.2%. One of their two runners gave +4.6%,
 and there the same program differed by 6% from one run to the next. Eight more pairs followed. How
@@ -222,7 +224,7 @@ isn't in the repository.
 The clips of `ci/measure-memory.sh together` are stripes in 1080p that change with every frame, 2
 seconds long, and `joints` three times that. Peaks with all six rule sets and 24 threads on four
 processors, medians of three runs, or of two where a job ran out of time. The programs with mimalloc
-are trial builds here too:
+are trial builds with 3.7.2 here too:
 
 | Clip | `--memory` | glibc, before | glibc, after | mimalloc, before | mimalloc, after |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -237,8 +239,22 @@ Compare only before and after: the programs with glibc and with mimalloc differ 
 allocator. The reports were the same, and no run went over its `--memory`. With glibc, the checks
 were 2% to 4% faster after the change.
 
+On 2026-12-29 two of the clips ran again with mimalloc 3.7.3, in
+[one hosted run](https://github.com/martinfrancois/seizurecheck/actions/runs/52435579001). The two
+programs were built as for a release and differed in this change alone. Medians of three runs each,
+with the same 24 threads on four processors:
+
+| Clip | `--memory` | Without this change | With it |
+| --- | ---: | ---: | ---: |
+| even | 6 GB | 3.189 GB | 3.185 GB (-0.1%) |
+| even | 17 GB | 3.844 GB | 3.843 GB (0.0%) |
+| joints | 6 GB | 3.228 GB | 3.232 GB (+0.1%) |
+| joints | 17 GB | 3.933 GB | 3.935 GB (+0.1%) |
+
+The reports were the same here too, and the highest of the 24 peaks was 3.96 GB.
+
 The value of `--memory` and the size of the pictures matter. At the lowest `--memory` for one pass,
-with glibc and 24 threads, the peaks of the same clips rose by 0% to 1%, one run each. With 4.1 and
+with glibc and 24 threads, the peaks of the three clips rose by 0% to 1%, one run each. With 4.1 and
 12.1 GB they rose by 5% to 7%, also one run each. The peaks of five stripe clips in 720p, with four
 values from 1.9 to 8 GB, didn't rise: -0.8% to 0.0% in 20 pairs.
 
@@ -249,8 +265,8 @@ With glibc and 4 threads on four processors, the peaks of the three clips didn't
 `--memory` for one pass, one run each. Those of five stripe clips in 720p changed by -1.1% to +1.1%,
 0.0% on the mean of the same 20 combinations. More memory in 1080p was not measured with 4 threads.
 
-These results come from one run that compared two states of the code with other changes
-between them, so they don't show this change alone.
+The results with glibc in the last three paragraphs come from one run that compared two states of the
+code with other changes between them, so they don't show this change alone.
 
 The rise comes from the edge lists alone. With one part switched off at a time, in one to three runs
 each, it was gone on all three clips without that part and stayed without the undo lists or the
@@ -259,11 +275,10 @@ chains. It is also gone when glibc may use only one arena
 course is that a worker moves from thread to thread and fills its new lists in another arena each
 time, while the old arena keeps the freed room.
 
-A program that someone builds for glibc is affected. The released programs for Linux are linked with
-musl, and these clips were not measured with musl's own allocator, so whether their peak rises is
-unknown. The allocators of macOS and Windows were not measured either. Nor was glibc with as many
-threads as processors on a computer with more than four, such as 24 on 24, so a rise there isn't
-ruled out.
+A program that someone builds for glibc is affected. The Linux programs of a release use mimalloc,
+with which the peak didn't rise. The clips were not measured with musl's own allocator, nor with the
+allocators of macOS and Windows. Nor was glibc with as many threads as processors on a computer with
+more than four, such as 24 on 24, so a rise there isn't ruled out.
 
 Anyone who asks for more threads than processors gets into the measured case. On Linux nobody else
 has more threads than processors, because the default follows the affinity mask and the processor

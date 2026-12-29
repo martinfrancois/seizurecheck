@@ -15,6 +15,9 @@ leaves to [issue 44 about signing the macOS programs](https://github.com/martinf
 Narrowed by [ADR 0379](0379-the-windows-release-also-ships-a-zip.md), which adds a ZIP alongside
 the Windows tar archive.
 
+Narrowed by [ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md): the Linux programs allocate with
+mimalloc in place of musl's allocator.
+
 ## Context and Problem Statement
 
 The FFmpeg helper's release `v9.0.2-1` has eight archives: Linux with glibc and with musl, each

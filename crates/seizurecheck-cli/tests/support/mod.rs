@@ -559,6 +559,30 @@ pub fn alternating(even: &Picture, odd: &Picture, frames: usize) -> Vec<Picture>
         .collect()
 }
 
+/// Writes a grey video with two bursts of stripes that move, far apart. The kept frames don't cover
+/// both, so a check with enough memory and threads replays them from the file. The grey frames are
+/// all the same, so it has to read from the first frame through the second burst in one stretch. The
+/// gap between the bursts is longer than the 200 frames from which a worker tries to skip it.
+pub fn write_two_bursts_of_stripes(path: &Path) {
+    let still = Picture::filled(128, 64, GREY);
+    let stripes: Vec<Picture> = (0..6)
+        .map(|step| {
+            (0..18).fold(Picture::filled(128, 64, WHITE), |picture, stripe| {
+                let left = (stripe * 8_u32).saturating_sub(step * 2);
+                let right = (stripe * 8 + 4).saturating_sub(step * 2).min(128);
+                picture.with_rectangle((left.min(right), 0, right - left.min(right), 64), BLACK)
+            })
+        })
+        .collect();
+    let pictures: Vec<&Picture> = (0..950)
+        .map(|frame| match frame {
+            300..355 | 875..930 => &stripes[frame % 6],
+            _ => &still,
+        })
+        .collect();
+    write_apng(path, 24, pictures.into_iter());
+}
+
 /// The JSON report on standard output.
 pub fn json(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).expect("standard output holds a JSON report")

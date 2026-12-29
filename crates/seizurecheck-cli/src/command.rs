@@ -104,9 +104,9 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     ProgressLine::during(|progress| check_with_progress(check, progress))
 }
 
-fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoVerdict> {
-    refuse_clashing_report_paths(check)?;
-    refuse_unwritable_report_paths(check)?;
+/// What the library is told about the check. With it goes the function that tells the allocator of the
+/// Linux programs when freed memory may wait.
+fn options(check: &Check) -> CheckOptions {
     let mut options = CheckOptions::default();
     options.rule_sets = check.rule_sets.iter().map(|rule_set| rule_set.id).collect();
     options.viewing_condition = check.viewing_condition;
@@ -122,6 +122,17 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     // The maps go into the reports alone, so a run that writes none spares their work.
     options.flash_maps = writes_html(check) || check.json.is_some();
     options.names = arguments::NAMES;
+    #[cfg(target_env = "musl")]
+    {
+        options.give_back_at_once = Some(crate::allocator::give_back_at_once);
+    }
+    options
+}
+
+fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoVerdict> {
+    refuse_clashing_report_paths(check)?;
+    refuse_unwritable_report_paths(check)?;
+    let options = options(check);
     let built = seizurecheck::check_with(&check.file, &options, progress, |checked| {
         build_reports(check, checked, progress)
     })??;
@@ -973,6 +984,17 @@ mod tests {
     };
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
+
+    /// Without the function, freed memory would also wait in the replay, and no report would show it.
+    #[cfg(target_env = "musl")]
+    #[test]
+    fn the_check_gets_the_switch_of_the_program_s_allocator() {
+        let Request::Check(check) = arguments::parse(&["video.mp4".into()]) else {
+            panic!("a file is checked");
+        };
+        // What the function does is tested in `tests/release_allocator.rs`, alone in its process.
+        assert!(super::options(&check).give_back_at_once.is_some());
+    }
 
     #[test]
     fn the_line_of_the_shared_pattern_scan_names_each_count() {

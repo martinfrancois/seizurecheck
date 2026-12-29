@@ -149,7 +149,8 @@ Peaks on 26 December 2026, `--no-html --json`, in one pass, on a machine shared 
 the stripes of ADR 0572 in 10 bits at 60 frames per second, drawn by `ci/measure-memory.sh`. "Even" is the clip
 with even frame times. In "one early frame" one frame comes 6 ms early, and in "joints" the clip of 2 s runs
 three times in a row. Bytes per pixel are (peak less 160 MB) divided by the pixels of a frame, flash maps
-included. The build from source uses the memory allocator of glibc, the Linux program of a release that of musl.
+included. The build from source uses the memory allocator of glibc. The Linux program of a release used that of musl
+then. Now it uses mimalloc ([ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md)).
 The release program was built from [state 2](../performance.md#states-of-the-code-between-070-and-100), which
 lacks this change, the other one from this change.
 

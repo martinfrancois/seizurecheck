@@ -17,6 +17,9 @@ MACOSX_DEPLOYMENT_TARGET = "11.0"
 # allocators ignore the variable. Without the line the tests hold more memory with every core,
 # see docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md
 MALLOC_MMAP_THRESHOLD_ = "131072"
+# How mimalloc is compiled into the Linux programs of a release: without batches of the blocks that
+# another thread allocated. Why: docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md
+MIMALLOC_DEFINES = "MI_FREE_BATCH=0"
 
 [registry]
 global-min-publish-age = "7 days"

@@ -66,6 +66,10 @@ pub fn configure_allocator() {
 /// phases (such as parallel pattern replay or report rendering) do not stack their resident set on
 /// top of retained Pass-1 arenas.
 pub fn reclaim_heap() {
+    // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
+    // In a test that checks files with another allocator this finds nothing to give back.
+    #[cfg(target_env = "musl")]
+    mimalloc::collect(true);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
@@ -82,6 +86,46 @@ pub fn reclaim_heap() {
         unsafe {
             let _ = malloc_trim(0);
         }
+    }
+}
+
+/// Tells the program's allocator when freed memory may wait and when it goes back to the system at
+/// once, if the program said how. While a video is analysed, it may wait only in the first pass of
+/// a check that replays the patterns afterwards. An analysis in one pass runs with little more than
+/// its estimate, and the replay holds the most memory while many of its buffers come and go, so
+/// there it would raise the peak.
+/// Why: `docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md`.
+pub struct GivesBackAtOnce(Option<fn(bool)>);
+
+impl GivesBackAtOnce {
+    /// `set` is [`CheckOptions::give_back_at_once`](crate::CheckOptions::give_back_at_once). `now` is
+    /// whether the first pass gives back at once already. What waits goes back first: an analysis that
+    /// starts again follows one that may have let memory wait.
+    pub fn start(set: Option<fn(bool)>, now: bool) -> Self {
+        let this = Self(set);
+        this.say(now);
+        if set.is_some() {
+            reclaim_heap();
+        }
+        this
+    }
+
+    /// Nothing waits from here on until this is dropped. What waits already goes back with the next
+    /// [`reclaim_heap`].
+    pub fn first_pass_is_over(&self) {
+        self.say(true);
+    }
+
+    fn say(&self, at_once: bool) {
+        if let Some(set) = self.0 {
+            set(at_once);
+        }
+    }
+}
+
+impl Drop for GivesBackAtOnce {
+    fn drop(&mut self) {
+        self.say(false);
     }
 }
 

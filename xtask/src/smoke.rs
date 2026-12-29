@@ -209,6 +209,52 @@ fn check_guide_links(program: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the archive `archive` holds a program for musl, the only one that allocates with mimalloc.
+fn allocates_with_mimalloc(archive: &Path) -> bool {
+    let name = archive.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.contains("-linux-musl."))
+}
+
+/// Checks that the program at `program` puts its own settings of mimalloc in force, on `video`.
+///
+/// The environment asks mimalloc to give no memory back at all, which the program's setting has to
+/// replace. mimalloc's statistics then say how often it gave memory back: hundreds of times on this
+/// video, and not once if the program left the setting out. Why the program has one:
+/// `docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md`.
+fn check_allocator(program: &Path, video: &Path, directory: &Path) -> Result<(), String> {
+    let output = Command::new(program)
+        .current_dir(directory)
+        .env("MIMALLOC_SHOW_STATS", "1")
+        .env("MIMALLOC_PURGE_DELAY", "-1")
+        .arg(video)
+        .output()
+        .map_err(|error| cannot("start", program, &error))?;
+    let statistics = String::from_utf8_lossy(&output.stderr);
+    match times_given_back(&statistics) {
+        Some(times) if times > 0 => Ok(()),
+        Some(_) => Err(format!(
+            "{} gives no memory back when MIMALLOC_PURGE_DELAY asks for that, so its own setting of the allocator is not in force.",
+            program.display()
+        )),
+        None => Err(format!(
+            "{} prints no statistics of mimalloc with a line \"purges\":\n{statistics}",
+            program.display()
+        )),
+    }
+}
+
+/// How often mimalloc gave memory back to the system, from the line `purges : 381` of its statistics.
+fn times_given_back(statistics: &str) -> Option<u64> {
+    statistics.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim() == "purges" {
+            value.split_whitespace().next()?.parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
 fn built_program(repository: &Path) -> Result<PathBuf, String> {
     ffmpeg::run(
         ffmpeg::cargo()
@@ -229,6 +275,8 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
     let _ = fs::remove_dir_all(&scratch.0);
     fs::create_dir_all(&scratch.0).map_err(|error| cannot("create", &scratch.0, &error))?;
     let mut self_test = String::new();
+    let with_mimalloc =
+        matches!(&program, Program::Archive(archive) if allocates_with_mimalloc(archive));
     let program = match program {
         Program::Build => built_program(repository)?,
         Program::Path(path) => path,
@@ -249,6 +297,9 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
     };
     let video = scratch.0.join("smoke-test.png");
     write_video(&video, FAST)?;
+    if with_mimalloc {
+        check_allocator(&program, &video, &scratch.0)?;
+    }
     let report = scratch.0.join("report.json");
     // The command writes its HTML report into the working directory without being asked.
     let output = Command::new(&program)
@@ -303,6 +354,33 @@ mod tests {
             first,
             report_digest(r#"{"tool_version":"0.1.0","b":2,"a":[0.5,"x"]}"#)
         );
+    }
+
+    #[test]
+    fn only_the_archives_for_musl_have_mimalloc() {
+        for (name, expected) in [
+            (
+                "dist/seizurecheck-1.0.0-x86_64-unknown-linux-musl.tar.gz",
+                true,
+            ),
+            (
+                "dist/seizurecheck-1.0.0-aarch64-unknown-linux-musl.tar.gz",
+                true,
+            ),
+            ("dist/seizurecheck-1.0.0-aarch64-apple-darwin.tar.gz", false),
+            ("dist/seizurecheck-1.0.0-x86_64-pc-windows-msvc.zip", false),
+        ] {
+            assert_eq!(allocates_with_mimalloc(Path::new(name)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_statistics_say_how_often_memory_went_back() {
+        let statistics = "  purged      :    63.5 MiB\n  commits     :     0      \n  purges      :   381      \n";
+        assert_eq!(times_given_back(statistics), Some(381));
+        let none = "  purged      :     0      \n  purges      :     0      \n";
+        assert_eq!(times_given_back(none), Some(0));
+        assert_eq!(times_given_back("seizurecheck 1.0.0\n"), None);
     }
 
     #[test]

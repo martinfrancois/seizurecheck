@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -20,7 +20,7 @@ use seizurecheck::{
 use sha3::{Digest as _, Sha3_256};
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, fixture, scratch, seizurecheck_as_given, stderr,
-    stdout, write_apng,
+    stdout, write_apng, write_two_bursts_of_stripes,
 };
 
 /// The reason `file` gets no verdict, which must be the one the command prints.
@@ -445,11 +445,135 @@ fn stripes_far_apart(path: &Path, first: &[Picture]) {
 #[test]
 fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
     let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
-    stripes_far_apart(&path, &[]);
+    write_two_bursts_of_stripes(&path);
 
     let replay = "parallel replay including retries";
     assert_panic_reaches_the_caller(path.clone(), Panics::AtPass(replay));
     assert_panic_reaches_the_caller(path, Panics::AtFrameOf(replay));
+}
+
+/// Whether the check wants freed memory given back at once now. Only the test below uses it.
+static AT_ONCE: AtomicBool = AtomicBool::new(false);
+/// How often the check has said so, either way.
+static SAID: AtomicUsize = AtomicUsize::new(0);
+
+fn give_back_at_once(at_once: bool) {
+    AT_ONCE.store(at_once, Ordering::Relaxed);
+    SAID.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Notes each step and pass and whether memory goes back at once when it starts. Panics in the pass
+/// `breaks`.
+#[derive(Default)]
+struct AtOnce {
+    stages: Mutex<Vec<(String, bool)>>,
+    breaks: Option<&'static str>,
+}
+
+impl Progress for AtOnce {
+    fn step(&self, stage: &str, _: u64) {
+        let mut stages = self.stages.lock().expect("no panic while it is held");
+        stages.push((stage.to_owned(), AT_ONCE.load(Ordering::Relaxed)));
+    }
+
+    fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
+        self.step(stage, 0);
+        assert_ne!(self.breaks, Some(stage), "the progress breaks");
+    }
+}
+
+#[test]
+fn only_a_first_pass_before_a_replay_lets_freed_memory_wait() {
+    let path = scratch("library-freed-memory").join("stripes.apng");
+    write_two_bursts_of_stripes(&path);
+    let whole = RequestedRange::default();
+    let from_the_start = RequestedRange::between(Some("0"), None).expect("a range");
+    let (parallel, stretches) = ("parallel replay including retries", "detailed replay");
+
+    // What chooses the pass by the memory: `the_memory_chooses_the_pass_over_a_small_clip` in run.rs.
+    for (case, threads, memory, range, replay) in [
+        (
+            "full parallel pass",
+            8,
+            1_000_000_000,
+            whole,
+            Some(parallel),
+        ),
+        (
+            "the same, one stretch after the other",
+            4,
+            1_000_000_000,
+            whole,
+            Some(stretches),
+        ),
+        ("small parallel pass", 8, 250_000_000, whole, Some(parallel)),
+        ("one pass on one thread", 1, 1_000_000_000, whole, None),
+        (
+            "one pass over a time range",
+            8,
+            1_000_000_000,
+            from_the_start,
+            None,
+        ),
+    ] {
+        let mut options = CheckOptions::default();
+        options.threads = threads.try_into().expect("not 0");
+        options.memory = Some(memory);
+        options.time_range = range;
+        SAID.store(0, Ordering::Relaxed);
+        let without = check(&path, &options).expect("a verdict").report;
+        assert_eq!(SAID.load(Ordering::Relaxed), 0, "{case}: nobody was asked");
+
+        options.give_back_at_once = Some(give_back_at_once);
+        let steps = AtOnce::default();
+        let with = check_with(&path, &options, &steps, |checked| checked.report);
+
+        assert_eq!(with.expect("a verdict"), without, "{case}");
+        assert!(!AT_ONCE.load(Ordering::Relaxed), "{case}: at the end");
+        let stages = steps.stages.into_inner().expect("no panic");
+        let first = stages.iter().position(|(stage, _)| stage == "analysing");
+        let (before, from_the_first_pass) = stages.split_at(first.expect("a first pass"));
+        assert!(
+            before.iter().all(|(_, at_once)| !at_once),
+            "{case}: {before:?}"
+        );
+        let (first_pass, after) = from_the_first_pass.split_first().expect("it is there");
+        assert_eq!(first_pass.1, replay.is_none(), "{case}: in the first pass");
+        let analysis = after
+            .iter()
+            .take_while(|(stage, _)| stage != "building report");
+        assert!(analysis.clone().count() > 1, "{case}: {after:?}");
+        assert!(
+            analysis.clone().all(|(_, at_once)| *at_once),
+            "{case}: {after:?}"
+        );
+        let replayed = after
+            .iter()
+            .find(|(stage, _)| [parallel, stretches].contains(&&**stage));
+        assert_eq!(replayed.map(|(stage, _)| &**stage), replay, "{case}");
+    }
+
+    // A check that ends early leaves nothing set either.
+    for (threads, stage) in [(4, stretches), (1, "analysing")] {
+        let mut options = CheckOptions::default();
+        options.threads = threads.try_into().expect("not 0");
+        options.memory = Some(1_000_000_000);
+        options.give_back_at_once = Some(give_back_at_once);
+        let breaks = AtOnce {
+            breaks: Some(stage),
+            ..AtOnce::default()
+        };
+        let broken = catch_unwind(AssertUnwindSafe(|| {
+            check_with(&path, &options, &breaks, |_| ()).map_err(|error| error.to_string())
+        }));
+        assert!(broken.is_err(), "the panic in {stage} reaches the caller");
+        let stages = breaks
+            .stages
+            .into_inner()
+            .expect("no panic while it is held");
+        assert_eq!(stages.last(), Some(&(stage.to_owned(), true)));
+        assert!(!AT_ONCE.load(Ordering::Relaxed), "after a panic in {stage}");
+    }
 }
 
 /// The frames read by a pass that counts the marked pixels after the analysis.

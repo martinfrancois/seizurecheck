@@ -1229,7 +1229,7 @@ figures and how they were measured.
 
 With more memory than the second estimate and at least four threads, seizurecheck checks the patterns of a
 whole progressive video in SDR or sRGB in a faster way that holds a few frames at once. Under all six rule
-sets that starts from about 2.0 GB available at 1280 by 720, 4.1 GB at 1920 by 1080 and 15.9 GB at 3840 by
+sets that starts from about 2.0 GB available at 1280 by 720, 4.2 GB at 1920 by 1080 and 16.1 GB at 3840 by
 2160. Ordinary clips then took a tenth to a third of the time. Red that flickers over the whole picture can
 take twice as long
 ([ADR 0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md)).

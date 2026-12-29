@@ -78,6 +78,19 @@ jobs:
           ci/run cargo xtask dist --target "$TARGET"
           ci/run cargo xtask smoke-test --archive dist/seizurecheck-*-"$TARGET".tar.gz
 
+      # Only this job has the FFmpeg libraries for musl, which `cargo xtask dist` fetched.
+      # docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md
+      - name: Check the allocator of the Linux programs in the CI container
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_TARGET: release
+          TARGET: ${{ matrix.target }}
+        run: |
+          # shellcheck disable=SC2016 # the container has FFMPEG_DIR
+          ci/run bash -c 'FFMPEG_DIR="$FFMPEG_DIR-$1" cargo test --locked --target "$1" -p seizurecheck-cli --bin seizurecheck --test release_allocator' _ "$TARGET"
+
       - name: Install the pinned Rust toolchain
         if: runner.os != 'Linux'
         run: rustup toolchain install

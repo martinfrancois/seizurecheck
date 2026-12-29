@@ -12,6 +12,10 @@ Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-f
 parallel replay reads 8 frames ahead per reader. After the small pass there are 2 readers (up to 16
 decoded frames instead of up to 64), after the full pass up to 3 (up to 24).
 
+Narrowed by [ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md): the small pass starts from 175 bytes
+per pixel above the estimate for video with two close frames, not from 145, because the Linux programs take more
+memory with their new allocator. The text and the first table below have the new start.
+
 ## Context and Problem Statement
 
 [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
@@ -48,26 +52,28 @@ memory than one pass and is 3 to 10 times faster on ordinary video with patterns
 It analyses at most 4 frames together, lets 4 wait for the analysis, decodes 4 ahead and lets 8 wait for
 their pattern bounds on 2 threads, and on more only while the analysis waits for them. It keeps no recent
 frames and no pictures for the HTML report in memory. It starts from the estimate for video with two close
-frames ([ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) and 145 bytes per
+frames ([ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) and 175 bytes per
 pixel, with the pictures of the decoder threads as in
 [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The
 full parallel pass starts where it did. Under all six rule sets at up to 60 frames per second:
 
 | Picture | Second estimate | Small parallel pass from | Full one on 4 threads from |
 | --- | ---: | ---: | ---: |
-| 1280 by 720 | 1.52 GB | 1.90 GB | 5.53 GB |
-| 1920 by 1080 | 3.23 GB | 4.08 GB | 12.03 GB |
-| 3840 by 2160 | 12.44 GB | 15.84 GB | 47.17 GB |
+| 1280 by 720 | 1.52 GB | 1.93 GB | 5.53 GB |
+| 1920 by 1080 | 3.23 GB | 4.14 GB | 12.03 GB |
+| 3840 by 2160 | 12.44 GB | 16.09 GB | 47.17 GB |
 
-The 145 follow the rule of ADR 0576: on video with even frame times the highest peak of the small pass, 10%
-higher, lies at most 144 bytes per pixel above the second estimate, and the result is rounded up to 5. All
-six rule sets on 12 threads come that close. ISO 9241-391 alone on 24 threads did too until ADR 0652 raised
-its estimate, and now has 80 bytes per pixel more to spare.
+The 175 follow the rule of ADR 0576: the highest peak of the small pass, 10% higher, lies at most 173 bytes
+per pixel above the estimate it starts from, and the result is rounded up to 5. NHK/JBA alone comes that close,
+on 24 threads with the allocator of ADR 0661 and a picture that gets larger partway. Until then it was 145, from
+the peaks of all six rule sets with even frame times, counted from the second estimate. With even frame times all
+six now have more to spare, because they start from the higher estimate for close frames.
 
 Under all six rule sets two close frames add 265 bytes per pixel, and that is counted before the pass
 starts. The small pass must not run out of memory where one pass would not, and a pair of such frames can
-come at any time. On video with them it held up to 1,709 bytes per pixel. With 10% that is 1,880, below the
-1,890 from which it starts, so the warning of ADR 0652 never comes in the small pass.
+come at any time. On video with them it held up to 1,709 bytes per pixel, and up to 1,727 with the
+allocator of ADR 0661 and a picture that gets larger partway. With 10% that is 1,900, below the 1,920 from which it
+starts, so the warning of ADR 0652 never comes in the small pass.
 
 The small pass needs what the parallel pass needs: four threads, the whole file, progressive SDR or sRGB
 pictures and a rule set that measures patterns. WCAG 2.3.1 and the Trace proposal measure none, and
@@ -94,7 +100,7 @@ after the other. On more than 7 threads, where stretches are read side by side, 
   and a little longer on 24.
 * Bad, because a ProRes file with enough memory for the small pass, but not for the pictures of several
   decoder threads on top, decodes on one thread where it decoded on several before. At 1920 by 1080 under
-  all six rule sets that is from 4.08 to 4.15 GB on 4 threads and to about 4.34 GB from 18 threads on.
+  all six rule sets that is from 4.14 to 4.21 GB on 4 threads and to about 4.41 GB from 18 threads on.
 * Bad, because there are three ways through a file, and a change of the analysis has to keep them equal.
 * Neutral, because on 8 and more threads up to 16 decoded frames wait for the detailed replay. The peaks
   below were measured with up to 64.
@@ -210,11 +216,12 @@ One rule set alone on ordinary video, four threads, seconds and peak in one pass
 | ISO 9241-391 | 7.7 s, 0.19 GB; 1.2 s, 0.21 GB | 14.4 s, 0.64 GB; 3.7 s, 0.74 GB |
 | NHK/JBA | 8.6 s, 0.20 GB; 1.8 s, 0.24 GB | 16.0 s, 0.75 GB; 4.7 s, 0.91 GB |
 
-The Linux programs of a release use the allocator of musl. One that was built from version 0.7.0 with an earlier
-form of this change ran the clips below in one pass and in the small one, with the same JSON reports and exit
-codes. After that the pass got its present start, and other changes to the program came under it. The last
-column has the present start. All in 10-bit 4:4:4, the flashing video converted to that and to 640 by 360. They
-ran on shared processors, once each and under ISO 9241-391 alone twice:
+The Linux programs of a release used the allocator of musl then. Now they use mimalloc
+([ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md)). One that was built from version 0.7.0 with an
+earlier form of this change ran the clips below in one pass and in the small one, with the same JSON reports and
+exit codes. After that the pass got the start of 145 bytes per pixel, and other changes to the program came under
+it. The last column has that start, not the present one. All in 10-bit 4:4:4, the flashing video converted to that
+and to 640 by 360. They ran on shared processors, once each and under ISO 9241-391 alone twice:
 
 | Clip | Threads | One pass | Small parallel pass | Starts from |
 | --- | ---: | --- | --- | ---: |
@@ -235,7 +242,7 @@ video was not run on 24 threads.
 
 At 3840 by 2160 a real clip of a forest at 60 frames per second ran in the small pass on 12 threads under
 all six rule sets, with the same program: 23 seconds and 9.10 GB, 1,078
-bytes per pixel, of the 15.84 GB from which the pass starts. The first 210 frames ran in both ways on four
+bytes per pixel, of the 15.84 GB from which the pass started then. The first 210 frames ran in both ways on four
 threads with the same JSON report and exit code: 199 seconds and 8.14 GB in one pass, 61 seconds and 8.51 GB
 in the small one. The stripes were not run at this size. By their figure at 1920 by 1080 they would hold
 12.4 GB, and with two close frames 14.3 GB.
@@ -245,8 +252,8 @@ sets together, runs with an HTML report, and the programs for macOS and Windows.
 pictures for the report in memory and reads them again afterwards, as one pass does.
 
 A video of 302 seconds, the fast cuts at 24 frames per second again and again, took 358 seconds in the
-small pass on four threads and peaked at 2.98 GB, below the 4.08 GB. With batches of up to 20 frames
-and longer queues in place of the short ones it took 289 seconds and 3.36 GB. The memory stayed level
+small pass on four threads and peaked at 2.98 GB, below the 4.08 GB from which it started then. With batches of
+up to 20 frames and longer queues in place of the short ones it took 289 seconds and 3.36 GB. The memory stayed level
 after the first 30 seconds. It is more than on the short clip, probably because nearly all its frames are
 analysed one by one after an early scene change, for which the counts are kept in a larger form
 ([issue 1084](https://github.com/martinfrancois/seizurecheck/issues/1084)).

@@ -58,6 +58,30 @@ part() {
   done
 }
 
+@test "only the Linux checks lint the program of the Linux releases" {
+  local musl
+  musl="clippy --locked --package seizurecheck-cli --all-targets --target $(uname -m)-unknown-linux-musl"
+  part 0 ubuntu-24.04
+  grep -Fxq "$musl" "$CARGO_CALLS"
+  for platform in macos-15 windows-2025; do
+    part 0 "$platform"
+    run -1 grep -Fxq "$musl" "$CARGO_CALLS"
+  done
+}
+
+@test "a check without a platform name lints that program on Linux alone" {
+  part
+  grep -q 'clippy .*-unknown-linux-musl$' "$CARGO_CALLS"
+  mkdir "$BATS_TEST_TMPDIR/mac"
+  cat >"$BATS_TEST_TMPDIR/mac/uname" <<'UNAME'
+#!/bin/sh
+if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi
+UNAME
+  chmod +x "$BATS_TEST_TMPDIR/mac/uname"
+  PATH="$BATS_TEST_TMPDIR/mac:$PATH" part
+  run -1 grep -q 'linux-musl' "$CARGO_CALLS"
+}
+
 @test "the unpartitioned check and the other platforms keep the generator in the workspace tests" {
   for platform in macos-15 ubuntu-24.04; do
     part 0 "$platform"

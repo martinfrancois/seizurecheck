@@ -74,6 +74,13 @@ pub struct CheckOptions {
     /// written, outside the memory and outside a `/tmp` that is memory.
     #[doc(hidden)]
     pub picture_cache_dir: Option<PathBuf>,
+    /// Tells the program's allocator whether to give freed memory back to the system at once. The
+    /// check calls it with `false` for a first pass that a replay of the patterns follows, and with
+    /// `true` for the rest of that analysis and for one in one pass. When the analysis ends, also
+    /// early, it calls it with `false`. It is for a program that picked its allocator and checks one
+    /// file at a time. Without it the check changes no setting of mimalloc.
+    #[doc(hidden)]
+    pub give_back_at_once: Option<fn(bool)>,
 }
 
 impl Default for CheckOptions {
@@ -97,6 +104,7 @@ impl Default for CheckOptions {
             flash_maps: true,
             names: SettingNames::default(),
             picture_cache_dir: None,
+            give_back_at_once: None,
         }
     }
 }
@@ -279,6 +287,7 @@ struct Check {
     flash_maps: bool,
     names: SettingNames,
     picture_cache_dir: Option<PathBuf>,
+    give_back_at_once: Option<fn(bool)>,
 }
 
 impl Check {
@@ -302,6 +311,7 @@ impl Check {
             flash_maps: options.flash_maps,
             names: options.names,
             picture_cache_dir: options.picture_cache_dir.clone(),
+            give_back_at_once: options.give_back_at_once,
         }
     }
 
@@ -362,7 +372,7 @@ const SMALL_PASS_PATTERN_QUEUE: usize = 8;
 const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 
 /// The bytes per pixel the small parallel pass may hold above one pass.
-const SMALL_PASS_PER_PIXEL: u64 = 145;
+const SMALL_PASS_PER_PIXEL: u64 = 175;
 
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
 /// concurrently (few, so that the memory of the replay stays bounded).
@@ -810,6 +820,8 @@ fn check_using(
         available,
     )
     .map_err(|error| NoVerdict::analysis(path, &error))?;
+    let gives_back_at_once =
+        memory::GivesBackAtOnce::start(check.give_back_at_once, !analyzer.uses_bounds_pass());
     pictures.map_frame_at =
         (check.pictures && check.flash_maps).then(|| map_frame_position(&info, check.time_range));
     let limited = check.limited();
@@ -954,6 +966,8 @@ fn check_using(
     {
         return Err(NoVerdict::unfinished(path, reason));
     }
+    // The replay follows, and an analysis of the fields or for another display is in one pass.
+    gives_back_at_once.first_pass_is_over();
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
         options.plane_pool.clear();
@@ -3391,9 +3405,9 @@ mod tests {
         let (mut format, mut info) = fixture_1080p25_info();
         let mut check = whole_file(None, 4);
         for (width, height, bytes) in [
-            (1280, 720, 1_901_824_000),
-            (1920, 1080, 4_079_104_000),
-            (3840, 2160, 15_836_416_000),
+            (1280, 720, 1_929_472_000),
+            (1920, 1080, 4_141_312_000),
+            (3840, 2160, 16_085_248_000),
         ] {
             (format.width, format.height) = (width, height);
             info.format = format;
@@ -3630,10 +3644,10 @@ mod tests {
         };
         let run = |memory, parallel| run_on(4, 2, memory, parallel);
         // The estimate for Ofcom is 160 MB and 50 + 455 + 5 bytes on each of 128 pixels. The
-        // small parallel pass asks for 145 bytes per pixel more, the full one for twice the
+        // small parallel pass asks for 175 bytes per pixel more, the full one for twice the
         // estimate and 832 bytes per pixel for its queues. With two decoder threads each also asks
         // for the 4,096 bytes of their pictures.
-        let small = 160_065_280 + 145 * 128;
+        let small = 160_065_280 + 175 * 128;
         let full = 2 * 160_065_280 + 832 * 128;
         for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
             assert_eq!(run(one_thread - 1, true), (2, below));
@@ -3645,7 +3659,7 @@ mod tests {
         }
         // With 3 replay workers (`8 + 4 + 4 = 16` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
         // 5 decoder threads (what ADR 0603 gives on 24 threads) hold 16 pictures (`128` B/px),
-        // while 20 decoder threads hold 20 pictures (`160` B/px, more than the 145 of the small pass).
+        // while 24 decoder threads hold 24 pictures (`192` B/px, more than the 175 of the small pass).
         assert_eq!(super::pictures_in_decoding(24, 5), 16);
         let real_pictures = 128 * 128;
         let run_real = |memory, parallel| run_on(24, 5, memory, parallel);
@@ -3664,12 +3678,12 @@ mod tests {
             assert_eq!(run_real(one_thread + real_pictures, true), (5, from));
             assert_eq!(run_real(one_thread, false), (5, None));
         }
-        let pictures = 160 * 128;
-        let run = |memory, parallel| run_on(24, 20, memory, parallel);
+        let pictures = 192 * 128;
+        let run = |memory, parallel| run_on(24, 24, memory, parallel);
         assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));
         assert_eq!(run(small + pictures - 1, true), (1, Some(4)));
-        assert_eq!(run(small + pictures, true), (20, Some(4)));
-        assert_eq!(run(160_065_280 + pictures, false), (20, None));
+        assert_eq!(run(small + pictures, true), (24, Some(4)));
+        assert_eq!(run(160_065_280 + pictures, false), (24, None));
     }
 
     /// How many frames can wait in a parallel pass, 4 in the small one and at least 16 in the full
@@ -3699,7 +3713,7 @@ mod tests {
         let format = info.format;
         // For 128 pixels at 61 fps, count 160 MB plus 50 shared bytes, 4 for the 61st frame, 5 for
         // the flash map and the rule's flashing allowance per pixel. The small parallel pass asks
-        // for 145 bytes per pixel more, the full one for twice that estimate plus 832 bytes per
+        // for 175 bytes per pixel more, the full one for twice that estimate plus 832 bytes per
         // pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
@@ -3724,7 +3738,7 @@ mod tests {
                 |check: &super::Check, format, parallel| queue(check, format, parallel).is_some();
             check.memory = Some(estimate);
             assert_eq!(super::memory_fit(&check, &info, 1), Fit::Enough, "{id}");
-            let small = estimate + 145 * 128;
+            let small = estimate + 175 * 128;
             for (memory, expected) in [
                 (estimate, None),
                 (small - 1, None),
@@ -3788,13 +3802,13 @@ mod tests {
         };
         // 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for the
         // flash maps. The small parallel pass asks for 265 bytes per pixel more for two close frames
-        // and 145 for its own frames, the full one for twice the estimate plus 2,688 bytes per pixel
+        // and 175 for its own frames, the full one for twice the estimate plus 2,688 bytes per pixel
         // for queued work. On a stated screen the estimate counts 260 bytes more for WCAG and twice
         // 190 for the Trace proposal, and for a range of distances 3 times 260 and 5 times 190.
         for (viewing_condition, small, full) in [
-            (ViewingCondition::Default, 160_241_920, 320_722_944),
-            (seen_from(far.into()), 160_323_840, 320_886_784),
-            (seen_from(range), 160_463_360, 321_165_824),
+            (ViewingCondition::Default, 160_245_760, 320_722_944),
+            (seen_from(far.into()), 160_327_680, 320_886_784),
+            (seen_from(range), 160_467_200, 321_165_824),
         ] {
             let mut check = whole_file(None, 4);
             check.viewing_condition = viewing_condition;
@@ -4418,6 +4432,30 @@ mod tests {
             denominator: 1,
         });
         (format, info)
+    }
+
+    /// `tests/library.rs` and `tests/release_allocator.rs` choose the pass over their clip of 128 x 64
+    /// pixels and 24 frames per second with these limits.
+    #[test]
+    fn the_memory_chooses_the_pass_over_a_small_clip() {
+        let (mut format, mut info) = fixture_1080p25_info();
+        (format.width, format.height) = (128, 64);
+        info.format = format;
+        info.frame_rate = Some(seizurecheck_decode::Rational {
+            numerator: 24,
+            denominator: 1,
+        });
+        let options = super::CheckOptions {
+            threads: 8.try_into().expect("not 0"),
+            ..Default::default()
+        };
+        let check = super::Check::new(std::path::Path::new("video"), &options);
+
+        let pass = |bytes| super::pass_within(&check, &format, (128, 64), &info, 2, bytes);
+
+        assert_eq!(pass(1_000_000_000), super::Pass::Parallel);
+        assert_eq!(pass(250_000_000), super::Pass::SmallParallel);
+        assert_eq!(pass(170_000_000), super::Pass::Single);
     }
 
     #[test]

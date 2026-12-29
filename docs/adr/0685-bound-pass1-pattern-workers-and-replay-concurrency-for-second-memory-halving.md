@@ -115,7 +115,7 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
      18 threads on, so a check on 24 threads holds three replay analyzers and `MapBufferPool`s
      instead of four. After the small parallel pass of
      [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) there
-     are always 2, because that pass starts from 4.08 GB under all six rule sets at 1080p and the
+     are always 2, because that pass starts from 4.14 GB under all six rule sets at 1080p and the
      replay has to fit into the same memory.
    - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
      `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
@@ -223,6 +223,8 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
   reports. Both programs were built the same way and wrote the same JSON and HTML reports, and each ran once.
   Stripes in four stretches of a 1080p video in 10-bit 4:4:4 peaked at 3.76 GB at most with 4.1 GB for all six
   rule sets, and at 1.36 GB at most with 1.6 GB for NHK/JBA, Ofcom, ITU-R BT.1702 or ISO 9241-391 alone.
+  These runs had the start of that time. Since [ADR 0661](0661-the-musl-programs-allocate-with-mimalloc.md) the
+  pass needs 4.14 GB, and 1.65 GB for NHK/JBA alone.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
   batches of 4 frames instead of up to 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on

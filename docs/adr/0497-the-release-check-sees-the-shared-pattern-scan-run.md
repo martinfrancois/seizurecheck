@@ -100,7 +100,7 @@ differ, and picture parts that stand still. One passes every rule set and one fa
   `sintel-credits-slow-fade.mkv` from about 4.3 GB and on `big-buck-bunny-fade-to-black-1080p30.mp4` from
   about 12.0 GB. The small parallel pass of
   [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) uses the scan
-  too and starts from about 1.5 and 4.1 GB. With 4.5 GB stated, both clips take the steps the check
+  too and starts from about 1.5 and 4.2 GB. With 4.5 GB stated, both clips take the steps the check
   demands. With 3.5 GB the larger one doesn't. A runner of macOS has 7 GB for everything, so it doesn't
   run this check. On ARM64 only the tests cover the scan.
 * Bad, because no real clip takes the last step. A generated one says nothing about how often

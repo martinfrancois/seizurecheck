@@ -2106,10 +2106,12 @@ less, so the kept frames show more. `<limit>` was a little more than the memory 
 | all six | 3840 by 2160, 30 | 4 | 4.92 | 4.92 | 3.24 | 3.77 | 5.72 |
 | all six | 3840 by 2160, 30 | 24 | 5.00 | 5.00 | 3.20 | 3.77 | 6.09 |
 
-The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.52 GB
-under Ofcom and 4.08 GB under all six at 1920 by 1080, and from 5.59 and 15.84 GB at 3840 by 2160. The estimates
-for typical video are 0.88, 2.51, 3.02 and 9.57 GB, in the same order, all of them with the flash maps that a JSON
-report brings. In every run, in the full pass too, the calm clips stayed below these and below the detailed clip.
+The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass started
+from 1.52 GB under Ofcom and 4.08 GB under all six at 1920 by 1080, and from 5.59 and 15.84 GB at 3840 by 2160.
+Since [ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md) it is 1.58, 4.14, 5.84 and 16.09 GB. The
+estimates for typical video are 0.88, 2.51, 3.02 and 9.57 GB, in the same order, all of them with the flash maps that
+a JSON report brings. In every run, in the full pass too, the calm clips stayed below these and below the detailed
+clip.
 
 At 60 frames per second nothing changes, because frames are not grouped at that rate and none is read in part.
 Calm clips at 1920 by 1080 held as much as before.
@@ -2785,8 +2787,9 @@ that don't touch the tally's code. Each passage ran once with each build, so the
 
 ### Planes and small buffers that are used again
 
-The published Linux programs use musl, which asks the system for each block of 128 KiB or more and
-returns it at once. Every new plane of a 1080p frame then costs page faults. Since
+When this change was made, the published Linux programs used musl's own allocator, which asks the system
+for each block of 128 KiB or more and returns it at once. Every new plane of a 1080p frame then cost page
+faults. Now they use mimalloc ([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)). Since
 [ADR 0660](adr/0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) a
 dropped frame returns its planes to a pool that all decoders of one check share. Each thread also keeps the
 buffers in which the analysis in one pass splits the colours for the red check, before that about 530
@@ -3164,6 +3167,130 @@ still had one more call, which these checks never reach:
 
 The JSON and HTML reports of the clips are the same byte for byte with 1, 4 and 24 threads, and so are the JSON
 reports of the passages with 16. Why the last clip gains so much more than the others was not looked into.
+
+### The allocator of the Linux programs
+
+The musl programs of a release allocate with mimalloc
+([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)). On 2026-12-26 four programs from the
+same code checked 120 s of the 1080p *Dominion* on the idle machine with 24 threads and `--memory 24GB`,
+each three times. The table gives the median time and the means of the rest. mimalloc was 3.3.2.
+The figures of 3.7.3 are below it.
+
+| Rule sets and program | Time | User | System | Page faults | Most memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All six, musl | 29.0 s | 407 s | 33 s | 7.88 M | 4.28 GB |
+| All six, musl with ADR 0660 | 28.3 s | 408 s | 32 s | 7.11 M | 4.28 GB |
+| All six, that and mimalloc | 26.7 s | 401 s | 16 s | 5.78 M | 4.47 GB |
+| All six, glibc without ADR 0660 | 26.3 s | 395 s | 17 s | 5.92 M | 4.34 GB |
+| Ofcom, musl | 16.5 s | 200 s | 12 s | 3.24 M | 2.85 GB |
+| Ofcom, musl with ADR 0660 | 16.1 s | 199 s | 11 s | 2.71 M | 2.85 GB |
+| Ofcom, that and mimalloc | 15.3 s | 196 s | 7 s | 1.96 M | 2.99 GB |
+| Ofcom, glibc without ADR 0660 | 15.2 s | 195 s | 7 s | 2.40 M | 2.81 GB |
+
+The JSON reports of a rule set are the same byte for byte.
+
+On 2026-12-29 the program with mimalloc 3.7.3 and the settings of ADR 0661, before its last three changes, was
+compared with the same code on musl's allocator. Three clips of 10 seconds from *Tears of Steel*, scaled to 1920
+x 1080 at 25 frames per second, were checked under all six rule sets with both reports and `--threads 24`, on
+GitHub's machines with 4 processors. A is the film from 10:50, C the same with white bars drawn over it, and B
+the film from 0:44. `--memory` chose the pass. Each clip ran on three machines, twice with each program. The
+peak is the highest of the six runs. The time is the range over the three machines, because they were not
+equally fast.
+
+| Clip and pass | Peak, musl | Peak, mimalloc | Difference | Time |
+| --- | ---: | ---: | ---: | ---: |
+| A, full parallel pass (20 GB) | 2,517 MiB | 2,645 MiB | +5.1% | -7.3 to -6.2% |
+| A, small parallel pass (4.1 GB) | 1,664 MiB | 1,804 MiB | +8.4% | -4.0 to -3.0% |
+| A, one pass (3.3 GB) | 1,312 MiB | 1,348 MiB | +2.7% | -2.7 to -0.5% |
+| B, full parallel pass (20 GB) | 2,357 MiB | 2,566 MiB | +8.9% | -6.4 to -4.1% |
+| B, small parallel pass (4.1 GB) | 1,562 MiB | 1,705 MiB | +9.2% | -4.4 to -2.4% |
+| B, one pass (3.3 GB) | 1,311 MiB | 1,345 MiB | +2.6% | -4.2 to -1.2% |
+| C, full parallel pass (20 GB) | 2,922 MiB | 3,072 MiB | +5.1% | -4.9 to -4.2% |
+| C, small parallel pass (4.1 GB) | 1,784 MiB | 1,959 MiB | +9.8% | -4.2 to -3.3% |
+| C, one pass (3.3 GB) | 1,320 MiB | 1,352 MiB | +2.4% | -1.9 to -1.4% |
+
+On each machine all 12 runs of a clip gave the same JSON and HTML reports byte for byte. Each machine made the
+clips itself. For each clip the reports of one machine differed from those of the other two, with both programs
+alike.
+
+```sh
+# Clip A. Clip B has -ss 44. Clip C has -ss 650 and, after setsar=1,
+# drawgrid=w=20:h=4000:t=10:c=white:enable='lt(mod(t\,2)\,0.8)'
+ffmpeg -ss 650 -t 10 -i https://media.xiph.org/mango/tears_of_steel_1080p.webm -map 0:v:0 \
+  -vf "scale=1920:1080,fps=25,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=yuv420p" \
+  -c:v libx264 -preset fast -crf 14 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 clip.mp4
+seizurecheck --threads 24 --memory 20GB --json report.json --html report.html clip.mp4
+```
+
+The clips flash or hold stripes. Check them without playing them.
+
+If the picture of a video gets smaller partway, a parallel first pass is given up and the check starts again in
+one pass. Before every analysis the program gives back all that waits. To see what that saves here, the same
+three clips got such an end. They ran three times each with 4 and with 24 threads, with that line of the code
+and without it. The table has the range over the three clips.
+
+| Memory and threads | Held when the one pass starts, without | With | Peak of the one pass, without | With |
+| --- | ---: | ---: | ---: | ---: |
+| 20 GB, 24 threads | 1,985 to 2,541 MiB | 137 to 140 MiB | 2,071 to 2,724 MiB | 1,392 to 1,465 MiB |
+| 20 GB, 4 threads | 1,465 to 2,208 MiB | 108 to 120 MiB | 1,848 to 2,254 MiB | 1,345 to 1,421 MiB |
+| 4.1 GB, 24 threads | 1,751 to 1,861 MiB | 128 to 138 MiB | 1,834 to 1,938 MiB | 1,390 to 1,463 MiB |
+| 4.1 GB, 4 threads | 1,555 to 1,610 MiB | 115 to 119 MiB | 1,640 to 1,681 MiB | 1,343 to 1,419 MiB |
+
+The first pass has a peak of its own, which this doesn't change. With 4.1 GB the median peak of the whole check
+fell by 1 to 5%. With 20 GB the first pass has the highest peak in all but one run, so there the saving doesn't
+show. The reports were the same with and without it.
+
+A damaged picture that several decoder threads can't read starts the check again on one decoder thread, with
+another parallel pass. A drawn clip of 2 seconds in 1080p ProRes 4444, stripes 4 pixels wide at 60 frames per
+second with a damaged picture near the end, ran on 24 threads with the least memory for the small parallel pass.
+A file damaged like this gets no verdict, with or without that line of the code.
+
+| Case, rule sets and memory | Runs each | Median peak of the whole check, without | With | Without, higher by |
+| --- | ---: | ---: | ---: | ---: |
+| Damaged, all six, 4,345 MB | 3 | 3,261 MB | 3,203 MB | 1.8% |
+| Damaged, NHK/JBA alone, 1,857 MB | 5 | 1,414 MB | 1,372 MB | 3.1% |
+| Larger picture, all six, 4,080 MB | 3 | 3,399 MB | 3,368 MB | 0.9% |
+| Larger picture, NHK/JBA alone, 1,591 MB | 5 | 1,510 MB | 1,494 MB | 1.1% |
+
+The larger picture comes after 2 seconds of the same stripes in 960 x 540, in one H.264 file. The check then
+starts again at 1080p, also with another parallel pass, and has a third analysis in one pass after it. The
+highest single run took 95.9% of the memory it was given without that line and 95.1% with it.
+
+The program was then compared with musl's allocator on the clip with the larger picture and on its second part
+alone, on GitHub's machines with 4 processors. Each ran five times, under all six rule sets three times, without
+an HTML report. The table has the median peak in % of the memory given, and the highest in brackets.
+
+| Rule set and threads | Larger picture, musl | Mimalloc | 1080p alone, musl | Mimalloc |
+| --- | ---: | ---: | ---: | ---: |
+| NHK/JBA, 24 threads, 1,591 MB | 85.2% (85.7%) | 93.8% (94.3%) | 83.7% (83.8%) | 90.1% (92.0%) |
+| NHK/JBA, 8 threads, 1,591 MB | 82.0% (82.0%) | 86.1% (86.2%) | 80.1% (80.1%) | 83.2% (83.6%) |
+| Ofcom, 24 threads, 1,519 MB | 86.0% (86.0%) | 93.6% (94.0%) | 84.2% (84.2%) | 90.3% (90.6%) |
+| All six, 24 threads, 4,080 MB | 77.8% (77.9%) | 82.3% (82.8%) | 76.3% (76.4%) | 80.4% (80.7%) |
+
+So mimalloc brings the peak nearer to the limit, by 4.4 to 8.7 points for the larger picture on 24 threads. No
+run went above the limit, and the JSON reports were the same.
+
+In the last two tables every run had the least memory for the small parallel pass. That start has since gone up by
+30 bytes per pixel
+([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md#the-small-parallel-pass-starts-later)). With
+4.1 GB a 1080p video under all six rule sets now runs in one pass, and needs 4.2 GB for the small parallel one.
+The program with the new start ran the clips again:
+
+| Clip, 24 threads | Memory given | Runs | Highest peak | Of the memory |
+| --- | ---: | ---: | ---: | ---: |
+| Larger picture, NHK/JBA | 1,653 MB | 5 | 1,504 MB | 91.0% |
+| Larger picture, Ofcom | 1,581 MB | 5 | 1,425 MB | 90.1% |
+| Larger picture, all six | 4,142 MB | 5 | 3,388 MB | 81.8% |
+| Larger picture and two pairs of close frames, all six | 4,142 MB | 3 | 3,739 MB | 90.3% |
+
+With 1 MB less each of the four took one pass for the larger picture, with the same JSON report. Its peak was 0.2 to
+0.3 GB lower. These clips took about as long in one pass. Stripes that flash over the whole picture gain little or
+nothing from the small parallel pass, unlike ordinary video.
+
+Eleven more clips, from 480 by 360 to 1920 by 1080, ran with amounts of memory between the old and the new start:
+under all six rule sets, Ofcom alone and NHK/JBA alone, on 4 and 24 threads, with 1 MB less than the new start and
+with the middle between the two. The program with the old start took the small parallel pass, the one with the new
+start one pass. In all 132 comparisons the exit code, the summary, the JSON report and the HTML report were the same.
 
 ### Pictures of the HTML report
 
@@ -5287,6 +5414,27 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* After a compiler update that changes how profiles are used, or when a large part of
     the time is spent in code with many unpredictable branches.
 
+* **Own memory functions in place of musl's, FFmpeg's memory from mimalloc, and glibc in place of musl.**
+  * *Tried:* On 2026-12-27 four variants of the Linux x86-64 program were compared with the musl program,
+    all with mimalloc 3.7.2. One had its own `memcpy`, `memmove`, `memset`, `memcmp` and `bcmp` in C with
+    SSE2 instructions. In one FFmpeg took its memory from mimalloc too (its feature `override`), one had
+    both changes, and one was linked against glibc.
+  * *Measured outcome:* No clear gain. The first pass over three passages of the 1080p *Dominion*
+    (24 threads, all six rule sets) took 35.4 s with musl. Over four rounds in changing order the others
+    differed by -0.5 ± 0.6% (own functions), +1.1 ± 1.6% (FFmpeg on mimalloc), -0.8 ± 0.5% (both) and
+    -0.7 ± 0.6% (glibc), each with one standard error. On hosted runners, with three public clips and 4
+    threads, the program with both changes used 1.4, 0.7 and 2.3% less processor time than the musl one,
+    and the program with glibc 2.5, 0.6 and 2.9% less. All reports were the same byte for byte, except for
+    the version in the links of the glibc program's HTML, which was not built as a release.
+  * *Cost:* C code of our own that every copy in the program would depend on, or a program that needs
+    glibc on the user's system.
+  * *Root cause:* The analysis calls these functions too little for them to matter. The one call that
+    stands out is a comparison of 48 bytes with `==` in `run_all6_p1_parts` (`batch_all6.rs`). It reaches
+    musl's `memcmp`, a loop over single bytes, 1.9 million times on a clip with fast cuts.
+  * *Revisit criteria:* When a profile shows the C library's functions among the hot ones. The smallest
+    step would be `bands::same` in place of that `==`, which may help musl on ARM64 too. Nobody has
+    measured it.
+
 * **Blanket `x86-64-v3` (`+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3`) target probes.**
   * *Tried:* Two throwaway probes compiling the codebase with `-C target-cpu=x86-64-v3` /
     `+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3,-fma` to measure the upper bound of portable
@@ -5298,6 +5446,12 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Hot kernels are either memory-bandwidth/branch/algorithm-bound or explicitly
     structured for 8-wide/16-byte SSE2 chunks and scalar table lookups; blanket AVX2 auto-vectorization
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
+  * *Tried again on 2026-12-27:* The whole musl program with all of our Rust code built for `x86-64-v3`, against
+    the same program as released, to see whether a second Linux archive is worth it. On ten one-minute passages
+    of a feature film in HD (all six rule sets, 24 threads on 16 reserved processors of the Core Ultra 9 285,
+    four rounds in changing order) the whole check took 0.11 ± 0.34% less time and 0.20 ± 0.21% less
+    processor time, as the mean over the passages with its standard error. The reports were the same byte for byte,
+    also on the test videos and the public footage. One earlier run on a hosted runner had shown 3.7% less time.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
   * *Such a redesign of the pattern scan alone (not built):* a rough guess, not a measurement, is 1%
