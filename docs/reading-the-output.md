@@ -432,11 +432,15 @@ value never matches.
   object with a `type`, a `source` or a `status` has the fields of that form: `viewing_condition` has a
   `screen` only where its `source` is `stated`.
 - **Compare identifiers and fixed values, never sentences.** An identifier has hyphens, such as the
-  `id` of a rule set, of an interpretation or of an entry of `not_covered`. A value of a fixed list has
+  `id` of a rule set, an interpretation, an evidence note or an entry of `not_covered`. A value of a fixed list has
   underscores, such as `luminance_flash` in `kind`. Both keep their meaning in every later release. A
-  release can add new ones, so decide what your program does with one it doesn't know. The names
-  of the colours keep theirs too. The names of the codec and the container are FFmpeg's and can change
-  with its version.
+  release can add new ones, so decide what your program does with one it doesn't know. An
+  interpretation, an evidence note or an entry of `not_covered` can also stop appearing in a later
+  release, even one that is in every report today, so don't rely on finding a certain one. The same goes for a value of a
+  fixed list. A rule set you name with `--rule-set` keeps its identifier until a new major version.
+  Without that option, a newer edition can take the place of an older one in any release. The names
+  of the colours keep their meaning too. The names of the codec and the container are FFmpeg's and can
+  change with its version.
 - **These texts are for people**, and their wording can change in any release: `name` and `short_name`
   of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`, `assumption` and `reason`.
 

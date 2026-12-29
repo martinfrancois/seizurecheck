@@ -23,6 +23,9 @@ that a record written before the restart names counts no released version.
 Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): the tool version
 covers the command line, the exit codes and the JSON format, and no library interface.
 
+Narrowed by [ADR 0730](0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md): from 1.0.0 on the tool version also covers
+the rule sets, the defaults, the file formats and the operating systems.
+
 ## Context and Problem Statement
 
 A broadcaster who passed a film with one release needs to know whether the next release could judge

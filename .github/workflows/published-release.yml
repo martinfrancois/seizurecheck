@@ -74,12 +74,13 @@ jobs:
     name: Install ${{ inputs.tag }} on ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      # One runner for each archive, as in release.yml.
+      # One runner for each archive. release.yml builds the one for Apple silicon on macOS 26.
       matrix:
         runner:
           - ubuntu-26.04
           - ubuntu-26.04-arm
-          - macos-26
+          # macOS 27, which GitHub names after Xcode. It has none for Intel, where macOS ends at 26.
+          - xcode-27
           - macos-26-intel
           - windows-2025
     runs-on: ${{ matrix.runner }}

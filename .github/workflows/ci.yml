@@ -170,7 +170,8 @@ jobs:
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || needs.docs-only.outputs.docs_only == 'true' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event.pull_request.draft && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event_name == 'push' && '[{"os":"macos-15"}]' || '[]') }}
     # The ruleset names checks by their original platform keys. Select the
     # current runner for each key without changing those required job names.
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-26.04' || matrix.os == 'macos-15' && 'macos-26' || matrix.os }}
+    # GitHub names its runner with macOS 27 after Xcode.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-26.04' || matrix.os == 'macos-15' && 'xcode-27' || matrix.os }}
     # A part takes under an hour, so a stuck one stops after 90 minutes instead of holding a
     # runner, of which macOS has five, for three hours. The footage adds its time to part 0.
     timeout-minutes: ${{ matrix.part == 0 && inputs.footage == 'all' && 480 || matrix.part == 0 && inputs.footage == 'harmless' && 240 || 90 }}
@@ -288,7 +289,7 @@ jobs:
       matrix:
         os: [macos-15]
         part: *parts
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     steps: *part-steps
 

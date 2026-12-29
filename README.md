@@ -411,12 +411,15 @@ To tell:
 - **Your copy on your machine.** `seizurecheck --self-test` checks reference clips built into the
   program, without a network, and says whether each gives its expected verdict
   ([what it shows](docs/reading-the-output.md#the-self-test)).
-- **Breaking changes.** From 1.0.0 on, only a new major version may change the options, the exit
-  codes or the JSON report in a way that breaks their use
-  ([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)). A changed verdict is
-  no such change: any release may judge a video differently. It then raises the analysis version
-  of that standard, which every report names
-  ([ADR 0032](docs/adr/0032-tool-version-and-analysis-version-per-standard.md)).
+- **Breaking changes.** From 1.0.0 on, only a new major version may break something that worked as
+  intended. [The list](docs/adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md)
+  covers the options, the defaults that can change a verdict, the exit codes, the JSON report, the rule
+  sets, the file formats and the newest version of each supported operating system. A fix is no such
+  change, so any release may judge a video differently. It then raises the analysis version of that
+  standard, which every report names. The exception is a fix that changes the form or meaning of a
+  field in the JSON report: it waits for a new major version. In any release a new rule set can also
+  join the default check, and a new edition of a standard can take the place of the older one
+  ([all rule sets or named ones](docs/automatic-pipeline.md#all-rule-sets-or-named-ones)).
 
 ## Licence
 

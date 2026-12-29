@@ -18,6 +18,12 @@ Each is always in the report, null or an empty list where it has nothing to give
 new field that is always there. The meaning of an identifier counts as part of the contract, and the
 wording of a text for people does not.
 
+Narrowed by [ADR 0730](0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md):
+from 1.0.0 on, whatever raises the major number here also raises the major version of seizurecheck. An identifier of an
+interpretation, an evidence note or an entry in `not_covered` that stops appearing because what it names is gone raises
+neither. A fixed value that nothing writes any more stays in the schema until the major number goes up. Correcting a
+wrong description raises nothing either, when the value was the intended one and doesn't change.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the JSON report holds. CI

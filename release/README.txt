@@ -67,6 +67,9 @@ and checksums.txt. Follow the checksum command for your system in the installati
 using this archive's filename:
 https://github.com/martinfrancois/seizurecheck/blob/main/docs/installation.md#install-from-a-release-archive
 
+Only the newest version of each system is officially supported:
+https://github.com/martinfrancois/seizurecheck/blob/main/docs/installation.md#supported-systems
+
 - Linux, x86-64 or ARM64: any distribution. The program is linked statically
   and needs no system library.
 

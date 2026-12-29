@@ -27,6 +27,27 @@ To install the latest release without them, follow these steps.
    `.\seizurecheck.exe 'C:\path to\video.mp4'` in PowerShell. Replace the example path with
    your video's path.
 
+## Supported systems
+
+Only the newest version of each system is officially supported.
+
+| System | Officially supported | Processor | Oldest version the program is built for |
+| --- | --- | --- | --- |
+| Linux | The current Ubuntu LTS (26.04 in December 2026) | x86-64 or ARM64 | None: the program needs no system library, so other distributions work too |
+| macOS | The newest macOS (27 in December 2026) | Apple silicon | macOS 11, also on Intel |
+| Windows | Windows 11 | x86-64, and ARM64 through the emulation of Windows | Windows 10 on x86-64, Windows 11 on ARM64. The install script needs Windows 10 version 1803 or newer, or Windows Server 2019 |
+
+The last column is information and no promise. On an older version the program may run, but nothing is
+tested on purpose to keep it working. That includes every Mac with an Intel processor, since macOS 27
+doesn't run on them. [A fix for an older system is welcome](../CONTRIBUTING.md#older-systems) as long as it has no
+significant drawback.
+
+**What is tested.** Every release runs on Ubuntu 26.04, macOS 27, macOS 26 on Intel and Windows
+Server 2025. On 28 December 2026 version 0.7.1 also ran once on Windows 11 on ARM64, macOS 15,
+Windows Server 2022 and Ubuntu 22.04.
+[Its self-test passed on each, and one video got the same reports](https://github.com/martinfrancois/seizurecheck/actions/runs/52349497422).
+Run `seizurecheck --self-test` to see whether your copy gives the expected verdicts on your computer.
+
 ## Build from source
 
 On Debian or Ubuntu, run these commands.

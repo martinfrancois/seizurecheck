@@ -31,8 +31,10 @@ pub const WHAT_A_PASS_DOES_NOT_COVER: &str = "docs/what-a-pass-does-not-cover.md
 /// A program can compare two kinds of text. Identifiers have hyphens: each `id`, and what refers
 /// to one, such as `rests_on` or `rule_set`. Values of a fixed list, which this schema names, have
 /// underscores. Both keep their meaning in every later release, and a release can add new ones.
-/// So do the names of the colours, most of which are FFmpeg's. The names of the codec and the
-/// container are FFmpeg's too and can change with its version. A `record` and
+/// An interpretation, an evidence note, an entry of `not_covered` or a value of a fixed list can
+/// also stop appearing.
+/// The names of the colours keep their meaning too, and most of them are FFmpeg's. The names of
+/// the codec and the container are FFmpeg's too and can change with its version. A `record` and
 /// `what_a_pass_does_not_cover` are paths in the repository at the release of `tool_version`.
 ///
 /// These texts are for people, and their wording can change in any release: `name` and
@@ -1802,7 +1804,8 @@ impl WindowSize {
 /// interpretation: the number can be a standard's own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct EvidenceNote {
-    /// Stable identifier.
+    /// Identifier of the note. It keeps its meaning in every later release, and it can stop
+    /// appearing in one.
     pub id: String,
     /// What a reader is told, in one sentence.
     pub summary: String,
@@ -2441,7 +2444,8 @@ pub enum WarningKind {
 /// saying how to measure it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Interpretation {
-    /// Identifier of the interpretation. It keeps its meaning in every later release.
+    /// Identifier of the interpretation. It keeps its meaning in every later release, and it can
+    /// stop appearing in one.
     pub id: String,
     /// What was chosen, in one line. For people, as `applied_reading` is.
     pub title: String,

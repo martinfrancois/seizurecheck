@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The JSON report says one thing in one way
 
+Narrowed by [ADR 0730](0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md):
+from 1.0.0 on a field whose form or meaning is wrong can stay beside a second, correct one until the next major version.
+
 ## Context and Problem Statement
 
 The JSON report used `end` in two ways. For a failure or a warning it is the last frame, which is part of it.

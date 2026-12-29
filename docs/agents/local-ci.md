@@ -200,7 +200,8 @@ a stage: `core-checks` for the parts that only test the core, `release` for the 
 ## Hosted CI and the three platforms
 
 seizurecheck must give identical verdicts on Linux, macOS and Windows, on x86-64 and ARM64. The
-workflow runs on `ubuntu-26.04` and `windows-2025` for x86-64 and `macos-26` for ARM64.
+workflow runs on `ubuntu-26.04` and `windows-2025` for x86-64 and on `xcode-27`, GitHub's name for
+its runner with macOS 27, for ARM64.
 The Linux and macOS jobs keep the keys `ubuntu-24.04` and `macos-15` in the matrix,
 artifacts and check scripts because the merge ruleset requires those names.
 
@@ -352,7 +353,7 @@ parallel pass. With 3.5 GB the larger one doesn't. macOS leaves the step out, as
 everything.
 [ADR 0497](../adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md)
 
-On `macos-26`, `ci/macos-footage.sh` adds `--memory 11GB` for
+On the macOS runner, `ci/macos-footage.sh` adds `--memory 11GB` for
 `big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
 the program's default memory check. The footage task still runs each 4K clip alone and compares
 the results against the same Linux pins.

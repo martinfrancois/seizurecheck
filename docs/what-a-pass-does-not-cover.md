@@ -115,7 +115,8 @@ which at least an eighth balance, names the interpretation `motion-counts-as-fla
 
 This page holds for any file. What a pass leaves out in yours is in `not_covered` of the JSON report, and an `id`
 names each entry. An `id` keeps its meaning in every later release. A later release can add one, so have a person
-look at a pass that holds an `id` you don't know. The summary and the HTML report say the same in words.
+look at a pass that holds an `id` you don't know. One can also stop appearing, for example when seizurecheck learns to
+check the case. The summary and the HTML report say the same in words.
 
 - `moving-flashes`: some flashes on an object that moves across the picture. Every report has it. See
   [the row](#moving-object-flashes).

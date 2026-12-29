@@ -372,12 +372,36 @@ version (0.1 to 0.2) and lists the change under "⚠ BREAKING CHANGES" in `CHANG
 release notes.
 
 The rule covers earlier states of seizurecheck only. Formats, codecs, containers and standards of
-other tools are the product's job. From version 1.0.0 on, the usual care for released software
-applies, and a changed verdict alone takes no `!`: it raises the analysis version of its standard
-([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)).
+other tools are the product's job.
 [ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)
 has the decision, and
 [ADR 0357](../adr/0357-breaking-changes-stay-allowed-until-1-0-0.md) extends it to version 1.0.0.
+
+## From version 1.0.0 on
+
+A breaking change needs a new major version.
+[ADR 0730](../adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md) says what counts
+as one and who decided it. For each change that a user can notice:
+
+1. Ask whether seizurecheck was meant to behave the old way. The specifications, the decision records and the
+   documentation say what was meant. If it was not, the change is a fix, also when a verdict changes or a file is
+   newly refused or newly judged. Say in the pull request what shows it. A fix that changes the form or meaning of a
+   field in the JSON report is breaking all the same: whatever raises the major number of `schema_version`
+   ([ADR 0060](../adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md)) is. Adding a second,
+   correct field instead is not breaking.
+2. Otherwise find the change in the table of ADR 0730. If the table doesn't settle it, ask the maintainer.
+3. Mark a breaking change with `!` and a `BREAKING CHANGE:` paragraph, as before 1.0.0. release-please then raises
+   the major version.
+4. Unless the change raises the major number of `schema_version`, give a fix, a new rule set, the switch of the
+   default check to a new edition and another reading of a standard no `!`. Removing the identifier of the older
+   edition is breaking. Correcting the description of a field in the report, whose value was right and stays, gets
+   the type `fix`, so that the release notes name it. A change that can alter a verdict raises the analysis
+   version of its rule set
+   ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)).
+5. For another reading of an unclear passage, put the evidence that it follows the standard or its intent more closely
+   into the decision record.
+6. Don't add a test or a workaround only to keep an older version of an operating system working. Take a pull request
+   that fixes something there when it has no significant drawback.
 
 ## Topic pages
 

@@ -163,7 +163,8 @@ impl JsonSchema for NotCoveredId {
         let known: Vec<&str> = Self::ALL.iter().map(|id| id.as_str()).collect();
         json_schema!({
             "description": "What names the entry to a program. An identifier keeps its meaning in \
-                            every later release, and a later release can add one. A person should \
+                            every later release. A later release can add one, and one can stop \
+                            appearing. A person should \
                             look at a pass that holds an identifier the reader does not know. The \
                             examples are all identifiers of this release.",
             "type": "string",

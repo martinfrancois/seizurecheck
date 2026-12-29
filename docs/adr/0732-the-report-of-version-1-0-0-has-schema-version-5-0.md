@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report of version 1.0.0 has schema version 5.0
 
+Narrowed by [ADR 0730](0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md):
+an identifier of an interpretation, an evidence note or an entry in `not_covered` can stop appearing when what it names
+is gone. That is no break.
+
 ## Context and Problem Statement
 
 [ADR 0060](0060-json-report-is-a-versioned-contract-with-a-generated-schema.md) raises the major number of

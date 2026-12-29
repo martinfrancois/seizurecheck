@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "seizurecheck report",
-  "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.\n\nEvery field is always there: it is null, or an empty list, where there is nothing to give. An\nobject with a `type`, a `source` or a `status` has every field of the form that names.\n\nA program can compare two kinds of text. Identifiers have hyphens: each `id`, and what refers\nto one, such as `rests_on` or `rule_set`. Values of a fixed list, which this schema names, have\nunderscores. Both keep their meaning in every later release, and a release can add new ones.\nSo do the names of the colours, most of which are FFmpeg's. The names of the codec and the\ncontainer are FFmpeg's too and can change with its version. A `record` and\n`what_a_pass_does_not_cover` are paths in the repository at the release of `tool_version`.\n\nThese texts are for people, and their wording can change in any release: `name` and\n`short_name` of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`,\n`assumption` and `reason`.",
+  "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.\n\nEvery field is always there: it is null, or an empty list, where there is nothing to give. An\nobject with a `type`, a `source` or a `status` has every field of the form that names.\n\nA program can compare two kinds of text. Identifiers have hyphens: each `id`, and what refers\nto one, such as `rests_on` or `rule_set`. Values of a fixed list, which this schema names, have\nunderscores. Both keep their meaning in every later release, and a release can add new ones.\nAn interpretation, an evidence note, an entry of `not_covered` or a value of a fixed list can\nalso stop appearing.\nThe names of the colours keep their meaning too, and most of them are FFmpeg's. The names of\nthe codec and the container are FFmpeg's too and can change with its version. A `record` and\n`what_a_pass_does_not_cover` are paths in the repository at the release of `tool_version`.\n\nThese texts are for people, and their wording can change in any release: `name` and\n`short_name` of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`,\n`assumption` and `reason`.",
   "type": "object",
   "properties": {
     "input": {
@@ -441,7 +441,7 @@
       "type": "object",
       "properties": {
         "id": {
-          "description": "Stable identifier.",
+          "description": "Identifier of the note. It keeps its meaning in every later release, and it can stop\nappearing in one.",
           "type": "string"
         },
         "record": {
@@ -823,7 +823,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Identifier of the interpretation. It keeps its meaning in every later release.",
+          "description": "Identifier of the interpretation. It keeps its meaning in every later release, and it can\nstop appearing in one.",
           "type": "string"
         },
         "lenient_reading": {
@@ -1076,7 +1076,7 @@
       ]
     },
     "NotCoveredId": {
-      "description": "What names the entry to a program. An identifier keeps its meaning in every later release, and a later release can add one. A person should look at a pass that holds an identifier the reader does not know. The examples are all identifiers of this release.",
+      "description": "What names the entry to a program. An identifier keeps its meaning in every later release. A later release can add one, and one can stop appearing. A person should look at a pass that holds an identifier the reader does not know. The examples are all identifiers of this release.",
       "type": "string",
       "examples": [
         "moving-flashes",

@@ -84,7 +84,8 @@ numbers, which a release never changes.
    request raises the version from the Conventional Commits since the last release and writes
    `CHANGELOG.md`. The first release is 0.1.0.
 
-   Until version 1.0.0 a breaking change raises the minor version, and release-please lists it
+   Until version 1.0.0 a breaking change raises the minor version, from 1.0.0 on the major version
+   ([ADR 0730](adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md)), and release-please lists it
    under "⚠ BREAKING CHANGES" in the changelog section, which also becomes the release notes
    ([ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)). Read the merged pull
    requests since the last release: every breaking change, as `CONTEXT.md` defines it, must be in

@@ -42,6 +42,13 @@ whether the work is available before assigning it. For either a bug or a feature
 assignment before starting. If I assign you the issue, you can skip `/take`. The pull request
 still goes through review.
 
+### Older systems
+
+Only the newest macOS, Windows 11 and the current Ubuntu LTS are officially supported
+([Supported systems](docs/installation.md#supported-systems)). A pull request that fixes something on an older
+version is welcome as long as it has no significant drawback. Say in it how you tried the fix, because
+nothing is tested on purpose to keep older versions working.
+
 ## Solve an issue
 
 [Browse Todo issues open to contributors](https://github.com/martinfrancois/seizurecheck/issues?q=is%3Aissue%20is%3Aopen%20status%3ATodo%20label%3A%22help%20wanted%22%20no%3Aassignee).

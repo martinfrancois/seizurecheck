@@ -11,6 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0679](0679-seizurecheck-is-a-command-line-tool-and-no-rust-library.md): a program that uses the library
 no longer counts in what a breaking change is, and the tool version covers no library interface.
 
+Narrowed by [ADR 0730](0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md): from 1.0.0 on that record says what a
+breaking change is.
+
 ## Context and Problem Statement
 
 [ADR 0318](0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md) ruled

@@ -620,12 +620,12 @@ The program:
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
 - [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
-  report's generated schema and what counts as a breaking change, narrowed by ADR 0329 and
-  ADR 0631
+  report's generated schema and what counts as a breaking change, narrowed by ADR 0329,
+  ADR 0631 and ADR 0730
 - [ADR 0720](adr/0720-the-report-of-version-1-0-0-has-schema-version-4-1.md): the report of version 1.0.0
   has schema version 4.1, superseded by ADR 0732
 - [ADR 0732](adr/0732-the-report-of-version-1-0-0-has-schema-version-5-0.md): the report of version 1.0.0
-  has schema version 5.0, because the identifiers of the rule sets changed
+  has schema version 5.0, because the identifiers of the rule sets changed, narrowed by ADR 0730
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
@@ -746,12 +746,12 @@ The program:
   by it
 - [ADR 0631](adr/0631-the-report-says-one-thing-in-one-way.md): in the JSON report `end` is the last
   frame and `until` the first one after, every field is always there, and identifiers and fixed
-  values are stable while texts are for people
+  values are stable while texts are for people, narrowed by ADR 0730
 - [ADR 0491](adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md):
   `video.duration` is one pass of an animated image, `video.loop_duration` the loop it was analysed
   as, and each time names its pass
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
-  standard, narrowed by ADR 0158, ADR 0329, ADR 0463 and ADR 0679
+  standard, narrowed by ADR 0158, ADR 0329, ADR 0463, ADR 0679 and ADR 0730
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
   narrowed by ADR 0355, ADR 0362, ADR 0409, ADR 0437 and ADR 0521
@@ -1323,7 +1323,9 @@ How the work is run:
   narrowed by ADR 0357
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
   until the maintainer declares 1.0.0, and each one is marked in the version and the changelog,
-  narrowed by ADR 0679
+  narrowed by ADR 0679 and ADR 0730
+- [ADR 0730](adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md): from 1.0.0 on a fix is
+  breaking only if it changes the report's contract, and a list says which other changes need a new major version
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
   contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
 - [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.

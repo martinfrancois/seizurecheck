@@ -617,11 +617,17 @@ release. It is separate from every analysis version and from the report's schema
 _Avoid_: App version, product version
 
 **Breaking change**:
-A change after which a command, a script that reads the JSON report or a check of the exit code, any of
-which worked with the last release, fails or reads a value whose meaning changed. Until version 1.0.0 a
-breaking change raises the minor part of the tool version, and a changed verdict is marked as one too.
-From version 1.0.0 on, a changed verdict is not a breaking change. It raises the analysis version of its
-standard.
+A change after which something that worked as intended with the last release no longer does: a command fails or means
+something else, a default that can change a verdict is changed, a value in the JSON report has another place, form or
+meaning, an exit code means something else, a rule set is gone, or no longer runs by default although no newer edition
+of its standard took its place (ADR 0730 names a rare exception), or a file format or the newest version of a
+supported operating system no longer works. From version 1.0.0 on, a change that makes seizurecheck behave the way it
+was meant to is a fix and no breaking change, also when it changes a verdict or whether a file gets one. The
+exception is a fix that changes the form or meaning of a field in the JSON report, which is breaking.
+[ADR 0730](docs/adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md) sorts the
+cases, and a breaking change raises the major part of the tool version. Until then the definition of
+[ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md) holds, a breaking change raises the minor part,
+and a changed verdict is marked as one too.
 _Avoid_: Incompatible change, API break
 
 **Release archive**:

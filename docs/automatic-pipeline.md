@@ -4,10 +4,26 @@ For a service that checks every uploaded video without a person reading each rep
 folder of files by hand, use [the folder scripts](reading-the-output.md#check-a-folder-of-files).
 
 Exit code 0 alone is not enough to publish a video. A pass with warnings exits with 0 too, and only
-the JSON report says what the pass leaves out. This page says
+the JSON report says what the pass leaves out. This page helps you choose between
+[all rule sets and named ones](#all-rule-sets-or-named-ones), says
 [what to read](#what-to-read-in-this-order), has [an example that does it](#a-worked-example), and
 lists [what to store](#what-to-store), [what your service decides](#what-your-service-decides) and
 [how to run a check on a file you don't trust](#run-each-check-with-limits).
+
+## All rule sets or named ones
+
+| | All rule sets, the default | Named ones, with `--rule-set` |
+| --- | --- | --- |
+| Who it is for | You want the best protection for your viewers | You have to meet certain standards, for example because a law or a customer asks for them |
+| When an update adds a rule set | It applies at once, so a video that passed before can fail | It is not checked until you name it |
+| When a standard gets a new edition | Only the newest edition is checked | You keep the edition you named, at least until a new major version of seizurecheck |
+
+Name the rule sets if you are held to a certain edition of a standard: each name includes its edition.
+
+**Neither way freezes the results.** A fix in an update can change a verdict under a rule set you named. If you need
+the same results, stay on one version of seizurecheck too. When you do update, compare the
+[analysis versions](#what-to-store): a verdict can only have changed where the number went up. An update can also
+refuse a file it used to read, without a higher number.
 
 ## What to read, in this order
 
@@ -31,11 +47,11 @@ report, and there is no file from an earlier run to pick up by mistake.
 | Field | What it tells you |
 | --- | --- |
 | `schema_version` | The version of the report, `MAJOR.MINOR`. Stop at a major number your program was not written for: the meaning of a field can differ |
-| `rule_sets[].id`, `rule_sets[].verdict` | One verdict for each rule set. There is no combined one, so select the rule sets that matter to you with `--rule-set` and check that each is there |
+| `rule_sets[].id`, `rule_sets[].verdict` | One verdict for each rule set. There is no combined one. If you name rule sets, check that each is there |
 | `rule_sets[].failures` | Each failure with its time span and the limit it broke |
 | `rule_sets[].warnings` | [What a person should look at](reading-the-output.md#failures-limits-and-warnings). A warning changes no verdict and no exit code |
 | `rule_sets[].pattern_rule` | `false` when the rule set has no limit on regular patterns, such as stripes. Its verdict then says nothing about them, and no other field does |
-| `not_covered` | Everything in this file that a pass says nothing about, such as a start that was left out or frames that may be missing. Each entry has an `id` and a `text` for people. Every report has at least one entry today, so decide once which ids your service accepts, and look at a pass with any other. A later release can add an id |
+| `not_covered` | Everything in this file that a pass says nothing about, such as a start that was left out or frames that may be missing. Each entry has an `id` and a `text` for people. Every report has at least one entry today, so decide once which ids your service accepts, and look at a pass with any other. A later release can add an id or stop listing one |
 | `video` | The numbers behind some entries, such as `video.dropped_pictures.count`. [The ids](what-a-pass-does-not-cover.md#what-the-report-says-about-your-file) say which field has them |
 
 [The schema](../crates/seizurecheck-report/schema/report.schema.json) describes every field. To
@@ -54,8 +70,11 @@ PATH.
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
+// The rule sets your service has to meet. With an empty list, [], the program checks every one
+// that runs by default, also one that an update of seizurecheck adds.
 const RULE_SETS = ['wcag-2-2-sc-2-3-1', 'trace-2024']
-const OPTIONS = ['--rule-set', RULE_SETS.join(','), '--memory', '5GB']
+const NAMED = RULE_SETS.length > 0
+const OPTIONS = [...(NAMED ? ['--rule-set', RULE_SETS.join(',')] : []), '--memory', '5GB']
 const TIME_LIMIT_MS = 60 * 60 * 1000
 // The number before the dot of the schema_version this program was written for.
 const REPORT_VERSION = '5'
@@ -92,7 +111,8 @@ function judge(code, report) {
     throw new Error(`its schema_version is ${report.schema_version}`)
   }
   const checked = report.rule_sets.map(({ id }) => id)
-  if (checked.length !== RULE_SETS.length || !RULE_SETS.every((id) => checked.includes(id))) {
+  const complete = checked.length === RULE_SETS.length && RULE_SETS.every((id) => checked.includes(id))
+  if (NAMED ? !complete : checked.length === 0) {
     throw new Error(`it covers ${checked.join(', ')}`)
   }
   const failing = report.rule_sets.filter(({ verdict }) => verdict !== 'pass')
@@ -137,9 +157,10 @@ It ends with code 0 for `pass` only, so `node check-upload.mjs video.mp4 && publ
 every other outcome. Nothing may change the file between the two steps: publish the bytes whose
 SHA3-256 is in the `record`. Before you use the program, set these to what your service needs:
 
-- `RULE_SETS`: the [rule sets](../README.md#rule-sets) your viewers, customers or laws ask for. The
-  two in the example are WCAG 2.3.1 and the Trace Center 2024 proposal, which is a proposal and not
-  a standard. Neither has a limit on regular patterns, so a video full of stripes can get `pass`. To
+- `RULE_SETS`: the [rule sets](../README.md#rule-sets) that laws or customers ask you to meet, or `[]`
+  for every one that runs by default ([which way fits you](#all-rule-sets-or-named-ones)). The two in
+  the example are WCAG 2.2 SC 2.3.1 and the Trace Center 2024 proposal, which is a proposal and not a standard.
+  Neither has a limit on regular patterns, so a video full of stripes can get `pass`. To
   check for them, add `itu-r-bt1702-3`, `ofcom-2017`, `iso-9241-391-2016` or `nhk-jba-2020`.
 - `--memory`: what one check may take ([how much a check needs](reading-the-output.md#how-much-memory-the-analysis-takes)).
 - `TIME_LIMIT_MS`: seizurecheck has no time limit of its own. Measure your longest video on the
@@ -163,7 +184,8 @@ Store the whole JSON report with the video, or at least these fields and the opt
 **When to check a video again.** When a check gives a verdict, the same file, options and analysis
 version give the same one. A rule set's `analysis_version` goes up with every change that could alter
 a verdict under it. So after an update, compare the versions in a new report with the stored ones,
-and check a stored video again only for the rule sets whose number went up.
+and check a stored video again only for the rule sets whose number went up. If you check all rule
+sets, also check it for each one the stored report doesn't have.
 
 The number is about verdicts alone. Without raising it, an update can refuse a file it used to read,
 or add a kind of warning or an entry of `not_covered`. So also check again when the

@@ -233,6 +233,34 @@ fn the_example_sorts_videos_into_four_outcomes() {
 }
 
 #[test]
+fn the_example_checks_every_rule_set_when_it_names_none() {
+    let directory = scratch("the_example_checks_every_rule_set_when_it_names_none");
+    let program = example_with(
+        "RULE_SETS = ['wcag-2-2-sc-2-3-1', 'trace-2024']",
+        "RULE_SETS = []",
+    );
+    let video = directory.join("video.png");
+    write_passing_video(&video);
+    let path = video.to_str().expect("the path is Unicode");
+    let report = support::json(&support::seizurecheck(["--json", "-", path]));
+    let ids = |rule_sets: &Value| -> Vec<Value> {
+        let rule_sets = rule_sets.as_array().expect("the rule sets are a list");
+        rule_sets.iter().map(|one| one["id"].clone()).collect()
+    };
+
+    let passes = run(&program, &directory, &video);
+    assert_eq!(passes["outcome"], "pass", "{passes}");
+    let checked = ids(&passes["record"]["rule_sets"]);
+    assert!(checked.len() > 2, "{passes}");
+    assert_eq!(checked, ids(&report["rule_sets"]));
+
+    let nothing = program.replace("report.rule_sets.map(({ id }) => id)", "[]");
+    assert_ne!(nothing, program);
+    let nothing = run(&nothing, &directory, &video);
+    assert_no_verdict(&nothing, false, "it covers");
+}
+
+#[test]
 fn the_example_gives_no_verdict_when_the_check_did_not_finish() {
     let directory = scratch("the_example_gives_no_verdict_when_the_check_did_not_finish");
     let video = directory.join("video.png");
