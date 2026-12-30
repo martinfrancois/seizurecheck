@@ -22,8 +22,12 @@ higher.
 
 ## Luminance flashes
 
-**What the limit measures.** A pixel has a transition when its luminance changes fast enough to
-reach the rule set's critical difference: 20 cd/m2 or more with the darker state below 160 cd/m2,
+**What the limit measures.** A pixel has a transition when a change in its luminance reaches
+the rule set's critical difference. Only the Trace Center 2024 proposal requires the change to
+reach that difference within 66 ms. The other five rule sets count such a change between
+adjacent turning points in luminance, however long it takes.
+
+The critical difference is 20 cd/m2 or more with the darker state below 160 cd/m2,
 or for HDR content with the darker state at 160 cd/m2 or more a Michelson contrast above 1/17
 (1/17 or more under WCAG and the Trace proposal). The
 [analysis model](architecture/analysis-model.md#rule-sets) has each rule set's numbers. A pixel
@@ -68,10 +72,14 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 ## Red flashes
 
 **What the limit measures.** A pixel has a red transition when it goes to or from a saturated red,
-a colour whose red share of linear light is at least 0.8, and the colour moves by more than 0.2 on
-the CIE 1976 u'v' diagram, or 0.2 or more under the Trace proposal. Red transitions count apart
-from luminance ones, against the same count and area limits: more than 6 in one second, over the
-area limit of the frame or window. Red flashes have no relaxed tier under NHK/JBA.
+a colour whose red share of linear light is at least 0.8, and the colour moves far enough on the
+CIE 1976 u'v' diagram. Only the Trace Center 2024 proposal requires a move of 0.2 or more within
+66 ms. The other five rule sets count a move of more than 0.2 between turning points of the red
+share, however long it takes.
+
+Red transitions count apart from luminance ones, against the same count and area limits:
+more than 6 in one second, over the area limit of the frame or window. Red flashes have no
+relaxed tier under NHK/JBA.
 
 A failure for red flashes that move across the picture, which the summary calls
 `red flashes (moving)`, counts the changes to and from a saturated red of an object instead of a
@@ -80,12 +88,11 @@ pixel. It follows them [as it follows changes of luminance](#luminance-flashes).
 **What to change.**
 
 - A less saturated red: raise green and blue, or lower red, until the red share falls below 0.8.
-- A smaller red area, or fewer alternations between red and the colour it changes to.
-- Slower changes between the red and the other state.
+- A smaller red area, or fewer alternations per second between red and the colour it changes to.
 
 **What the numbers point to.** A failure at 7 transitions in one second needs one fewer. The area
-in the report is the red-flashing area over the count, not every red pixel, so a small patch that
-alternates quickly is what to shrink or slow.
+in the report is the red-flashing area over the count, not every red pixel. If a small patch
+flashes too often, shrink it or make it flash fewer times a second.
 
 Check the changed file again: a changed file needs a new check
 ([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no
