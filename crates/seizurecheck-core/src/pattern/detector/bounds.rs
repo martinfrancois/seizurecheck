@@ -4991,6 +4991,73 @@ mod tests {
         }
     }
 
+    /// Upright bright bars on the right that only NHK/JBA counts, `shift` pixels along, on every
+    /// other 8 rows. Together they stay below the area limit. The left is even but for a small dark
+    /// spot.
+    fn a_dark_spot_beside_bright_bars(shift: usize) -> Vec<u32> {
+        let mut picture = Vec::with_capacity(640 * 360);
+        for y in 0..360 {
+            for x in 0..640 {
+                let bars = x >= 160 && (160..352).contains(&y) && y % 16 < 8;
+                let spot = (36..44).contains(&x) && (36..44).contains(&y);
+                let cd = if bars {
+                    [190, 166][(x + shift) / 12 % 2]
+                } else if spot {
+                    60
+                } else {
+                    178
+                };
+                picture.push(cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+            }
+        }
+        picture
+    }
+
+    /// Bright level stripes on the left, where [`a_dark_spot_beside_bright_bars`] is even, and
+    /// nothing on the right. Only NHK/JBA counts them.
+    fn level_stripes_on_the_left() -> Vec<u32> {
+        let mut picture = Vec::with_capacity(640 * 360);
+        for y in 0..360 {
+            for x in 0..640 {
+                let cd = if x < 96 { [190, 166][y / 12 % 2] } else { 178 };
+                picture.push(cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+            }
+        }
+        picture
+    }
+
+    /// Scans a picture without the lines it shares with the picture before, in the scratch that
+    /// `scratch_of` gives, and compares the result with that of a scan that leaves out nothing.
+    fn check_scan_that_leaves_lines_out(scratch_of: impl FnOnce(&Scans) -> PreScanScratch) {
+        let scans = Scans::new(640, 360, true);
+        let criticals = itu_r_and_nhk_jba();
+        let [before, picture] = [0, 6].map(a_dark_spot_beside_bright_bars);
+        let (_, clean) = scans.shared(&before, criticals, None);
+        let skip = unchanged_groups(&before, &picture, scans.width, &clean);
+        let found = scans.shared_with(&picture, criticals, Some(&skip), &mut scratch_of(&scans));
+        let expected = scans.shared(&picture, criticals, None);
+        assert_eq!(format!("{:?}", found.0), format!("{:?}", expected.0));
+    }
+
+    /// The threads take the frames as they come, so a frame can reach one that has not scanned any
+    /// frame yet and holds nothing of the lines that the scan leaves out.
+    #[test]
+    fn a_new_thread_reads_no_lines_that_the_shared_scan_left_out() {
+        check_scan_that_leaves_lines_out(|_| PreScanScratch::default());
+    }
+
+    /// What a thread holds of the lines that the scan leaves out can be of an older frame, which
+    /// showed something else there.
+    #[test]
+    fn a_shared_scan_reads_no_left_out_lines_of_an_older_frame() {
+        check_scan_that_leaves_lines_out(|scans| {
+            let mut scratch = PreScanScratch::default();
+            let older = level_stripes_on_the_left();
+            let _ = scans.shared_with(&older, itu_r_and_nhk_jba(), None, &mut scratch);
+            scratch
+        });
+    }
+
     #[test]
     fn prescan_scratch_trim_cold_clears_coupled_raster_and_touched() {
         let mut scratch = PreScanScratch {

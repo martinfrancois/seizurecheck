@@ -8469,22 +8469,23 @@ pub(super) fn covered_union<const N: usize>(
         let mut init_strong_w = [0_u64; N];
         let mut any_nonzero_cd_skipped = false;
         let mut left_out = false;
-        let mut apply_sampled_cached = |d: Direction, ub: &[bool]| -> (Vec<bool>, Vec<bool>) {
+        // The groups whose sampled lines this scan reads. The lanes of the others are of an earlier
+        // frame or empty, so no later step may take them for lines of this frame. Nothing is lost:
+        // their count is known and goes into the bound. If a count is above 0 and the bound does not
+        // settle the frame, the scan reads every line.
+        let mut groups_to_sample = |d: Direction, ub: &[bool]| -> Vec<bool> {
             let di = d.index();
             let mult = 2_u64;
-            let mut pass1 = Vec::with_capacity(ub.len());
-            let mut clean_s = Vec::with_capacity(ub.len());
+            let mut to_sample = Vec::with_capacity(ub.len());
             for (gi, &u) in ub.iter().enumerate() {
                 if !u {
-                    pass1.push(false);
-                    clean_s.push(false);
+                    to_sample.push(false);
                     continue;
                 }
                 let is_clean_s = skip.is_some_and(|s| s.sampled[di][gi]);
                 if is_clean_s {
                     left_out = true;
-                    pass1.push(false);
-                    clean_s.push(false);
+                    to_sample.push(false);
                     continue;
                 }
                 let all_cached = skip.is_some_and(|s| {
@@ -8508,19 +8509,17 @@ pub(super) fn covered_union<const N: usize>(
                     if di != 0 && any_nz {
                         any_nonzero_cd_skipped = true;
                     }
-                    pass1.push(false);
-                    clean_s.push(true);
+                    to_sample.push(false);
                 } else {
-                    pass1.push(true);
-                    clean_s.push(true);
+                    to_sample.push(true);
                 }
             }
-            (pass1, clean_s)
+            to_sample
         };
-        let (rows_s, _) = apply_sampled_cached(Direction::Rows, &ub_rows);
-        let (cols_s, cols_s_clean) = apply_sampled_cached(Direction::Columns, &ub_cols);
-        let (dr_s, dr_s_clean) = apply_sampled_cached(Direction::DownRight, &ub_dr);
-        let (dl_s, dl_s_clean) = apply_sampled_cached(Direction::DownLeft, &ub_dl);
+        let rows_s = groups_to_sample(Direction::Rows, &ub_rows);
+        let cols_s = groups_to_sample(Direction::Columns, &ub_cols);
+        let dr_s = groups_to_sample(Direction::DownRight, &ub_dr);
+        let dl_s = groups_to_sample(Direction::DownLeft, &ub_dl);
         let apply_full_skip = |d: Direction, ub: &[bool]| -> Vec<bool> {
             let di = d.index();
             ub.iter()
@@ -9403,11 +9402,11 @@ pub(super) fn covered_union<const N: usize>(
                     rows_full_groups = rows_comp;
                     sampled_layout = true;
                     col_active_groups = cols;
-                    col_sampled_groups = cols_s_clean;
+                    col_sampled_groups = cols_s;
                     dr_active_groups = dr;
-                    dr_sampled_groups = dr_s_clean;
+                    dr_sampled_groups = dr_s;
                     dl_active_groups = dl;
-                    dl_sampled_groups = dl_s_clean;
+                    dl_sampled_groups = dl_s;
                     // Busted-sampled fast handoff: if exact fine sampled runs along a single direction
                     // OR their 4-direction exact pixel union ALREADY exceed the area limit, skip `'scans`
                     // completely while keeping the fully-populated `rm_q` warm for `compact_planes`.
