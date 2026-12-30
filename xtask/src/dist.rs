@@ -869,6 +869,18 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         assert_eq!(listed, released);
     }
 
+    /// cargo-about writes such a template when it finds no licence file that it knows.
+    #[test]
+    fn the_third_party_list_has_no_licence_without_its_copyright_holders() {
+        let path = repository().join("release/THIRD-PARTY.txt");
+        let text = fs::read_to_string(&path).expect("the licence list exists");
+        let blank: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("<year>") || line.contains("<copyright holders>"))
+            .collect();
+        assert!(blank.is_empty(), "{blank:?}");
+    }
+
     #[test]
     fn names_a_release_target_or_lists_them() {
         assert_eq!(

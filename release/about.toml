@@ -22,3 +22,26 @@ targets = [
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 private = { ignore = true }
+
+# libm's Cargo.toml says MIT, but its licence file holds more than that text: the Apache licence for
+# its contributors and the notices of the authors whose code it took over. Left to itself, cargo-about
+# writes an MIT text with a blank copyright line in its place, so the file is named here. When a new
+# version of libm has another file, the checksum has to change too.
+[libm.clarify]
+license = "MIT"
+
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+# The crate mimalloc has no licence file. Its sources point to the one at the root of mimalloc's own
+# repository, which the crate libmimalloc-sys of the same version carries. An update of the two needs
+# the new version in this path.
+[mimalloc.clarify]
+license = "MIT"
+
+[[mimalloc.clarify.files]]
+path = "../libmimalloc-sys-3.7.3/mimalloc/LICENSE"
+license = "MIT"
+checksum = "82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9"
