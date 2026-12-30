@@ -42,6 +42,9 @@ jobs:
           language: rust
           # The check runs the target on a few inputs and prints what it finds into the public log.
           bad-build-check: false
+          # Else a push makes ClusterFuzzLite look for a coverage report in the list of artifacts, which
+          # it can ask for without an end, see the step "Fuzz". No run stores one.
+          keep-unaffected-fuzz-targets: true
           sanitizer: address
           github-token: ${{ github.token }}
 
@@ -57,11 +60,13 @@ jobs:
           mkdir -p corpus cifuzz-corpus/decode
           cp -R corpus/. crates/seizurecheck-decode/tests/fixtures/media/. cifuzz-corpus/decode/
 
+      # The step gets no GitHub token. With one, ClusterFuzzLite looks for a corpus in the list of the
+      # repository's artifacts, which it can ask for without an end, until the claims and releases of
+      # this repository get no more requests either. The corpus comes from the cache.
       - name: Fuzz
         id: fuzz
         env:
           FUZZ_SECONDS: 18000
-          GITHUB_TOKEN: ${{ github.token }}
           LANGUAGE: rust
           MODE: batch
           SANITIZER: address
