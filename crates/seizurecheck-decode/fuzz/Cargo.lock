@@ -376,7 +376,7 @@ checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "seizurecheck-core"
-version = "0.7.1"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "libm",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-decode"
-version = "0.7.1"
+version = "1.0.0"
 dependencies = [
  "ffmpeg-next",
  "ffmpeg-sys-next",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-decode-fuzz"
-version = "0.7.1"
+version = "1.0.0"
 dependencies = [
  "libfuzzer-sys",
  "seizurecheck-decode",
