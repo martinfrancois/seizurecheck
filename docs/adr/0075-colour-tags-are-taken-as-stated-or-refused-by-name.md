@@ -138,7 +138,8 @@ Missing tags, an interpretation in the sense of the glossary:
 * Bad, because wide-gamut files from phones, which often carry Display P3 tags, are refused until
   the core has those primaries.
 * Bad, because a PAL-sized file with wrong or missing tags is read as BT.601 although some are
-  BT.709. FFmpeg-based players read it the same way.
+  BT.709. The [five programs compared below](#more-information) also read a PAL-sized file
+  without a matrix tag as BT.601.
 
 ### Confirmation
 
@@ -184,3 +185,29 @@ Tags would be ignored.
 * Good, because it is the simplest rule.
 * Bad, because a BT.601 or BT.2020 file would get wrong luminance, and HDR could not be told from
   SDR.
+
+## More Information
+
+Cutting the black bars off a film can leave a 1280x534 picture. If the Y'CbCr video has no
+matrix tag, seizurecheck uses BT.601 because the picture has only 534 lines. mpv uses BT.709
+because the picture is 1280 pixels wide.
+
+The [player comparison in issue 1168](https://github.com/martinfrancois/seizurecheck/issues/1168)
+records the rules martinfrancois found in each program's source on 2026-12-27.
+
+| Program | Matrix for 1280x534 | When the program uses that matrix |
+| --- | --- | --- |
+| Chromium | BT.601 | Height below 720 lines |
+| Firefox | BT.601 | Height below 720 lines |
+| VLC | BT.601 | Height up to 576 lines |
+| SDL 2 in automatic mode | BT.601 | Height up to 576 lines |
+| mpv | BT.709 | Width of at least 1280 pixels or height above 576 lines |
+
+Chromium leaves VP9, AV1 and AV2 out of this rule. How it reads them without a matrix tag was
+not checked.
+
+seizurecheck keeps the 576-line rule because it agrees with four of the five programs for
+1280x534. Using BT.709 at widths of 1280 pixels or more would match only mpv for that picture.
+
+From 577 to 719 lines, Chromium and Firefox use BT.601. seizurecheck, VLC, SDL 2 and mpv use
+BT.709. The effect of these differences on verdicts has not been measured.
