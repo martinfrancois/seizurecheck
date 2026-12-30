@@ -1064,6 +1064,17 @@ impl VideoFile {
                 duration,
             });
         }
+        if let Some(time) = self
+            .source
+            .as_ref()
+            .and_then(|source| source.asf_time(self.pass_frames))
+        {
+            return Ok(StoredTime {
+                pts: Some(time),
+                best_effort: None,
+                duration: facts.duration,
+            });
+        }
         let Some(delays) = &self.delays else {
             return Ok(StoredTime {
                 pts: facts.pts.or_else(|| self.source.as_ref()?.program_time()),

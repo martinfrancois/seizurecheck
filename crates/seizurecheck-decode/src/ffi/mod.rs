@@ -1848,6 +1848,11 @@ impl Source {
         self.turns.asked()
     }
 
+    /// The stored time of an MPEG-2 frame in ASF, in the stream's millisecond ticks.
+    pub(crate) fn asf_time(&self, frame: u64) -> Option<i64> {
+        self.asf_frames.as_ref()?.time(frame)
+    }
+
     /// Only the field pass fills a shared packet's missing times. The decoder
     /// facts retain the original timestamps for callers inspecting the pictures.
     pub(crate) fn program_time(&self) -> Option<i64> {
@@ -3958,8 +3963,7 @@ fn asf_frames_of(
         _ => None,
     };
     let id = input.stream(stream)?.id();
-    let held = asf::held_frames(path, input.format().name(), id, picture_codec)?;
-    Some(asf::Frames::new(held, picture_codec))
+    asf::held_frames(path, input.format().name(), id, picture_codec)
 }
 
 /// The edits of the video track `stream` of an MP4 or MOV file that seizurecheck applies,

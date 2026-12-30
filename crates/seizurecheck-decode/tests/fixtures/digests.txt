@@ -36,10 +36,14 @@ refused  asf-h264-overstated-padding.asf
 refused  asf-hevc-overstated-padding.asf
 911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-hevc-split-objects.asf
 911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-hevc.asf
-ca7a824a8e9d1297aabd0a2d0d6713be1dc8070f98539e754b02074aaa5d5eac  asf-mpeg2-header-object.asf
+3a7e3ab0c0c44edfab36ab6c3d546ef52c45d0d116780b04ad9a260b12211257  asf-mpeg2-b-pictures.asf
+32c24b64191e8fdbec291ba088ee9ef9e0bc7c375d125db1effa3a45acdd243d  asf-mpeg2-cut-in-an-open-group.asf
+refused  asf-mpeg2-cut-with-uneven-times.asf
+911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-mpeg2-header-object.asf
+ae9a7096cb945b196bdf3cd8cfb472453a7d4000c6acf1891d218b2b28cac866  asf-mpeg2-missing-frame.asf
 refused  asf-mpeg2-overstated-padding.asf
-ca7a824a8e9d1297aabd0a2d0d6713be1dc8070f98539e754b02074aaa5d5eac  asf-mpeg2-split-objects.asf
-ca7a824a8e9d1297aabd0a2d0d6713be1dc8070f98539e754b02074aaa5d5eac  asf-mpeg2.asf
+911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-mpeg2-split-objects.asf
+911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-mpeg2.asf
 911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-mpeg4-header-object.asf
 refused  asf-mpeg4-overstated-padding.asf
 911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-mpeg4-split-objects.asf

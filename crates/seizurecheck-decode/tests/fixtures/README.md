@@ -594,6 +594,16 @@ user data or MPEG-2 zero stuffing. Each still yields 50 frames. The `multiple-sl
 hold three pictures with two slices each. `asf-h264-after-audio.asf` puts audio before the
 selected video stream, which still yields 50 frames. All pixels and audio are generated.
 
+The two MPEG-2 timing fixtures use the same generated black frames at 25 frames per second.
+`asf-mpeg2-missing-frame.asf` drops the sixth of nine I pictures after encoding, leaving
+200 ms empty. `asf-mpeg2-b-pictures.asf` holds nine pictures in coding order I P B B P B B P B.
+Its object times rise by 40 ms even where the B pictures precede the P picture on screen.
+`asf-mpeg2-cut-in-an-open-group.asf` and `asf-mpeg2-cut-with-uneven-times.asf` are cuts that FFmpeg
+made without encoding again. Each holds 12 pictures, and the decoder leaves out the two B pictures
+after the first, which predict from a picture before the cut. The pictures of the first are 40 ms
+apart. Those of the second are at 0, 1, 2, 20, 60 ms and so on. FFmpeg gives its last frame no time,
+so it gets no verdict.
+
 ## Additional chroma layouts
 
 `unsupported-yuv411p.nut`, `unsupported-yuv410p.nut` and `unsupported-yuv440p.nut` keep their

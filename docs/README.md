@@ -1156,6 +1156,8 @@ Platform, language and decoding:
   walk over every MXF item is not built
 - [ADR 0243](adr/0243-count-coded-pictures-in-asf-media-objects.md): count supported coded pictures in ASF media
   objects and in FFmpeg packets to detect silently omitted video frames
+- [ADR 0733](adr/0733-mpeg-2-in-asf-uses-the-times-of-picture-objects.md): MPEG-2 frames in ASF
+  take the increasing times of the objects that hold pictures, in display order
 - [ADR 0251](adr/0251-flv-tags-must-fit-and-agree-with-their-backward-sizes.md): FLV tag bounds and backward sizes must agree with the file
 - [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md):
   an FLV file whose metadata holds a string too long for FFmpeg's reader, as files of

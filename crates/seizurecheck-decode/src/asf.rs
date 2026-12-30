@@ -16,6 +16,7 @@ use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
 use crate::h264::{Bits, split_at_start_codes, units};
+use crate::mpeg_video::holds_a_sequence_header;
 
 /// FFmpeg's name for the ASF container.
 pub(crate) const NAME: &str = "asf";
@@ -78,6 +79,8 @@ const BROADCAST: u32 = 1;
 pub(crate) struct Properties {
     /// The data packets count.
     pub(crate) packets: u64,
+    /// Milliseconds to subtract from the presentation times of media objects.
+    preroll: u64,
     /// Whether the file was written as it was sent.
     pub(crate) broadcast: bool,
     /// The size of every data packet, where the smallest and the largest are the same and not 0,
@@ -125,8 +128,9 @@ pub(crate) fn properties<R: Read + Seek>(file: &mut R) -> io::Result<Option<Prop
     };
     // After the GUID and the size: file ID, file size, creation date, packets count, play
     // and send duration, preroll, flags, smallest and largest packet size.
-    let (Some(packets), Some(flags), Some(smallest), Some(largest)) = (
+    let (Some(packets), Some(preroll), Some(flags), Some(smallest), Some(largest)) = (
         le64(properties, 56),
+        le64(properties, 80),
         le32(properties, 88),
         le32(properties, 92),
         le32(properties, 96),
@@ -135,6 +139,7 @@ pub(crate) fn properties<R: Read + Seek>(file: &mut R) -> io::Result<Option<Prop
     };
     Ok(Some(Properties {
         packets,
+        preroll,
         broadcast: flags & BROADCAST != 0,
         packet_size: (smallest == largest && smallest > 0).then_some(smallest),
         header_size,
@@ -170,7 +175,8 @@ impl Properties {
     }
 }
 
-/// How many pictures of ASF stream `stream` end in whole data packets at `path`. Parsed codecs
+/// The pictures of ASF stream `stream` that end in whole data packets at `path`, with
+/// their times for MPEG-2 when every picture has an increasing time. Parsed codecs
 /// count picture starts in complete objects; other codecs count objects. FFmpeg numbers streams
 /// as the file does and hands on no object whose end it has not read, as in a file cut short.
 /// `None` where the file is not an ASF file with packets of one size, or a packet is laid out in
@@ -180,7 +186,7 @@ pub(crate) fn held_frames(
     container: &str,
     stream: i32,
     codec: Option<PictureCodec>,
-) -> Option<u64> {
+) -> Option<Frames> {
     if container != NAME {
         return None;
     }
@@ -195,7 +201,7 @@ pub(crate) fn held_frames(
 /// The count of [`held_frames`] in a file of `length` bytes.
 #[cfg(test)]
 fn count<R: Read + Seek>(file: &mut R, length: u64, stream: u8) -> io::Result<Option<u64>> {
-    count_pictures(file, length, stream, None)
+    Ok(count_pictures(file, length, stream, None)?.map(|frames| frames.held))
 }
 
 fn count_pictures<R: Read + Seek>(
@@ -203,7 +209,7 @@ fn count_pictures<R: Read + Seek>(
     length: u64,
     stream: u8,
     codec: Option<PictureCodec>,
-) -> io::Result<Option<u64>> {
+) -> io::Result<Option<Frames>> {
     let Some(properties) = properties(file)? else {
         return Ok(None);
     };
@@ -228,16 +234,24 @@ fn count_pictures<R: Read + Seek>(
             &packet,
             stream,
             &mut started,
-            &mut |number, offset, size, data| pictures.fragment(number, offset, size, data),
+            &mut |number, offset, size, time, data| {
+                pictures.fragment(number, offset, size, time, data)
+            },
         ) else {
             return Ok(None);
         };
         objects += in_packet;
     }
-    Ok(Some(if codec.is_some() {
-        pictures.count
-    } else {
-        objects
+    Ok(Some(Frames {
+        held: if codec.is_some() {
+            pictures.count
+        } else {
+            objects
+        },
+        read: Some(0),
+        codec,
+        preroll: properties.preroll,
+        times: pictures.times(),
     }))
 }
 
@@ -317,14 +331,14 @@ const OBJECT_SIZE_BYTES: u64 = 4;
 /// not count.
 #[cfg(test)]
 fn objects_in(packet: &[u8], stream: u8, started: &mut bool) -> Option<u64> {
-    visit_objects(packet, stream, started, &mut |_, _, _, _| Some(()))
+    visit_objects(packet, stream, started, &mut |_, _, _, _, _| Some(()))
 }
 
 fn visit_objects(
     packet: &[u8],
     stream: u8,
     started: &mut bool,
-    visit: &mut impl FnMut(u64, u64, u64, &[u8]) -> Option<()>,
+    visit: &mut impl FnMut(u64, u64, u64, Option<u32>, &[u8]) -> Option<()>,
 ) -> Option<u64> {
     let mut fields = Fields { packet, at: 0 };
     let mut flags = fields.byte()?;
@@ -352,13 +366,18 @@ fn visit_objects(
         let object_number = fields.sized(properties >> 4)?;
         let offset = fields.sized(properties >> 2)?;
         let replicated = fields.sized(properties)?;
+        let mut time = None;
         let object_size = if replicated == COMPRESSED {
             // The presentation time delta.
             fields.byte()?;
             None
         } else if replicated >= OBJECT_SIZE_BYTES {
-            // The object size opens the replicated data, which is skipped whole after it.
             let size = le32(packet, fields.at)?;
+            // The presentation time follows the object size in the replicated data. Payload
+            // extensions after it can hold another time, which FFmpeg takes instead.
+            if replicated == 8 {
+                time = le32(packet, fields.at + 4);
+            }
             fields.skip(replicated)?;
             Some(u64::from(size))
         } else {
@@ -372,7 +391,13 @@ fn visit_objects(
         match object_size {
             Some(size) if number == stream => {
                 let end = fields.at.checked_add(usize::try_from(length).ok()?)?;
-                visit(object_number, offset, size, packet.get(fields.at..end)?)?;
+                visit(
+                    object_number,
+                    offset,
+                    size,
+                    time,
+                    packet.get(fields.at..end)?,
+                )?;
                 *started |= offset == 0;
                 if *started && offset + length == size {
                     objects += 1;
@@ -383,7 +408,13 @@ fn visit_objects(
             None => {
                 objects += compressed_objects(&fields, length, &mut |data| {
                     if number == stream {
-                        visit(object_number, 0, u64::try_from(data.len()).ok()?, data)?;
+                        visit(
+                            object_number,
+                            0,
+                            u64::try_from(data.len()).ok()?,
+                            None,
+                            data,
+                        )?;
                     }
                     Some(())
                 })? * u64::from(number == stream);
@@ -435,15 +466,17 @@ pub(crate) struct Frames {
     held: u64,
     read: Option<u64>,
     codec: Option<PictureCodec>,
+    preroll: u64,
+    times: Option<Vec<u32>>,
 }
 
 impl Frames {
-    pub(crate) fn new(held: u64, codec: Option<PictureCodec>) -> Self {
-        Self {
-            held,
-            read: Some(0),
-            codec,
-        }
+    /// The increasing object times give the slots in display order even when a P picture
+    /// precedes its B pictures in the file. Using FFmpeg's times adds a period after frame 0.
+    /// See `docs/adr/0733-mpeg-2-in-asf-uses-the-times-of-picture-objects.md`.
+    pub(crate) fn time(&self, frame: u64) -> Option<i64> {
+        let time = self.times.as_ref()?.get(usize::try_from(frame).ok()?)?;
+        Some(i64::from(*time) - i64::try_from(self.preroll).ok()?)
     }
 
     pub(crate) fn packet(&mut self, data: &[u8]) {
@@ -471,7 +504,7 @@ pub(crate) enum PictureCodec {
     Mpeg2,
 }
 
-/// Bound both allocations even when a damaged file states an enormous packet or object.
+/// Bound the packet, the object and the table of times to this many bytes each.
 /// Larger objects keep the documented no-count fallback. Why:
 /// `docs/adr/0243-count-coded-pictures-in-asf-media-objects.md`.
 const MOST_OBJECT_BYTES: usize = 16 * 1024 * 1024;
@@ -482,6 +515,12 @@ struct ObjectPictures {
     size: u64,
     data: Vec<u8>,
     count: u64,
+    /// The presentation time of the first fragment of the current object.
+    time: Option<u32>,
+    /// One millisecond timestamp per complete MPEG-2 picture, or none for the whole stream.
+    times: Option<Vec<u32>>,
+    /// Whether FFmpeg shows every MPEG-2 picture so far in the order of the file.
+    shown_in_file_order: bool,
 }
 
 impl ObjectPictures {
@@ -492,10 +531,20 @@ impl ObjectPictures {
             size: 0,
             data: Vec::new(),
             count: 0,
+            time: None,
+            times: matches!(codec, Some(PictureCodec::Mpeg2)).then(Vec::new),
+            shown_in_file_order: true,
         }
     }
 
-    fn fragment(&mut self, number: u64, offset: u64, size: u64, data: &[u8]) -> Option<()> {
+    fn fragment(
+        &mut self,
+        number: u64,
+        offset: u64,
+        size: u64,
+        time: Option<u32>,
+        data: &[u8],
+    ) -> Option<()> {
         let Some(codec) = self.codec else {
             return Some(());
         };
@@ -505,6 +554,7 @@ impl ObjectPictures {
         }
         if offset == 0 {
             self.number = Some(number);
+            self.time = time;
             self.size = size;
             self.data.clear();
         }
@@ -524,12 +574,78 @@ impl ObjectPictures {
         }
         self.data.extend_from_slice(data);
         if end == size_usize {
-            self.count = self.count.checked_add(codec.pictures(&self.data)?)?;
+            if codec.pictures(&self.data)? == 1 {
+                self.record_time();
+                self.count = self.count.checked_add(1)?;
+            }
             self.number = None;
             self.data.clear();
         }
         Some(())
     }
+
+    /// A missing time must not shift all later pictures, and a frame stored as two pictures would
+    /// take two times. Bound the table independently of the file length and keep counting pictures
+    /// even without the table.
+    fn record_time(&mut self) {
+        let field = self.times.is_some() && holds_a_field_picture(&self.data);
+        if self.times.is_some() && self.shown_in_file_order {
+            self.shown_in_file_order = self.keeps_the_file_order();
+        }
+        let Some(times) = &mut self.times else {
+            return;
+        };
+        if let Some(time) = self.time
+            && !field
+            && times.last().is_none_or(|&last| last < time)
+            && times.len() < MOST_OBJECT_BYTES / size_of::<u32>()
+        {
+            times.push(time);
+        } else {
+            self.times = None;
+        }
+    }
+
+    /// The table, where the nth time belongs to the nth frame shown. B pictures are shown in another
+    /// order than the file holds them, and the pictures at the start of a cut can be left out, so
+    /// the order of the file only places an uneven step in a stream that has neither.
+    /// See `docs/adr/0733-mpeg-2-in-asf-uses-the-times-of-picture-objects.md`.
+    fn times(self) -> Option<Vec<u32>> {
+        self.times
+            .filter(|times| self.shown_in_file_order || steps_are_even(times))
+    }
+
+    /// Whether the complete object holds an MPEG-2 picture that keeps the frames in the order of the
+    /// file: an I picture after a sequence header first, then I and P pictures.
+    fn keeps_the_file_order(&self) -> bool {
+        // `picture_coding_type`, after the 10 bits of `temporal_reference`.
+        let coding_type = units(&self.data, split_at_start_codes)
+            .find(|unit| unit.first() == Some(&0x00))
+            .and_then(|unit| Some(unit.get(2)? >> 3 & 0b111));
+        match self.count {
+            0 => coding_type == Some(1) && holds_a_sequence_header(&self.data),
+            _ => matches!(coding_type, Some(1 | 2)),
+        }
+    }
+}
+
+/// Whether the picture of an object is one field of a frame: the `picture_structure` of its picture
+/// coding extension, whose identifier is 8, names no whole frame (3).
+fn holds_a_field_picture(data: &[u8]) -> bool {
+    units(data, split_at_start_codes).any(|unit| {
+        matches!(*unit, [0xb5, identifier, _, structure, ..]
+            if identifier >> 4 == 8 && structure & 0b11 != 3)
+    })
+}
+
+/// Whether increasing times in whole milliseconds step by one frame period, which rounding
+/// lengthens or shortens by at most 1 ms.
+fn steps_are_even(times: &[u32]) -> bool {
+    let steps = times.windows(2).map(|pair| pair[1] - pair[0]);
+    let (shortest, longest) = (steps.clone().min(), steps.max());
+    longest
+        .zip(shortest)
+        .is_none_or(|(longest, shortest)| longest - shortest <= 1)
 }
 
 impl PictureCodec {
@@ -586,6 +702,70 @@ mod tests {
         }
         bytes.resize(size, 0);
         bytes
+    }
+
+    /// The start codes of a sequence header and of an I picture, with the picture's coding type.
+    const OPENING: [u8; 10] = [0, 0, 1, 0xb3, 0, 0, 1, 0, 0, 1 << 3];
+
+    #[test]
+    fn only_the_first_fragment_times_a_picture() {
+        let mut pictures = ObjectPictures::new(Some(PictureCodec::Mpeg2));
+        pictures
+            .fragment(1, 0, 10, Some(3180), &OPENING[..3])
+            .unwrap();
+        pictures.fragment(1, 3, 10, None, &OPENING[3..]).unwrap();
+        assert_eq!(pictures.times, Some(vec![3180]));
+    }
+
+    #[test]
+    fn a_missing_or_non_increasing_time_leaves_the_picture_count_intact() {
+        for second in [None, Some(3100), Some(3099)] {
+            let mut pictures = ObjectPictures::new(Some(PictureCodec::Mpeg2));
+            for (number, time) in [(1, Some(3100)), (2, second), (3, Some(3180))] {
+                pictures.fragment(number, 0, 10, time, &OPENING).unwrap();
+            }
+            assert_eq!(pictures.count, 3);
+            assert_eq!(pictures.times, None);
+        }
+    }
+
+    #[test]
+    fn fields_stored_as_pictures_of_their_own_leave_the_frames_without_times() {
+        for (structure, times) in [(1, None), (2, None), (3, Some(vec![0, 20]))] {
+            let picture = [&OPENING[..], &[0, 0, 1, 0xb5, 0x8f, 0xff, 0xf0 | structure]].concat();
+            let size = u64::try_from(picture.len()).unwrap();
+            let mut pictures = ObjectPictures::new(Some(PictureCodec::Mpeg2));
+            for (number, time) in [(1, 0), (2, 20)] {
+                pictures
+                    .fragment(number, 0, size, Some(time), &picture)
+                    .unwrap();
+            }
+            assert_eq!(pictures.count, 2);
+            assert_eq!(pictures.times(), times);
+        }
+    }
+
+    #[test]
+    fn uneven_times_are_kept_only_where_the_frames_are_shown_in_the_order_of_the_file() {
+        const P: [u8; 6] = [0, 0, 1, 0, 0, 2 << 3];
+        const B: [u8; 6] = [0, 0, 1, 0, 0, 3 << 3];
+        const EVEN: [u32; 4] = [0, 33, 67, 100];
+        const UNEVEN: [u32; 4] = [0, 33, 100, 133];
+        for (objects, times, kept) in [
+            ([&OPENING[..], &P, &P, &P], UNEVEN, true),
+            ([&OPENING[..], &P, &B, &P], UNEVEN, false),
+            ([&P[..], &OPENING, &P, &P], UNEVEN, false),
+            ([&OPENING[..], &P, &B, &P], EVEN, true),
+            ([&OPENING[..], &B, &B, &P], EVEN, true),
+        ] {
+            let mut pictures = ObjectPictures::new(Some(PictureCodec::Mpeg2));
+            for (data, time) in objects.into_iter().zip(times) {
+                let size = u64::try_from(data.len()).unwrap();
+                pictures.fragment(1, 0, size, Some(time), data).unwrap();
+            }
+            assert_eq!(pictures.count, 4);
+            assert_eq!(pictures.times(), kept.then(|| times.to_vec()));
+        }
     }
 
     #[test]

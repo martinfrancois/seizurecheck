@@ -39,6 +39,10 @@ fn a_frame_missing_from_a_constant_rate_leaves_its_slot_empty() {
     };
     assert_eq!(seconds(empty.first), (200, 1000));
     assert_eq!(empty.first, empty.last);
+    let empty = empty_slots("asf-mpeg2-missing-frame.asf").expect("an empty slot");
+    assert_eq!(empty.count, 1);
+    assert_eq!(seconds(empty.first), (200, 1000));
+    assert_eq!(empty.first, empty.last);
     // Picture 12 starts at 6144 ticks of 1/12800 s and lasts 1024, so the slot at 6656 is empty.
     let empty = empty_slots("prores-field-patch-two-durations.mov").expect("an empty slot");
     assert_eq!(empty.count, 1);
@@ -70,10 +74,7 @@ fn only_the_fixtures_with_gaps_in_frame_times_have_empty_slots() {
     assert_eq!(
         found,
         [
-            // FFmpeg's MPEG-2 timing in ASF leaves an extra period after the first picture.
-            ("asf-mpeg2-header-object.asf".to_owned(), 1),
-            ("asf-mpeg2-split-objects.asf".to_owned(), 1),
-            ("asf-mpeg2.asf".to_owned(), 1),
+            ("asf-mpeg2-missing-frame.asf".to_owned(), 1),
             // Cut at both ends, and no packet holds the frame at 136,800 ticks.
             ("cut-at-both-ends.ts".to_owned(), 1),
             ("h264-missing-frame.mkv".to_owned(), 1),
