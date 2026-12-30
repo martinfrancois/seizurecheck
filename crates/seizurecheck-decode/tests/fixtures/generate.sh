@@ -796,6 +796,9 @@ encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 #
 # without data: each repeats the frame before.
 encode theora-repeated-frames.ogv yuv420p 64x32 3 -vf loop=loop=2:size=1:start=0 \
   -c:v libtheora -q:v 6 -f ogg
+# The second of three pictures twice: a packet without data lies between the second and the third.
+encode theora-repeat-between-pictures.ogv yuv420p 64x32 4 -vf loop=loop=1:size=1:start=2 \
+  -c:v libtheora -q:v 6 -f ogg
 # Two Theora streams chained in one Ogg file: FFmpeg hands the headers of the second to the
 # decoder as packets.
 encode "$scratch/theora-bt601-625.ogv" yuv420p 64x32 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" \

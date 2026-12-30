@@ -2357,8 +2357,8 @@ impl Source {
         if let Some(message) = self.sink.take() {
             return Err(self.fault(message));
         }
-        // After a seek the packets are sent without a rule, and pictures shown before the first of
-        // them may go.
+        // After a seek the packets of H.264 are sent without a rule, and pictures shown before the
+        // first of them may go.
         if self.sink.take_misplaced() && matches!(self.packet_rule, PacketRule::H264(_)) {
             return Err(self.not_read(MISPLACED_PICTURE.to_owned()));
         }
@@ -2460,8 +2460,11 @@ impl Source {
         self.shown.clear();
         self.fault = None;
         self.end_sent = false;
-        // The rule for JPEG 2000 looks at each packet alone.
-        if !matches!(self.packet_rule, PacketRule::Jpeg2000(_)) {
+        // The rules for JPEG 2000 and Theora look at each packet alone.
+        if !matches!(
+            self.packet_rule,
+            PacketRule::Jpeg2000(_) | PacketRule::Theora
+        ) {
             self.packet_rule = PacketRule::Plain;
         }
         self.decoding_times = DecodingTimes::default();

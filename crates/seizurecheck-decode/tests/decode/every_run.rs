@@ -130,6 +130,25 @@ fn frame_threaded_decoding_and_replay_seeking_match_single_threaded_decoding() {
     }
 }
 
+#[test]
+fn a_replay_goes_on_over_a_theora_packet_without_data() {
+    // The second of its three pictures is shown twice, the second time by a packet without data.
+    let name = "theora-repeat-between-pictures.ogv";
+    let (frames, notes) = decoded(name);
+    assert_eq!((frames.len(), notes.packets_without_data), (3, 1));
+    let mut video = PresentedVideo::open_with(fixture(name), &once(), Presentation::StoredPictures)
+        .expect("the file opens");
+    assert_eq!(
+        video.seek_replay_to(frames[1].timestamp()).as_ref(),
+        Some(&frames[1])
+    );
+    let next = video
+        .next()
+        .transpose()
+        .expect("the picture after the repeat");
+    assert_eq!(next.as_ref(), Some(&frames[2]));
+}
+
 /// What the field model makes of a fixture on `decode_threads` threads: its pictures, and the
 /// message of the error that ended them.
 fn fields(name: &str, decode_threads: usize) -> (Vec<Frame>, Option<String>) {
