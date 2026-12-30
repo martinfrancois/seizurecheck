@@ -89,9 +89,11 @@ numbers, which a release never changes.
    under "⚠ BREAKING CHANGES" in the changelog section, which also becomes the release notes
    ([ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)). Read the merged pull
    requests since the last release: every breaking change, as `CONTEXT.md` defines it, must be in
-   that list, with what to do instead. If one is missing or says too
-   little, add a section to the body of its merged pull request, and release-please uses it as
-   that pull request's commit message on its next run:
+   that list, with what to do instead. How to correct the list depends on how the pull request was
+   merged.
+
+   **One commit on `main`, from a squash or a rebase of a single commit.** Add a section to the body
+   of the merged pull request, and release-please uses it as that commit's message on its next run:
 
    ```text
    BEGIN_COMMIT_OVERRIDE
@@ -100,6 +102,20 @@ numbers, which a release never changes.
    BREAKING CHANGE: --foo is now --bar; change scripts that pass --foo.
    END_COMMIT_OVERRIDE
    ```
+
+   **Several commits on `main`, from a rebase, such as an integration pull request.** Never add that
+   section. GitHub ties every one of these commits to the pull request, so release-please would use the
+   section in place of the message of each, and their entries would be lost. Correct the text by hand in
+   two places instead: the body of the release pull request, which becomes the release notes, and
+   `CHANGELOG.md` on its branch. In the body, keep the header, the footer, the two lines `---` and the
+   heading with the version, which has to stay the first line between them. Do this last, and keep a
+   copy of your texts, because the next push to `main` lets release-please write both again.
+
+   To put your texts back after such a push, wait until the run of `release-please.yml` for it has
+   finished. Start from the two texts that release-please has just written, not from your copy, so that
+   the entries of the new commits stay. Put your corrections into both, and read a comparison of old and
+   new. Every other line must be unchanged. Then push `CHANGELOG.md` to the branch of the release pull
+   request, replace the body, and go on with step 4. The branch must still start at the tip of `main`.
 2. Get the whole-file comparison on Linux, macOS and Windows for the code that will be released.
    A milestone gets it on its integration pull request, beside the other checks
    (martinfrancois's request of 2026-12-23):
@@ -241,7 +257,28 @@ that check.
 
 ### When the release build fails
 
-The draft release stays a draft and nobody sees it. Find the cause in the run's log:
+When the run's first job, `Update the release pull request`, fails with
+`API rate limit exceeded for installation`, the workflows have used up the 5,000 requests to GitHub's REST
+API that they share for an hour. It happened for v1.0.0, and
+[issue 1231](https://github.com/martinfrancois/seizurecheck/issues/1231) tracks the cause. Check that
+neither the tag nor a draft release exists yet:
+
+```sh
+git ls-remote origin refs/tags/v<version>
+gh release list --limit 3
+```
+
+Then wait for the reset and rerun the failed job. `gh api rate_limit` on your machine shows the limit of
+your own account, not this one. The log of a `Claim issue` run that failed for the same reason shows the
+time of the reset as `x-ratelimit-reset`, in seconds since 1970. `date -d @<seconds>` turns it into a
+time (`date -r <seconds>` on macOS).
+
+```sh
+gh run rerun <run> --failed
+```
+
+When the build itself fails, the draft release stays a draft and nobody sees it. Find the cause in the
+run's log:
 
 - A cause outside the repository, such as a runner that did not start: rerun the failed jobs
   of the run.
