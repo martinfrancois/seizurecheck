@@ -172,8 +172,8 @@ The script works in three steps.
    frame.
    `damaged-apng-without-its-end.apng` is `apng-delays-of-a-thirtieth.apng` without its `IEND`
    chunk. `damaged-webp-cut-between-two-frames.webp` is `untagged-flash-lossless.webp` cut after
-   the second of its 20 frames, at byte 150. `damaged-webp-frames-after-its-stated-end.webp` is
-   the whole file with a header that states 150 bytes, and `webp-text-after-its-stated-end.webp`
+   the second of its 20 frames, at byte 152. `damaged-webp-frames-after-its-stated-end.webp` is
+   the whole file with a header that states 152 bytes, and `webp-text-after-its-stated-end.webp`
    the whole file with a line of text after it, which is undamaged.
    `damaged-webp-bytes-after-its-stated-end.webp` has 16 bytes of the value 255 after it.
    `fragmented.mp4` holds three fragments of three frames, with audio after the video in each.
@@ -1330,8 +1330,10 @@ or a message about a reference picture in the copy that lost the first field of 
 `untagged-flash-lossy.webp`, `untagged-flash-lossless.webp` and `untagged-flash.avif` change ten times
 a second between black and a grey at 0.361 of the range, and state neither primaries nor a transfer
 function. The change is above the limit of 20 cd/m2 on the sRGB curve and below it on a BT.1886
-display. The first and the last store Y'CbCr. The grey of `untagged-darker-flash.avif` is at 0.345: its
-change is below the limit on the sRGB curve and above it in the table that Ofcom gives for television.
+display. The first and the last store Y'CbCr. In each light frame of the lossless WebP, every
+pixel has red, green and blue values of 92. The grey of `untagged-darker-flash.avif` is at 0.345.
+Its change is below the limit on the sRGB curve and above it in the table that Ofcom gives for
+television.
 
 ## Picture sizes that change
 

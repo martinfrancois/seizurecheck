@@ -119,14 +119,14 @@ fn an_animated_webp_of_another_length_than_its_header_states_is_damaged() {
         (
             "damaged-webp-cut-between-two-frames.webp",
             2,
-            "the WebP header states a file of 1104 bytes, and the file has 150",
+            "the WebP header states a file of 1124 bytes, and the file has 152",
         ),
         // FFmpeg reads all 20 frames, and libwebp the 2 before the stated end.
         (
             "damaged-webp-frames-after-its-stated-end.webp",
             20,
-            "the WebP header states a file of 150 bytes, and a frame of the animation ends at byte \
-             202",
+            "the WebP header states a file of 152 bytes, and a frame of the animation ends at byte \
+             204",
         ),
     ] {
         let (frames, error) = error_of(name);

@@ -119,6 +119,16 @@ written_over() {
   printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
 }
 
+# Prints a number as escapes of its bytes for printf's %b, the least significant byte first.
+# Arguments: the number and how many bytes it takes.
+little_endian() {
+  local escapes='' byte
+  for ((byte = 0; byte < $2; byte++)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
+}
+
 # Colour tags are set on the frames with the setparams filter, which the ffmpeg program reads
 # them from. It changes no sample.
 tags() {
@@ -973,7 +983,8 @@ untagged_flash() {
 }
 untagged_flash untagged-flash-lossy.webp yuv420p "lum='if(mod(N\\,2)\\,95\\,16)':cb=128:cr=128" \
   -c:v libwebp_anim -quality 90 -loop 0
-untagged_flash untagged-flash-lossless.webp rgba "r='if(mod(N\\,2)\\,92\\,0)':g='r(X\\,Y)':b='r(X\\,Y)':a=255" \
+grey='if(mod(N\,2)\,92\,0)'
+untagged_flash untagged-flash-lossless.webp rgba "r='$grey':g='$grey':b='$grey':a=255" \
   -c:v libwebp_anim -lossless 1 -loop 0
 untagged_flash untagged-flash.avif yuv444p "lum='if(mod(N\\,2)\\,92\\,0)':cb=128:cr=128,setparams=range=pc:colorspace=unknown" \
   -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
@@ -1490,14 +1501,15 @@ packet "$mp4" 0
 truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
 truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
 # The header of a WebP states the length of the file, which FFmpeg passes over. The cut file ends after
-# the second of its 20 frames, at byte 150. The next one states that length and holds all frames. Why:
+# the second of its 20 frames. The next one states that length and holds all frames. The RIFF size
+# excludes the first eight bytes of the file. Why:
 # docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md.
 webp="$media/untagged-flash-lossless.webp"
 third_frame=$(offsets_of "$webp" "41 4e 4d 46" | sed -n 3p)
 truncated "$webp" "$third_frame" damaged-webp-cut-between-two-frames.webp
 log damaged-webp-frames-after-its-stated-end.webp
 cp "$webp" "$media/damaged-webp-frames-after-its-stated-end.webp"
-written_over damaged-webp-frames-after-its-stated-end.webp 4 '\x8e\x00\x00\x00'
+written_over damaged-webp-frames-after-its-stated-end.webp 4 "$(little_endian $((third_frame - 8)) 4)"
 log webp-text-after-its-stated-end.webp
 { cat "$webp" && printf 'text after the end'; } >"$media/webp-text-after-its-stated-end.webp"
 log damaged-webp-bytes-after-its-stated-end.webp
@@ -4097,15 +4109,6 @@ avi_tag_at() {
     exit 1
   fi
   printf '%s' $((${#before} / 2))
-}
-# Prints a number as escapes of its bytes for printf's %b, the least significant byte first.
-# Arguments: the number and how many bytes it takes.
-little_endian() {
-  local escapes='' byte
-  for ((byte = 0; byte < $2; byte++)); do
-    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
-  done
-  printf '%s' "$escapes"
 }
 # Prints the number a fixture stores at an offset, the least significant byte first.
 # Arguments: the fixture, the offset and how many bytes the number takes.

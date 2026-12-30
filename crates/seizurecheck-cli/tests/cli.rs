@@ -1963,7 +1963,7 @@ fn an_animated_image_that_is_cut_short_between_two_frames_gets_no_verdict() {
         ),
         (
             "damaged-webp-cut-between-two-frames.webp",
-            "the WebP header states a file of 1104 bytes, and the file has 150",
+            "the WebP header states a file of 1124 bytes, and the file has 152",
         ),
     ] {
         let output = seizurecheck([fixture(name).as_os_str()]);
@@ -5275,6 +5275,11 @@ fn an_animated_image_without_colour_tags_is_measured_as_srgb() {
         for rule_set in rule_sets {
             let id = &rule_set["id"];
             assert_eq!(rule_set["verdict"], verdict, "{name} {id}");
+            if verdict == "fail" {
+                let failures = rule_set["failures"].as_array().expect("the failures");
+                assert_eq!(failures.len(), 1, "{name} {id}");
+                assert_eq!(failures[0]["kind"], "luminance_flash", "{name} {id}");
+            }
             let filled_in = rule_set["interpretations"]
                 .as_array()
                 .expect("the interpretations")

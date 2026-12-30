@@ -4669,12 +4669,12 @@ is ADR 0615.
 
 #### Scenario: A file cut between two frames
 
-- **WHEN** an animated WebP of 20 frames and 1,104 bytes is cut after its second frame, at byte 150
+- **WHEN** an animated WebP of 20 frames and 1,124 bytes is cut after its second frame, at byte 152
 - **THEN** 2 frames are yielded, and then a damage error that names both lengths
 
 #### Scenario: Frames after the stated end
 
-- **WHEN** the header of the whole file states 150 bytes
+- **WHEN** the header of the whole file states 152 bytes
 - **THEN** decoding ends with a damage error that names the stated length and the byte where a later frame ends
 
 #### Scenario: Text after the stated end
