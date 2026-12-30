@@ -219,9 +219,10 @@ artifacts:
          each choice this change makes. For each one decide whether it is
          lasting.
       3. For each lasting decision, copy docs/adr/adr-template.md to
-         docs/adr/NNNN-short-title.md, where NNNN is one more than the highest
-         number in docs/adr/ on the branch the change will merge into. Fill
-         every section with facts of this project: the options that were
+         docs/adr/NNNN-short-title.md. For NNNN, follow "How to write a record"
+         in docs/agents/specification-and-decision-records.md. It covers the
+         ranges assigned to pull requests prepared side by side.
+         Fill every section with facts of this project: the options that were
          weighed, why each loser lost, the numbers and sources that decided it,
          and how a maintainer can check later that the decision still holds.
          No placeholder from the template may remain.
@@ -229,13 +230,20 @@ artifacts:
          step 3. In the old record change only the `status` line, to
          `superseded by [ADR NNNN](NNNN-short-title.md)`, and add one sentence
          under its title that names the new record. Leave the rest of the old
-         record as it was written. An accepted record is superseded, never
-         rewritten to say something else.
-      5. Fill in adr.md from the template: the answer, the records this change
-         added or superseded, and the records in force that it relies on.
+         record as it was written.
+      5. Which accepted records does this change narrow? For each one, keep
+         `status: accepted`. Add one sentence under its title that starts with
+         `Narrowed by`, links to the new record and says what changed.
+         End the old record's entry in docs/README.md with
+         `narrowed by ADR NNNN`. If it already lists records after
+         `narrowed by`, add the new ADR to that list.
+         An accepted record is superseded or narrowed, never rewritten to say
+         something else.
+      6. Fill in adr.md from the template: the answer, the records this change
+         added, superseded or narrowed, and the records in force it relies on.
          adr.md is an index. The reasoning lives in the records, so do not
          repeat it here.
-      6. Run `cargo xtask check-adr` and fix what it reports.
+      7. Run `cargo xtask check-adr` and fix what it reports.
 
       If the answer is no, say so in adr.md with the reason in one or two
       sentences and create no record. Do not write a record to have one.
