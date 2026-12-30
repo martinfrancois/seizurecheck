@@ -315,13 +315,21 @@ impl AviHeaders {
         headers
     }
 
-    fn walk(&mut self, mut chunks: &[u8]) {
-        while let (Some(id), Some(size)) = (chunks.get(0..4), le32(chunks, 4)) {
+    /// Takes the chunks in the order of the file. What is left of the open lists waits in `open`
+    /// and not on the call stack, which tens of thousands of lists inside one another would use
+    /// up.
+    fn walk(&mut self, list: &[u8]) {
+        let mut open = vec![list];
+        while let Some(chunks) = open.pop() {
+            let (Some(id), Some(size)) = (chunks.get(0..4), le32(chunks, 4)) else {
+                continue;
+            };
             let size = usize::try_from(size).unwrap_or(usize::MAX);
             let body = chunks.get(8..).unwrap_or_default();
             let body = body.get(..size.min(body.len())).unwrap_or_default();
+            let mut inside = None;
             match id {
-                b"LIST" => self.walk(body.get(4..).unwrap_or_default()),
+                b"LIST" => inside = body.get(4..),
                 b"avih" => {
                     self.frame_period = le32(body, 0);
                     self.flags = le32(body, 12);
@@ -343,7 +351,8 @@ impl AviHeaders {
             }
             // Chunks are padded to an even size.
             let next = 8usize.saturating_add(size).saturating_add(size % 2);
-            chunks = chunks.get(next..).unwrap_or_default();
+            open.extend(chunks.get(next..));
+            open.extend(inside);
         }
     }
 
@@ -647,6 +656,48 @@ mod tests {
     fn stated(reading: Reading, file: Vec<u8>, stream: usize) -> Statement {
         let length = file.len() as u64;
         reading(&mut BufReader::new(Cursor::new(file)), length, stream).unwrap()
+    }
+
+    /// As deep as the header list of an AVI file has room for: a list in a list takes 12 bytes.
+    #[test]
+    fn avi_lists_inside_one_another_do_not_use_up_the_stack() {
+        const LISTS: usize = (1 << 20) / 12;
+        let mut list = Vec::new();
+        for inside in (0..LISTS).rev() {
+            list.extend_from_slice(b"LIST");
+            let size = u32::try_from(4 + 12 * inside).expect("a size of 32 bits");
+            list.extend_from_slice(&size.to_le_bytes());
+            list.extend_from_slice(b"strl");
+        }
+        assert!(AviHeaders::of(&list).streams.is_empty());
+    }
+
+    /// A header after a list is read after what the list holds, however deep that is.
+    #[test]
+    fn avi_headers_are_read_in_the_order_of_the_file() {
+        let chunk = |name: &[u8; 4], body: &[u8]| {
+            let size = u32::try_from(body.len()).expect("a size of 32 bits");
+            [name.as_slice(), &size.to_le_bytes(), body].concat()
+        };
+        let header = |kind: &[u8; 4]| chunk(b"strh", kind);
+        let inner = chunk(b"LIST", &[b"strl".as_slice(), &header(b"auds")].concat());
+        let outer = [
+            b"strl".as_slice(),
+            &header(b"vids"),
+            &inner,
+            &header(b"txts"),
+        ]
+        .concat();
+        let list = [chunk(b"LIST", &outer), header(b"mids")].concat();
+        let kinds: Vec<u32> = AviHeaders::of(&list)
+            .streams
+            .iter()
+            .map(|stream| stream.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [b"vids", b"auds", b"txts", b"mids"].map(|kind| u32::from_le_bytes(*kind))
+        );
     }
 
     #[test]
