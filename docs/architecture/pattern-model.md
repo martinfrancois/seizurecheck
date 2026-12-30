@@ -1282,8 +1282,8 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   8,160 tiles and 15 frames in the window, that is 71 MB for the pixels and 19 MB for the tiles.
   The detectors share the chains of one direction, 8 bytes per pixel, what each pixel keeps of
   the directions before, 4, the staging plane, 8, the two planes a detailed scan stages the
-  diagonals in, 16, whether each pixel returned to the pattern, 1, and the plane the motion
-  window writes its new tracks into, 8: 45 bytes per pixel, 93 MB at that size, and 4 more for joined dot rows where a lattice matches
+  diagonals in, 16, and the plane the motion window writes its new tracks into, 8. That is
+  44 bytes per pixel, 91 MB at that size. Joined dot rows add 4 bytes per pixel where a lattice matches
   ([ADR 0302](../adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md),
   [ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md),
   [ADR 0434](../adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md)). These figures come
@@ -1296,6 +1296,9 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   of fine stripes at 1920 x 1080 with three detectors and six threads, the analysis took 9.32 to
   9.53 s against 8.11 to 8.31 s and 79 MB more
   ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md)).
+- Each detector keeps one more byte per pixel for the axes a plateau claims. The planes listed
+  here take 42 bytes per pixel (34 + 7 + 1). Spare maps, earlier pictures and scratch buffers
+  come on top.
 
 ## Shape of the core
 

@@ -2153,8 +2153,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
 | NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
-| Pattern detector, each | the frame map of the frame and of the frame before, the first and last showing, stripe moves, the track, the stillness stage's held polarity and three planes of grey codes, the axes a plateau claims | 38, 79 before |
-| Pattern detectors, shared | chains of one direction and what each pixel keeps of the others ([ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)), the staging plane, returned flags, new tracks | 25, 6 before, 39 between ADR 0302 and ADR 0326; 4 more for joined dot rows once a lattice matches |
+| Pattern detectors | The planes each detector holds and the planes they share | [Current counts](architecture/pattern-model.md#cost). Before ADR 0302, 79 per detector and 6 shared. Between ADR 0302 and ADR 0326, 38 per detector and 39 shared |
 
 The measurements agree with the counts. Under WCAG alone the peak fell by 23.7 MiB at 1920 by
 1080 on stripes, 12 bytes per pixel. On the stripes at 1920 by 1080, a selection with one pattern

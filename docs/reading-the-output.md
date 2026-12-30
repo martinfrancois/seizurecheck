@@ -733,12 +733,10 @@ seizurecheck counts the transitions of every pixel. When an edge moves across th
 it crosses turn brighter and darker just as they would in a flash, so a fast pan, a credits crawl
 or a moving object can fail a rule set without anything flashing. Such a failure is a false alarm.
 seizurecheck can't tell which failures come from motion.
-[ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it counts them all. Seven attempts
-to keep motion out of the count were measured, and none was adopted, because each could let
-flashing content pass. The fourth has the latest decision record,
-[ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), and
-[issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) holds the measurements of the
-fifth to the seventh.
+[ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it counts them all. The
+[research notes](README.md#research-notes) describe attempts to keep motion out of the count
+and the flashes they could miss. [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)
+holds further measurements.
 
 What seizurecheck measures is a sign. Where a picture moves, about as many pixels turn brighter as turn
 darker in the same frame, close to each other. Where an area flashes, its pixels turn the same way

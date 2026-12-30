@@ -119,6 +119,9 @@ two measurements. The files in [fields-beside-frames](fields-beside-frames/) reb
 All commands run from the repository root; `$D` stands for
 `docs/research/interlaced-presentation/fields-beside-frames`.
 
+For the flash tests and tally of point 2, first run `git switch --detach a181ebfa` in a clean
+checkout. That commit contains both the patch and the test files it applies to.
+
 | Step | Command |
 | --- | --- |
 | Generated files of point 1 | `FONT=<a font file> $D/make-media.sh <directory>` |

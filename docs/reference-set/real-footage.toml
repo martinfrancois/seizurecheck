@@ -135,7 +135,7 @@ ranges = [
 time_ranges = [
   { from = "1:00", to = "1:10", what = "a stretch where no rule set fails on the whole file" },
   { from = "2:21", to = "2:36", what = "the muzzle flash at 145 s, and the three at 151.3 to 151.7 s that fail every rule set" },
-  { from = "3:04", to = "3:11", what = "flashes at 187.1 s that fail the Trace proposal" },
+  { from = "3:04", to = "3:11", what = "flashes at 187.1 s that fail WCAG and the Trace proposal" },
   { from = "3:29", to = "3:36", what = "two lights in the night-vision picture that flicker at 212.1 s and fail WCAG and the Trace proposal" },
 ]
 
@@ -156,7 +156,7 @@ ranges = [
 ]
 time_ranges = [
   { from = "0:59", to = "1:13", what = "lightning at 65.5 s that fails every rule set, and at 62.2 and 69.1 s that fails WCAG or the Trace proposal" },
-  { from = "2:00", to = "2:10", what = "a stretch where no rule set fails on the whole file" },
+  { from = "2:00", to = "2:10", what = "lightning that fails NHK/JBA" },
   { from = "3:11", to = "3:18", what = "lightning at 194.3 s that fails every rule set" },
 ]
 

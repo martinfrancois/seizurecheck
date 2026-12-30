@@ -1374,14 +1374,8 @@ What the code has of this today, and where it differs:
   a tenth to a quarter longer than before the guideline's change on frames in which every pixel
   flashes, and the record says what was tried against that. A megabyte is a million bytes in
   these figures and in the two points before. The example prints the peaks in kibibytes.
-- The pattern check holds 38 bytes per pixel per detector: the frame maps of the frame and of the
-  frame before, each pixel's first and last showing, the stripe moves and the track of the motion
-  window, the held polarity and three planes of grey codes of the stillness stage, and the axes a
-  plateau claims. The
-  detectors scan one after the other and share 25 bytes per pixel more: the chains of one
-  direction and what each pixel keeps of the others
-  ([ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)), the staging plane,
-  the returned flags and the plane the motion window writes its new tracks into.
+- The [pattern model](pattern-model.md#cost) counts the bytes per pixel each detector holds
+  and the bytes the detectors share.
   Under the four rule sets with a pattern rule, a still sRGB frame of 3840 by 2160 has two
   detectors, and when ADR 0302 was written the pattern test of such frames peaked at 179 bytes
   per pixel, 1.48 GB, of which about 12 are the test's own frames and pattern set

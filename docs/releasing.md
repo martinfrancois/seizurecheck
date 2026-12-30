@@ -645,5 +645,3 @@ publishes the update, check the version with `winget show --exact --id martinfra
 
 - [Issue 640](https://github.com/martinfrancois/seizurecheck/issues/640) tracks the browser
   download and first launch on macOS and Windows.
-- [Issue 641](https://github.com/martinfrancois/seizurecheck/issues/641) tracks the next
-  release's reference comparison with v0.1.0.
