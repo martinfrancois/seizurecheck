@@ -784,64 +784,11 @@ fn digest(table: &[u32]) -> String {
     for entry in table {
         hasher.update(entry.to_le_bytes());
     }
-    hex_digest(hasher)
-}
-
-fn hex_digest(hasher: Sha3_256) -> String {
     let mut hex = String::new();
     for byte in hasher.finalize() {
         write!(hex, "{byte:02x}").expect("a string takes any text");
     }
     hex
-}
-
-#[test]
-fn eight_bit_chromaticity_tables_match_independent_channel_contributions() {
-    // For each set of primaries, hash the eight-bit entries in TABLE_DIGESTS order.
-    // Each channel contributes 4X, 9Y and X + 15Y + 3Z as little-endian u64 values.
-    // Independent decimal calculations at 60 and 90 digits gave the digests before the gamma 2.8
-    // tables. The current ones were recomputed outside this code base from the tables pinned in
-    // TABLE_DIGESTS, and the same calculation gives the earlier digests without the gamma 2.8 rows.
-    for (primaries, expected) in [
-        (
-            Primaries::Bt709,
-            "4bbfcb80f9bcf96fc7d9204b39cd0a593992358bab3a1583b2395b8170ce7f59",
-        ),
-        (
-            Primaries::Bt601Line525,
-            "b5ed5b942837e135fd209e6f9a351eeb7b38f2936ef2215ecac9d2543537eee0",
-        ),
-        (
-            Primaries::Bt601Line625,
-            "a9885ec135f707067d7f6abe2c4d750a0080610ad3f13bd554db881b209314b5",
-        ),
-        (
-            Primaries::Bt2020,
-            "53772a65c47e6fa5a7ece7e6727a65f88c27db3f1df4c698df1ba158a2e36ba7",
-        ),
-        (
-            Primaries::P3D65,
-            "191d1699774c55f4dd6544866e3d216940d90847a314e96f099fe48d73a81de7",
-        ),
-        (
-            Primaries::P3Cinema,
-            "083f60fa89399f7cea2b9260ddb243f057f609083e44fbe234f66dbd9d54dd01",
-        ),
-    ] {
-        let mut hasher = Sha3_256::new();
-        for (model, range, bits, _) in TABLE_DIGESTS {
-            if bits != 8 {
-                continue;
-            }
-            let depth = BitDepth::new(bits).expect("eight bits");
-            let meter = Photometer::new(model, depth, range, primaries);
-            let table = meter.chromaticity_table().expect("eight-bit table");
-            for entry in table.iter().flatten() {
-                hasher.update(entry.to_le_bytes());
-            }
-        }
-        assert_eq!(hex_digest(hasher), expected, "{primaries:?}");
-    }
 }
 
 #[test]

@@ -642,8 +642,6 @@ pub struct Photometer {
     /// (or `0` when `table[r] == 0`), so any pixel with `g >= limit || b >= limit` is guaranteed
     /// not to be saturated red under native primaries without reading `table`.
     max_gb_excl_red8: Option<Box<[u8; 256]>>,
-    /// Contributions of each channel to the exact u'v' numerators and denominator.
-    chroma8: Option<Box<[[[u64; 3]; 256]; 3]>>,
     /// See [`Self::code_steps`].
     code_steps: Option<Box<CodeSteps>>,
 }
@@ -686,16 +684,6 @@ impl Photometer {
                 }
             }))
         });
-        let chroma8 = (table.len() == 256).then(|| {
-            let xyz = constants(primaries).xyz;
-            Box::new(core::array::from_fn(|axis| {
-                core::array::from_fn(|code| {
-                    let light = u64::from(table[code]);
-                    let [x, y, z] = xyz.map(|row| row[axis] * light);
-                    [4 * x, 9 * y, x + 15 * y + 3 * z]
-                })
-            }))
-        });
         let code_steps = (model == PhotometricModel::Bt1886 && table.len() == 256)
             .then(|| Box::new(table::build_code_steps(bit_depth, range)));
         Self {
@@ -707,7 +695,6 @@ impl Photometer {
             system_gamma,
             weighted8,
             max_gb_excl_red8,
-            chroma8,
             code_steps,
         }
     }
@@ -720,8 +707,7 @@ impl Photometer {
     }
 
     /// Precomputed 3×3 matrix mapping linear `[R, G, B]` light to exact CIE 1976
-    /// homogeneous coordinates `[4X, 9Y, X + 15Y + 3Z]`. Fits in 72 bytes (registers)
-    /// and replaces 18 KiB `chroma8` table lookups in hot red-flash loops.
+    /// homogeneous coordinates `[4X, 9Y, X + 15Y + 3Z]`.
     #[inline]
     pub(crate) fn uvd_matrix(&self) -> [[u64; 3]; 3] {
         let xyz = constants(self.primaries).xyz;
@@ -736,9 +722,8 @@ impl Photometer {
         ]
     }
 
-    /// Exact unrounded homogeneous coordinates for an eight-bit sample, computed
-    /// directly from the 1 KiB linear light table and 72-byte `uvd_matrix` to avoid
-    /// 18 KiB L1d cache thrashing.
+    /// The exact u' numerator, v' numerator and common denominator for one RGB sample.
+    /// The photometer must have been built for eight-bit input.
     #[inline]
     pub(crate) fn chroma8(&self, [r, g, b]: [u8; 3]) -> [u64; 3] {
         debug_assert_eq!(self.table.len(), 256);
@@ -772,14 +757,6 @@ impl Photometer {
     #[must_use]
     pub fn table(&self) -> &[u32] {
         &self.table
-    }
-
-    /// Each channel's contribution to the exact u' numerator, v' numerator
-    /// and common denominator. The table holds 256 entries each for red,
-    /// green and blue in ascending code order. Only eight-bit input uses it.
-    #[must_use]
-    pub fn chromaticity_table(&self) -> Option<&[[u64; 3]]> {
-        self.chroma8.as_deref().map(|table| table.as_flattened())
     }
 
     /// Under HLG, the second lookup table: the display luminance in units of
@@ -838,14 +815,8 @@ impl Photometer {
     #[inline]
     #[must_use]
     pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<ExactChromaticity> {
-        if self.chroma8.is_some() {
-            let [u_numerator, v_numerator, denominator] =
-                self.chroma8(rgb.map(|v| v.min(255) as u8));
-            return (denominator > 0).then_some(ExactChromaticity {
-                u_numerator,
-                v_numerator,
-                denominator,
-            });
+        if self.table.len() == 256 {
+            return self.chroma8_exact(rgb.map(|v| v.min(255) as u8));
         }
         self.exact_chromaticity(rgb.map(|code| self.light(code)))
     }
@@ -3053,6 +3024,83 @@ impl core::error::Error for PhotometryError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha3::{Digest, Sha3_256};
+
+    #[test]
+    fn eight_bit_chromaticity_tables_match_independent_channel_contributions() {
+        // Use the eight-bit rows of TABLE_DIGESTS in tests/photometry_tables.rs in order.
+        // Each channel contributes 4X, 9Y and X + 15Y + 3Z as little-endian u64 values.
+        // Independent decimal calculations at 60 and 90 digits gave the digests before the gamma 2.8
+        // tables. The current ones were recomputed outside this code base from the tables pinned in
+        // TABLE_DIGESTS, and the same calculation gives the earlier digests without the gamma 2.8 rows.
+        for (primaries, expected) in [
+            (
+                Primaries::Bt709,
+                "4bbfcb80f9bcf96fc7d9204b39cd0a593992358bab3a1583b2395b8170ce7f59",
+            ),
+            (
+                Primaries::Bt601Line525,
+                "b5ed5b942837e135fd209e6f9a351eeb7b38f2936ef2215ecac9d2543537eee0",
+            ),
+            (
+                Primaries::Bt601Line625,
+                "a9885ec135f707067d7f6abe2c4d750a0080610ad3f13bd554db881b209314b5",
+            ),
+            (
+                Primaries::Bt2020,
+                "53772a65c47e6fa5a7ece7e6727a65f88c27db3f1df4c698df1ba158a2e36ba7",
+            ),
+            (
+                Primaries::P3D65,
+                "191d1699774c55f4dd6544866e3d216940d90847a314e96f099fe48d73a81de7",
+            ),
+            (
+                Primaries::P3Cinema,
+                "083f60fa89399f7cea2b9260ddb243f057f609083e44fbe234f66dbd9d54dd01",
+            ),
+        ] {
+            let mut hasher = Sha3_256::new();
+            let depth = BitDepth::new(8).expect("eight bits");
+            for model in [
+                PhotometricModel::Srgb,
+                PhotometricModel::Bt1886,
+                PhotometricModel::OfcomTable,
+                PhotometricModel::Gamma22,
+                PhotometricModel::Gamma28,
+                PhotometricModel::Pq,
+                PhotometricModel::Hlg,
+            ] {
+                for range in [Range::Full, Range::Narrow] {
+                    let meter = Photometer::new(model, depth, range, primaries);
+                    hash_channel_contributions(&mut hasher, &meter);
+                }
+            }
+            let digest: Vec<_> = hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(digest.concat(), expected, "{primaries:?}");
+        }
+    }
+
+    fn hash_channel_contributions(hasher: &mut Sha3_256, meter: &Photometer) {
+        // Code zero still emits light on the Ofcom curve. Subtract the contributions of
+        // the two channels held at zero to isolate the channel whose code varies.
+        let black = meter.light(0);
+        for channel in 0..3 {
+            let other = meter
+                .uvd_matrix()
+                .map(|row| (row.iter().sum::<u64>() - row[channel]) * black);
+            for code in 0..=u8::MAX {
+                let mut rgb = [0; 3];
+                rgb[channel] = code;
+                for (value, offset) in meter.chroma8(rgb).into_iter().zip(other) {
+                    hasher.update((value - offset).to_le_bytes());
+                }
+            }
+        }
+    }
 
     /// Luminance, its 16-bit form, ranges and candidates of 16 pixels, per photometer.
     #[cfg(target_arch = "x86_64")]
