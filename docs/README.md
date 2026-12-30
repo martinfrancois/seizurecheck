@@ -1150,6 +1150,9 @@ Platform, language and decoding:
 - [ADR 0734](adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md): bytes after the last
   box of an MP4 file without fragments change nothing, and an `mdat` box that does not fit makes the
   file damaged
+- [ADR 0735](adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md): a cut file with
+  an edit list or another box that seizurecheck cannot read gets no verdict, also for a time range
+  before the cut
 
 - [ADR 0242](adr/0242-mxf-stated-footers-must-fit-the-file.md): an MXF header's stated
   footer must fit the file, and a zero header footer offset gets the unstated-length note

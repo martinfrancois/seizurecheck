@@ -45,16 +45,19 @@ Which bytes at the end of a file without fragments show that it is cut?
 Chosen option: "Refuse only an `mdat` box that does not fit", because it is the one box whose size tells a cut from
 bytes that a tool added.
 
-This holds for a file whose movie box has no `mvex` box:
+This holds for a file whose movie box has no `mvex` box and which has no `moof` box after it:
 
-* The first malformed top-level box ends the search for fragments. Each `moof` box before it is still read. FFmpeg
-  9.0.3 finds no further top-level box after that place either: it stops at a size below that of the header, and a size
-  past the end of the file takes it to the end (`mov_read_default` in `libavformat/mov.c`).
+* The first malformed top-level box ends the search for fragments. FFmpeg 9.0.3 stops there too: at a size below that
+  of the header, and a size past the end of the file takes it to the end (`mov_read_default` in `libavformat/mov.c`).
 * An `mdat` box after the movie box whose size does not fit in the file makes the file damaged, once FFmpeg has
   read it to its end. The message gives the byte of the box, its size and the bytes that are left.
 
 In a fragmented file every malformed top-level box still counts as damage
-([ADR 0236](0236-fragmented-mp4-box-sizes-show-cuts.md)), because a fragment can be lost there without another sign.
+([ADR 0236](0236-fragmented-mp4-box-sizes-show-cuts.md)), because a fragment can be lost there without another sign. A
+file with a `moof` box after its movie box counts as fragmented also without an `mvex` box. FFmpeg needs the `trex` box
+inside `mvex` to read a fragment, and it takes one from any other box it reads as well.
+[ADR 0735](0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md) says how the search for a negative
+composition offset goes on behind a malformed box.
 
 ### Consequences
 
@@ -71,7 +74,7 @@ In a fragmented file every malformed top-level box still counts as damage
 
 ### Confirmation
 
-`a_malformed_top_level_box_ends_the_search_for_fragments_only_without_an_mvex_box` and
+`a_malformed_top_level_box_ends_the_search_for_fragments_without_a_trex_box` and
 `a_file_without_fragments_falls_short_only_of_the_size_of_its_mdat_box` in `crates/seizurecheck-decode/src/mp4.rs`
 test the two rules. In `crates/seizurecheck-decode/tests/decode/`, `edit_lists.rs` decodes files with bytes after the
 last box, `stated_length.rs` files cut in the sound, and `refusals.rs` files cut before and in a picture. Run

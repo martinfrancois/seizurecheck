@@ -15,7 +15,7 @@
 //! - ASF: the data packets count of the File Properties Object.
 //! - Ogg: the end-of-stream flag on the last page of the video stream.
 //! - Fragmented MP4: the size of each top-level box.
-//! - MP4 without fragments: the size of each `mdat` box after the movie box.
+//! - MP4 without fragments: the size of each `mdat` or `moof` box after the movie box.
 //! - MXF: the footer location stated by the header partition.
 //! - GIF: the trailer after the last block.
 //! - Animated PNG: the `IEND` chunk after the last frame.

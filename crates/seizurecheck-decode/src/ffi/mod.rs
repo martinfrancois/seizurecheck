@@ -877,11 +877,8 @@ fn container_clock(
              whose fragments seizurecheck does not read for the field model"
                 .to_owned(),
         ),
-        None => timing(
-            "the container states that the file is cut short, so seizurecheck does not read its \
-             sample table for the field model"
-                .to_owned(),
-        ),
+        // The file is refused when it opens.
+        None => timing("FFmpeg gives the video track no number".to_owned()),
     }
 }
 
@@ -3967,9 +3964,8 @@ fn asf_frames_of(
 }
 
 /// The edits of the video track `stream` of an MP4 or MOV file that seizurecheck applies,
-/// `None` for another container or a track without an edit list. A list seizurecheck does not apply
-/// stops the opening. A box that does not fit is damage, which `stated` reports once every frame
-/// is read when it found it too. Why:
+/// `None` for another container, a track without an edit list or an image item. A list seizurecheck
+/// does not apply or cannot read stops the opening. Why:
 /// `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 fn edits_of(
     path: &Path,
@@ -3993,8 +3989,8 @@ fn edits_of(
         .map_err(|_| not_read("FFmpeg gives the video track no number".to_owned()))?;
     let file = std::fs::File::open(path).map_err(OpenFault::from)?;
     let mut file = BufReader::new(file);
-    let Some(Some(stored)) = read_mp4_boxes(mp4::edit_list(&mut file, length, track), stated)?
-    else {
+    let stored = mp4::edit_list(&mut file, length, track, can_be_an_image(stream));
+    let Some(stored) = read_mp4_boxes(stored, stated)? else {
         return Ok(None);
     };
     let avif = facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND);
@@ -4003,7 +3999,7 @@ fn edits_of(
         && read_mp4_boxes(
             mp4::negative_composition_offset(&mut file, length, track),
             stated,
-        )? == Some(true)
+        )?
     {
         return Err(not_read(
             "the fragments of the video track give a sample a negative composition offset, so \
@@ -4015,10 +4011,21 @@ fn edits_of(
     Ok(edits)
 }
 
+/// Whether a stream of an MP4 or MOV file can be the picture of a still HEIF or AVIF image, which no
+/// track holds. FFmpeg gives that one index entry and a time base of 1 s (`heif_add_stream` in
+/// `libavformat/mov.c`). A track with one picture per second can look the same.
+fn can_be_an_image(stream: &format::stream::Stream) -> bool {
+    // SAFETY: the stream is valid while its format context lives, which `stream` borrows, and the
+    // function only reads the number of entries.
+    let entries = unsafe { sys::avformat_index_get_entries_count(stream.as_ptr()) };
+    let base = stream.time_base();
+    entries == 1 && base.numerator() == base.denominator()
+}
+
 /// What the sample table of the video track of an MP4 or MOV file states about the durations of
-/// its pictures, `None` for another container or a file whose container states it is cut. A
-/// table that contradicts itself, such as one that times another number of samples than it
-/// holds, or one seizurecheck cannot read, refuses the file: no tool writes one. Why:
+/// its pictures, `None` for another container. A table that contradicts itself, such as one that
+/// times another number of samples than it holds, or one seizurecheck cannot read, refuses the
+/// file: no tool writes one. Why:
 /// `docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md`.
 fn sample_durations_of(
     path: &Path,
@@ -4039,14 +4046,14 @@ fn sample_durations_of(
         mp4::sample_durations(&mut BufReader::new(file), length, track),
         stated,
     )?;
-    if let Some(mp4::SampleDurations::Damaged(damage)) = durations {
+    if let mp4::SampleDurations::Damaged(damage) = durations {
         return Err(OpenFault::Stopped(Fault {
             message: format!("{damage}, which no tool writes"),
             byte: None,
             cause: FaultCause::Damaged,
         }));
     }
-    Ok(durations)
+    Ok(Some(durations))
 }
 
 /// What the JP2 header of a JPEG 2000 track outside MXF names. FFmpeg hands over the one of the first
@@ -4071,10 +4078,10 @@ fn jp2_header_of(
         mp4::has_one_sample_description(&mut BufReader::new(file), length, track),
         stated,
     )?;
-    Ok(if one == Some(false) {
-        Some(jp2_header::Stated::Unusable)
-    } else {
+    Ok(if one {
         header
+    } else {
+        Some(jp2_header::Stated::Unusable)
     })
 }
 
@@ -4115,7 +4122,7 @@ fn colours_beside_pictures(
     // FFmpeg copies the `jp2h` box of a MOV file to the header of a Matroska, AVI or NUT stream.
     let in_the_header = mp4::colours_in_header(&extradata(&parameters), codec);
     if facts.container.split(',').next() != Some("mov") {
-        return Ok(read_mp4_boxes(in_the_header, stated)?.unwrap_or_default());
+        return read_mp4_boxes(in_the_header, stated);
     }
     // `edits_of` refuses a track without a number first.
     let Ok(track) = u32::try_from(stream.id()) else {
@@ -4125,7 +4132,7 @@ fn colours_beside_pictures(
     // FFmpeg can take the header from a box that is not read here.
     let colours = mp4::colours_of_the_track(&mut BufReader::new(file), length, track, codec)
         .and_then(|of_the_track| of_the_track.with(in_the_header?));
-    Ok(read_mp4_boxes(colours, stated)?.unwrap_or_default())
+    read_mp4_boxes(colours, stated)
 }
 
 /// The colour tags for the `numbers` of primaries and transfer functions. See [`StreamFacts::header_colours`].
@@ -4148,24 +4155,28 @@ fn codec_of_sample_entry(kind: [u8; 4]) -> codec::Id {
     }
 }
 
-/// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut
-/// gives nothing and keeps the fault FFmpeg finds while decoding.
-fn read_mp4_boxes<T>(
-    result: std::io::Result<T>,
-    stated: &Statement,
-) -> Result<Option<T>, OpenFault> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(_) if matches!(stated, Statement::Short(_)) => Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            Err(OpenFault::Stopped(Fault {
-                message: error.to_string(),
-                byte: None,
-                cause: FaultCause::NotRead,
-            }))
+/// What seizurecheck's reading of the MP4 boxes gave. Boxes it cannot read stop the opening, also in
+/// a file that is cut: they can say when a picture is shown and in which colours, and a time range
+/// can end before the cut is reported. Why:
+/// `docs/adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md`.
+fn read_mp4_boxes<T>(result: std::io::Result<T>, stated: &Statement) -> Result<T, OpenFault> {
+    result.map_err(|error| {
+        if error.kind() != std::io::ErrorKind::InvalidData {
+            return error.into();
         }
-        Err(error) => Err(error.into()),
-    }
+        let found = error.to_string();
+        let (message, cause) = match stated {
+            // The box that shows the cut can be the one that cannot be read.
+            Statement::Short(cut) if *cut == found => (found, FaultCause::Damaged),
+            Statement::Short(cut) => (format!("{found}, and {cut}"), FaultCause::Damaged),
+            _ => (found, FaultCause::NotRead),
+        };
+        OpenFault::Stopped(Fault {
+            message,
+            byte: None,
+            cause,
+        })
+    })
 }
 
 /// What the container of the file at `path` states about the length of `stream`.

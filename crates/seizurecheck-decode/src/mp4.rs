@@ -4,7 +4,7 @@
 //! FFmpeg can derive from the fragments it sees. The movie-wide duration in `mehd` does not
 //! establish the length of the selected video track.
 //! Why: `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`. Without fragments, only an `mdat`
-//! box that does not fit shows a cut. Why:
+//! or `moof` box that does not fit shows a cut. Why:
 //! `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`.
 //!
 //! The edit list of the video track, which seizurecheck applies to the frames itself. Why:
@@ -19,6 +19,7 @@
 use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Range;
 
+use crate::file_bytes::position_of;
 use crate::icc::MOST_BYTES;
 use crate::jpeg2000;
 use crate::stated_length::Statement;
@@ -52,29 +53,26 @@ pub(crate) fn statement<R: Read + Seek>(
     }
 }
 
-/// What the `mdat` boxes after the movie box of a file without fragments state. A cut in the sound
-/// after the last picture leaves every picture of the index in the file, but the box no longer
-/// fits. Other bytes that are no box say nothing about a cut: some tools write their own
-/// data after the last box. Why:
+/// What the boxes after a movie box without an `mvex` box state. A cut in the sound after the last
+/// picture leaves every picture of the index in the file, but the `mdat` box no longer fits. Other
+/// bytes that are no box say nothing about a cut: some tools write their own data after the last
+/// box. Where there is a `moof` box all the same, the file counts as fragmented, because FFmpeg reads
+/// what `mvex` holds in other boxes too. Why:
 /// `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`.
 fn cut_media_data<R: Read + Seek>(
     file: &mut R,
     mut boxes: Range<u64>,
     length: u64,
 ) -> io::Result<Statement> {
+    let mut fragmented = false;
     loop {
         match BoxHeader::next(file, &mut boxes, length) {
-            Ok(Some(_)) => {}
+            Ok(Some(header)) => fragmented |= &header.kind == b"moof",
+            Ok(None) if fragmented => return Ok(Statement::Unstated),
             Ok(None) => return Ok(Statement::Unchecked),
-            // `boxes` still starts at the box that does not fit.
             Err(error) if error.kind() == ErrorKind::InvalidData => {
-                if boxes.end - boxes.start < 8 {
-                    return Ok(Statement::Unchecked);
-                }
-                file.seek(SeekFrom::Start(boxes.start + 4))?;
-                let mut kind = [0; 4];
-                file.read_exact(&mut kind)?;
-                return if &kind == b"mdat" {
+                let kind = kind_of_misfit(file, &boxes)?;
+                return if fragmented || matches!(kind.as_ref(), Some(b"mdat" | b"moof")) {
                     Err(error)
                 } else {
                     Ok(Statement::Unchecked)
@@ -83,6 +81,18 @@ fn cut_media_data<R: Read + Seek>(
             Err(error) => return Err(error),
         }
     }
+}
+
+/// The type of the box at the start of `bytes`, which [`BoxHeader::next`] found not to fit, or
+/// `None` when they are too few to hold one.
+fn kind_of_misfit<R: Read + Seek>(file: &mut R, bytes: &Range<u64>) -> io::Result<Option<[u8; 4]>> {
+    if bytes.end - bytes.start < 8 {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(bytes.start + 4))?;
+    let mut kind = [0; 4];
+    file.read_exact(&mut kind)?;
+    Ok(Some(kind))
 }
 
 struct BoxHeader {
@@ -243,20 +253,21 @@ type Entries = (bool, Vec<StoredEdit>);
 
 /// The edit list of the track whose `tkhd` box holds `track_id`, the number FFmpeg gives the
 /// stream as its `id`. `None` when the track has no edit list or one without an entry: FFmpeg
-/// then applies none either. `None` too when the file has no `moov` box or no such track: the
-/// stream is then an image item of a HEIF or AVIF file, which FFmpeg numbers by its item.
+/// then applies none either. A file without such a track in its `moov` box is an error: FFmpeg also
+/// reads a track that a wrong size leaves outside that box. The stream of a still HEIF or AVIF image
+/// has no track, because the `meta` box holds the picture, so `None` where the stream
+/// `can_be_an_image` and the file has that box. Why:
+/// `docs/adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md`.
 pub(crate) fn edit_list<R: Read + Seek>(
     file: &mut R,
     length: u64,
     track_id: u32,
+    can_be_an_image: bool,
 ) -> io::Result<Option<StoredEditList>> {
-    let mut top = 0..length;
-    let Some(movie) = find_box(file, &mut top, length, *b"moov")? else {
-        return Ok(None);
-    };
+    let movie = find_box(file, &mut (0..length), length, *b"moov")?;
     let mut movie_timescale = None;
     let mut found = None;
-    let mut boxes = movie.body();
+    let mut boxes = movie.map_or(0..0, |movie| movie.body());
     while let Some(header) = BoxHeader::next(file, &mut boxes, length)? {
         match &header.kind {
             b"mvhd" if movie_timescale.is_none() => {
@@ -283,7 +294,12 @@ pub(crate) fn edit_list<R: Read + Seek>(
         }
     }
     let Some((media_timescale, entries)) = found else {
-        return Ok(None);
+        if can_be_an_image && find_box(file, &mut (0..length), length, *b"meta")?.is_some() {
+            return Ok(None);
+        }
+        return Err(invalid(format!(
+            "FFmpeg reads the video from the track {track_id}, and the MP4 file has no moov box with that track"
+        )));
     };
     let Some((repeats, edits)) = entries else {
         return Ok(None);
@@ -423,38 +439,96 @@ fn after_two_times<R: Read + Seek>(file: &mut R, header: &BoxHeader) -> io::Resu
 /// offset it has read so far (`mov_read_trun` in `libavformat/mov.c`), with `ignore_editlist`
 /// too. Why: `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 ///
-/// In a file whose movie box holds no `mvex` box, bytes that are no box end the search, as they
-/// end FFmpeg's (`mov_read_default`). [`statement`] tells whether such a file is cut.
+/// Top-level bytes that are no box end FFmpeg's search (`mov_read_default`). It can still read a
+/// fragment there, so every `moof` box after them counts too, and one that cannot be read is an
+/// error. FFmpeg reads no sample of a fragment without a `trex` box, so in a file without one the
+/// search ends there. [`statement`] tells whether the file is cut. Why:
+/// `docs/adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md`.
 pub(crate) fn negative_composition_offset<R: Read + Seek>(
     file: &mut R,
     length: u64,
     track_id: u32,
 ) -> io::Result<bool> {
     let mut top = 0..length;
-    let fragmented = match find_box(file, &mut top, length, *b"moov")? {
-        Some(movie) => find_box(file, &mut movie.body(), length, *b"mvex")?.is_some(),
-        None => false,
-    };
-    let mut top = 0..length;
     loop {
         let fragment = match find_box(file, &mut top, length, *b"moof") {
             Ok(Some(fragment)) => fragment,
             Ok(None) => break,
-            Err(error) if !fragmented && error.kind() == ErrorKind::InvalidData => break,
+            Err(error) if error.kind() == ErrorKind::InvalidData => {
+                // `top` still starts at the box that does not fit.
+                return Ok(reads_fragments(file, &top, length)?
+                    && negative_offset_after_damage(file, top, length, track_id)?);
+            }
             Err(error) => return Err(error),
         };
-        let mut fragment_boxes = fragment.body();
-        while let Some(track) = find_box(file, &mut fragment_boxes, length, *b"traf")? {
-            let header = find_box(file, &mut track.body(), length, *b"tfhd")?
-                .ok_or_else(|| invalid("an MP4 traf box has no tfhd box".to_owned()))?;
-            if u32::from_be_bytes(read_at(file, &header, 4)?) != track_id {
-                continue;
-            }
-            let mut runs = track.body();
-            while let Some(run) = find_box(file, &mut runs, length, *b"trun")? {
-                if run_has_negative_offset(file, &run)? {
-                    return Ok(true);
-                }
+        if fragment_has_negative_offset(file, &fragment, length, track_id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the file holds a `trex` box outside the media data before `misfit`, or anywhere in
+/// `misfit`, which starts with the first top-level box that does not fit. FFmpeg reads a `trex` box
+/// wherever it finds it, also outside `mvex`.
+fn reads_fragments<R: Read + Seek>(
+    file: &mut R,
+    misfit: &Range<u64>,
+    length: u64,
+) -> io::Result<bool> {
+    let mut before = 0..misfit.start;
+    while let Some(header) = BoxHeader::next(file, &mut before, length)? {
+        if &header.kind != b"mdat" && position_of(file, header.body(), *b"trex")?.is_some() {
+            return Ok(true);
+        }
+        if &header.kind == b"trex" {
+            return Ok(true);
+        }
+    }
+    Ok(position_of(file, misfit.clone(), *b"trex")?.is_some())
+}
+
+/// Whether a fragment in `bytes`, which start with a box that does not fit, gives a sample of the
+/// track a negative composition offset. FFmpeg reads the `trun` boxes before the cut in a cut
+/// `moof` box, and an index of the fragments (`sidx`) takes it to those behind a box with a wrong
+/// size.
+fn negative_offset_after_damage<R: Read + Seek>(
+    file: &mut R,
+    bytes: Range<u64>,
+    length: u64,
+    track_id: u32,
+) -> io::Result<bool> {
+    // The size of a box comes before its type.
+    let mut types = bytes.start + 4..bytes.end;
+    while let Some(at) = position_of(file, types.clone(), *b"moof")? {
+        types.start = at + 4;
+        if let Some(fragment) = BoxHeader::next(file, &mut (at - 4..length), length)?
+            && fragment_has_negative_offset(file, &fragment, length, track_id)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a `moof` box gives a sample of the track a negative composition offset.
+fn fragment_has_negative_offset<R: Read + Seek>(
+    file: &mut R,
+    fragment: &BoxHeader,
+    length: u64,
+    track_id: u32,
+) -> io::Result<bool> {
+    let mut fragment_boxes = fragment.body();
+    while let Some(track) = find_box(file, &mut fragment_boxes, length, *b"traf")? {
+        let header = find_box(file, &mut track.body(), length, *b"tfhd")?
+            .ok_or_else(|| invalid("an MP4 traf box has no tfhd box".to_owned()))?;
+        if u32::from_be_bytes(read_at(file, &header, 4)?) != track_id {
+            continue;
+        }
+        let mut runs = track.body();
+        while let Some(run) = find_box(file, &mut runs, length, *b"trun")? {
+            if run_has_negative_offset(file, &run)? {
+                return Ok(true);
             }
         }
     }
@@ -1676,7 +1750,7 @@ mod tests {
     }
 
     fn read(file: &[u8], track_id: u32) -> io::Result<Option<StoredEditList>> {
-        edit_list(&mut Cursor::new(file), file.len() as u64, track_id)
+        edit_list(&mut Cursor::new(file), file.len() as u64, track_id, false)
     }
 
     #[test]
@@ -1772,11 +1846,32 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_without_a_track_has_no_edit_list() {
-        // A still HEIF or AVIF image stores its picture as an item, without a moov box.
-        let still = [boxed(*b"ftyp", b"avif"), boxed(*b"meta", &[0; 4])].concat();
-        assert_eq!(read(&still, 1).unwrap(), None);
-        assert_eq!(read(&movie(&[track(2, 1000, &[])]), 1).unwrap(), None);
+    fn a_track_outside_the_moov_box_is_an_error() {
+        let track = track(1, 1000, &[]);
+        for file in [
+            [movie(&[]), track.clone()].concat(),
+            boxed(*b"udta", &movie(&[track])),
+        ] {
+            assert!(read(&file, 1).is_err_and(|error| error.kind() == io::ErrorKind::InvalidData));
+        }
+    }
+
+    #[test]
+    fn only_a_stream_like_an_image_in_a_file_with_a_meta_box_needs_no_track() {
+        let read =
+            |file: &[u8], image| edit_list(&mut Cursor::new(file), file.len() as u64, 1, image);
+        let meta = boxed(*b"meta", &[0; 4]);
+        let still = [boxed(*b"ftyp", b"avif"), meta.clone()].concat();
+        assert_eq!(read(&still, true).unwrap(), None);
+        assert!(read(&still, false).is_err());
+        assert!(read(&movie(&[]), true).is_err());
+        // A video of one picture per second looks like an image, and its edit list counts.
+        let list = boxed(
+            *b"elst",
+            &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &[0; 12]].concat(),
+        );
+        let listed = movie(&[track(1, 1, &[list])]);
+        assert!(read(&[listed, meta].concat(), true).unwrap().is_some());
     }
 
     /// A fragment of the track `id` with one `trun` box of the version and flags `flags`, which
@@ -1830,28 +1925,65 @@ mod tests {
     ];
 
     #[test]
-    fn a_malformed_top_level_box_ends_the_search_for_fragments_only_without_an_mvex_box() {
+    fn a_malformed_top_level_box_ends_the_search_for_fragments_without_a_trex_box() {
         let below = fragment(1, 0x0000_0800, 1, &[0xffff_f000]);
         let above = fragment(1, 0x0000_0800, 1, &[3600]);
         for bytes in NO_BOXES {
             let after = |file: &[u8]| [file, &above, bytes].concat();
             let plain = movie(&[]);
             assert!(!negative(&after(&plain), 1).unwrap(), "{bytes:?}");
+            // FFmpeg reads no sample of a fragment behind them.
+            assert!(
+                !negative(&[&after(&plain)[..], &below].concat(), 1).unwrap(),
+                "{bytes:?}"
+            );
             // A fragment before the bytes still counts.
             assert!(
                 negative(&after(&[plain, below.clone()].concat()), 1).unwrap(),
-                "{bytes:?}"
-            );
-            let fragmented = movie(&[boxed(*b"mvex", &[])]);
-            assert!(
-                negative(&after(&fragmented), 1)
-                    .is_err_and(|error| error.kind() == io::ErrorKind::InvalidData),
                 "{bytes:?}"
             );
         }
         // Damage inside a fragment does not end the search.
         let short = fragment(1, 0x0000_0900, 1, &[3600]);
         assert!(negative(&[movie(&[]), short].concat(), 1).is_err());
+    }
+
+    #[test]
+    fn a_fragment_behind_a_malformed_box_of_a_fragmented_file_counts() {
+        let below = fragment(1, 0x0000_0800, 1, &[0xffff_f000]);
+        let above = fragment(1, 0x0000_0800, 1, &[3600]);
+        let extends = boxed(*b"trex", &[0; 24]);
+        let start = [movie(&[boxed(*b"mvex", &extends)]), above.clone()].concat();
+        let behind = |bytes: &[u8], rest: &[u8]| negative(&[&start, bytes, rest].concat(), 1);
+        // FFmpeg reads the trex box in other places too.
+        for start in [
+            movie(&[boxed(*b"udta", &extends)]),
+            [movie(&[]), extends.clone()].concat(),
+            [&movie(&[])[..], b"\x10\x00\x00\x00udta", &extends].concat(),
+            [&movie(&[])[..], b"\x00\x00\x00\x04mdat", &extends].concat(),
+        ] {
+            let file = [&start, NO_BOXES[1], &below].concat();
+            assert!(negative(&file, 1).unwrap(), "{start:?}");
+        }
+        for bytes in [
+            NO_BOXES[1],
+            b"\x10\x00\x00\x00mdat",
+            b"\x00\x00\x00\x04mdat",
+        ] {
+            assert!(!behind(bytes, &[]).unwrap(), "{bytes:?}");
+            assert!(!behind(bytes, &above).unwrap(), "{bytes:?}");
+            assert!(behind(bytes, &below).unwrap(), "{bytes:?}");
+            // After a fragment without such an offset, and past the bytes read at once.
+            let far = [&above[..], &vec![0; 1 << 16], &below].concat();
+            assert!(behind(bytes, &far).unwrap(), "{bytes:?}");
+        }
+        // FFmpeg reads the `trun` boxes before the cut in a cut fragment.
+        for cut in [&below[..below.len() - 1], NO_BOXES[3]] {
+            assert!(
+                behind(cut, &[]).is_err_and(|error| error.kind() == io::ErrorKind::InvalidData),
+                "{cut:?}"
+            );
+        }
     }
 
     #[test]
@@ -1862,10 +1994,21 @@ mod tests {
         };
         let movie = movie(&[]);
         let media = boxed(*b"mdat", &[1; 12]);
-        for bytes in [NO_BOXES[0], NO_BOXES[1], NO_BOXES[3]] {
+        let fragment = fragment(1, 0x0000_0800, 1, &[3600]);
+        for bytes in &NO_BOXES[..2] {
             assert_eq!(stated(&[&movie, &media, bytes]), Statement::Unchecked);
             assert_eq!(stated(&[&media, &movie, bytes]), Statement::Unchecked);
+            // With a fragment, the file is a fragmented one whatever the movie box says.
+            assert!(matches!(
+                stated(&[&movie, &fragment, &media, bytes]),
+                Statement::Short(_)
+            ));
         }
+        assert_eq!(stated(&[&movie, &fragment, &media]), Statement::Unstated);
+        assert!(matches!(
+            stated(&[&movie, NO_BOXES[3]]),
+            Statement::Short(_)
+        ));
         assert_eq!(stated(&[&movie, &media]), Statement::Unchecked);
         // A size of zero runs to the end of the file.
         assert_eq!(

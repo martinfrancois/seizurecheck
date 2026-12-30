@@ -74,6 +74,12 @@ const FROM_HALFWAY_THROUGH_FRAME_0: [(i64, bool); 18] = [
     (660_000, false),
 ];
 
+/// Where the two cut files end.
+const CUT: &str =
+    "the MP4 mdat box at byte 2826 states a size of 24612 bytes, and only 24512 bytes fit";
+const FRAGMENTED_CUT: &str =
+    "the MP4 mdat box at byte 12593 states a size of 15047 bytes, and only 14947 bytes fit";
+
 #[test]
 fn a_frame_an_edit_starts_inside_is_shown_for_the_rest_of_its_time() {
     // FFmpeg's reader leaves out frame 0 and starts with frame 1, a black one, at 0. The edit
@@ -127,6 +133,96 @@ fn bytes_after_the_last_box_of_a_fragmented_file_are_damage() {
     assert_eq!(
         message,
         "the MP4 box at byte 2146 states a size of 2003986804 bytes, and only 27 bytes fit"
+    );
+}
+
+/// Both files are cut in the sound after their last picture, frame 49. Their edit list starts at frame
+/// 25, a white one, 1 s into the media. The frames before the cut keep the times of the list.
+#[test]
+fn a_cut_file_whose_edit_list_can_be_read_gives_the_frames_the_list_shows() {
+    for (name, cut) in [
+        ("damaged-cut-with-a-late-edit-list.mp4", CUT),
+        (
+            "damaged-fragmented-cut-with-a-late-edit-list.mp4",
+            FRAGMENTED_CUT,
+        ),
+    ] {
+        let mut video = VideoFile::open_with(fixture(name), &once())
+            .unwrap_or_else(|error| panic!("{name} does not open: {error}"));
+        let frames: Vec<_> = video
+            .by_ref()
+            .take(17)
+            .map(|frame| {
+                let frame = frame.unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+                (microseconds(frame.timestamp()), white(frame.pixels()))
+            })
+            .collect();
+        let expected: Vec<_> = (0..17).map(|n| (40_000 * n, n % 2 == 0)).collect();
+        assert_eq!(frames, expected, "{name}");
+        let error = video.find_map(Result::err);
+        let Some(DecodeError::Damaged { message, .. }) = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(message, cut, "{name}");
+    }
+}
+
+/// Without the list, the frames would have the times of the media, in which the flashing comes 1 s
+/// later. Why: `docs/adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md`.
+#[test]
+fn a_cut_file_whose_edit_list_cannot_be_read_does_not_open() {
+    for (name, cut) in [
+        (
+            "damaged-cut-with-an-edit-list-stating-2-edits-and-holding-1.mp4",
+            CUT,
+        ),
+        (
+            "damaged-fragmented-cut-with-an-edit-list-stating-2-edits-and-holding-1.mp4",
+            FRAGMENTED_CUT,
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(frames, 0, "{name}");
+        assert_eq!(
+            message,
+            format!("an MP4 elst box states 2 edits and holds 12 bytes for them, and {cut}"),
+            "{name}"
+        );
+    }
+}
+
+/// FFmpeg reads the track all the same, and its edit list decides when the flashing is shown.
+#[test]
+fn a_file_whose_track_lies_outside_its_movie_box_does_not_open() {
+    const MISSING: &str = "FFmpeg reads the video from the track 1, and the MP4 file has no moov box \
+                           with that track";
+
+    assert_eq!(
+        not_read("track-outside-the-movie-box-with-a-late-edit-list.mp4"),
+        MISSING
+    );
+    let (frames, error) = error_of("damaged-cut-with-the-track-outside-the-movie-box.mp4");
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!((frames, message), (0, format!("{MISSING}, and {CUT}")));
+}
+
+/// FFmpeg reads the composition offsets before such a cut when it opens the file, and a negative one moves
+/// the times of all frames. This file is cut before them.
+#[test]
+fn a_file_with_an_edit_list_that_is_cut_in_a_fragment_header_does_not_open() {
+    let (frames, error) = error_of("damaged-cut-in-a-fragment-header-with-an-edit-list.mp4");
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(frames, 0);
+    assert_eq!(
+        message,
+        "the MP4 moof box at byte 1833 states a size of 176 bytes, and only 28 bytes fit"
     );
 }
 

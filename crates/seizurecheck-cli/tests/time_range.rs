@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, fixture, json, labelled_values, row_of, rule_set,
-    scratch, seizurecheck, stderr, stdout, write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, assert_refused, fixture, json, labelled_values,
+    row_of, rule_set, scratch, seizurecheck, stderr, stdout, write_apng,
 };
 
 /// Frames per second of the test video.
@@ -554,5 +554,49 @@ fn damage_after_the_time_range_gets_the_same_verdict_in_every_run() {
         let again = check();
         assert_eq!(again.status.code(), Some(1), "{}", stderr(&again));
         assert_eq!(stdout(&again), stdout(&first));
+    }
+}
+
+/// The files are cut in the sound after their last picture. The flashing is shown from 0 s to 0.68 s,
+/// which only the edit list tells: without it, the first 0.6 s are grey. See
+/// <https://github.com/martinfrancois/seizurecheck/issues/1246>.
+#[test]
+fn a_time_range_before_a_cut_gets_a_verdict_only_with_an_edit_list_that_can_be_read() {
+    for name in ["cut", "fragmented-cut"] {
+        let check = |edit_list: &str, options: &[&str]| {
+            let video = fixture(&format!("damaged-{name}-with-{edit_list}.mp4"));
+            let mut arguments: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
+            arguments.push(video.as_os_str());
+            seizurecheck(arguments)
+        };
+        let readable = "a-late-edit-list";
+        let unreadable = "an-edit-list-stating-2-edits-and-holding-1";
+
+        let range = check(readable, &["--to", "0.6"]);
+        assert_eq!(range.status.code(), Some(1), "{name}: {}", stderr(&range));
+        assert_refused(&check(readable, &[]));
+        for options in [&["--to", "0.6"][..], &[]] {
+            let refused = check(unreadable, options);
+            assert_refused(&refused);
+            for reason in ["states 2 edits and holds 12 bytes", "bytes fit"] {
+                assert!(
+                    stderr(&refused).contains(reason),
+                    "{name}: {}",
+                    stderr(&refused)
+                );
+            }
+        }
+    }
+    // Nor does one whose edit list lies outside the movie box.
+    for name in [
+        "damaged-cut-with-the-track-outside-the-movie-box.mp4",
+        "track-outside-the-movie-box-with-a-late-edit-list.mp4",
+    ] {
+        let video = fixture(name);
+        assert_refused(&seizurecheck([
+            OsStr::new("--to"),
+            OsStr::new("0.6"),
+            video.as_os_str(),
+        ]));
     }
 }

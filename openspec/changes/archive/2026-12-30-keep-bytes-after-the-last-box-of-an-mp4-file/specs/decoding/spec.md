@@ -4,9 +4,9 @@
 
 ### Requirement: Bytes after the last box of an MP4 file without fragments
 
-Where the movie box of an MP4 or MOV file holds no Movie Extends Box, bytes after its last box that form no box SHALL
-change neither the frames nor their times, with an edit list or without one. A fragment before such bytes SHALL still be
-searched for a negative composition offset. Why:
+Where the movie box of an MP4 or MOV file holds no Movie Extends Box and no Movie Fragment Box follows it, bytes after
+the last box that form no box SHALL change neither the frames nor their times, with an edit list or without one. A file
+with a Movie Fragment Box after its movie box SHALL count as fragmented. Why:
 `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`.
 
 #### Scenario: Zero bytes or text after the last box

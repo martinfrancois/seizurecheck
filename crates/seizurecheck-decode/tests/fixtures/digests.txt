@@ -152,6 +152,7 @@ refused  damaged-cut-at-a-frame-boundary.ivf
 refused  damaged-cut-at-a-frame-boundary.nut
 refused  damaged-cut-at-a-frame-boundary.ogv
 refused  damaged-cut-before-the-last-picture-without-an-edit-list.mp4
+refused  damaged-cut-in-a-fragment-header-with-an-edit-list.mp4
 refused  damaged-cut-in-the-last-picture-without-an-edit-list.mp4
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
@@ -161,6 +162,9 @@ refused  damaged-cut-inside-a-chunk-header.avi
 refused  damaged-cut-inside-a-key.mxf
 refused  damaged-cut-inside-a-packet.avi
 refused  damaged-cut-inside-a-packet.mxf
+refused  damaged-cut-with-a-late-edit-list.mp4
+refused  damaged-cut-with-an-edit-list-stating-2-edits-and-holding-1.mp4
+refused  damaged-cut-with-the-track-outside-the-movie-box.mp4
 refused  damaged-data-apng.apng
 refused  damaged-data-av1.ivf
 refused  damaged-data-ffv1-at-frame-21.mkv
@@ -191,6 +195,8 @@ refused  damaged-fill-item-with-the-length-byte-89.mxf
 refused  damaged-flvmux-cut-at-a-frame-boundary.flv
 refused  damaged-flvmux-same-length-final-tag.flv
 refused  damaged-fragmented-cut-in-audio.mp4
+refused  damaged-fragmented-cut-with-a-late-edit-list.mp4
+refused  damaged-fragmented-cut-with-an-edit-list-stating-2-edits-and-holding-1.mp4
 refused  damaged-fragmented-large-mdat.mp4
 refused  damaged-fragmented-large-moov.mp4
 refused  damaged-fragmented-large-mvex.mp4
@@ -889,6 +895,7 @@ refused  times-out-of-order.mp4
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-repeat-at-a-key-frame.mp4
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-back-after-key-frames.mp4
 refused  times-step-back-at-a-join.mkv
+refused  track-outside-the-movie-box-with-a-late-edit-list.mp4
 13e4e9b6c82b03cada9c24665d8bf9d13177575fb805e7a3aebcc753fb1ef691  transfer-message-twice.hevc
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264

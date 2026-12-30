@@ -214,6 +214,16 @@ The script works in three steps.
    `damaged-edit-list-in-a-fragmented-file-with-text-after-the-last-box.mp4` is the one in fragments
    with that line. The four `damaged-cut-` files that name an edit list are `fragmented.mp4` without
    fragments and with its movie box first, cut before or in its last picture or in the sound after it.
+   `damaged-cut-in-a-fragment-header-with-an-edit-list.mp4` is `edit-list-in-a-fragmented-file.mp4`
+   cut in the `moof` box of its second fragment, before what the box holds on the video.
+   The files whose names end in `with-a-late-edit-list.mp4` or
+   `with-an-edit-list-stating-2-edits-and-holding-1.mp4` come from one video of 2 s that is grey but
+   for 17 frames from 1 s on, which switch between white and black, and an edit list that starts at
+   1 s. All four are cut in the sound after the last picture, with and without fragments and each with
+   its edit list box whole or stating one edit too many. In
+   `track-outside-the-movie-box-with-a-late-edit-list.mp4`, which is not cut, and
+   `damaged-cut-with-the-track-outside-the-movie-box.mp4`, which is, the `moov` box states only the
+   size of its header.
    The four `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
    after its first group of pictures, after a picture in the middle of its second, before the
    last packet of its last group or at its end, which MPEG-1 allows, and all five pin one

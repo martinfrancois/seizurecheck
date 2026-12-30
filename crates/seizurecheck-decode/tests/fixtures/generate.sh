@@ -1956,14 +1956,14 @@ bytes_of_hex_pairs() {
   escaped=$(printf '\\x%s' $1)
   printf '%b' "$escaped"
 }
-# Copies an MP4 file with one edit list and writes its entries, which keep their number and
+# Copies an MP4 file and writes the entries of its first edit list, which keep their number and
 # version 0: per entry the duration in ticks of the movie (1/1,000 s), the media time in ticks
 # of the media and the rate, as hexadecimal pairs. Arguments: source, name of the copy, bytes.
 edited() {
   log "$2"
   cp "$1" "$media/$2"
   local list
-  list=$(offsets_of "$1" "65 6c 73 74")
+  list=$(offsets_of "$1" "65 6c 73 74" | sed -n 1p)
   # The entries follow the box type, the version, the flags and the number of entries.
   bytes_of_hex_pairs "$3" | dd of="$media/$2" bs=1 seek=$((list + 12)) conv=notrunc status=none
 }
@@ -2041,7 +2041,7 @@ written_over damaged-sample-table-sizes-26-stated-25-held.mp4 \
 # ticks after the start of frame 0. The fragments address their data from their own moof box, so
 # only the sizes of moov and trak grow, by the 36 bytes of edts. The random access index at the
 # end stores the offsets of the fragments in the file and is left out. Arguments: the fragmented
-# file, name of the copy.
+# file, name of the copy, ticks from the start of frame 0 where they are not 1,800.
 with_an_edit_list() {
   log "$2"
   local movie track track_header after_header index first_shown movie_size track_size edit_start
@@ -2056,7 +2056,7 @@ with_an_edit_list() {
   )
   movie_size=$(($(big_endian_number_at "$1" "$movie") + 36))
   track_size=$(($(big_endian_number_at "$1" "$track") + 36))
-  edit_start=$((first_shown + 1800))
+  edit_start=$((first_shown + ${3:-1800}))
   {
     bytes_of "$1" 0 "$movie"
     bytes_of_hex_pairs "$(bytes_of_number "$movie_size")"
@@ -2119,6 +2119,62 @@ for edits in with without; do
     truncated "$uncut" $((offset + size / 2)) \
       damaged-cut-in-the-last-picture-without-an-edit-list.mp4
   fi
+done
+# The fragmented file with an edit list above, cut in the moof box of its second fragment, 4 bytes
+# into the traf box of the video. FFmpeg opens it. It refuses a file cut inside a trun box, and
+# after that box the pictures of the fragment lie past the end of the file.
+in_fragments="$media/edit-list-in-a-fragmented-file.mp4"
+truncated "$in_fragments" "$(offsets_of "$in_fragments" "74 72 61 66" | tail -n 1)" \
+  damaged-cut-in-a-fragment-header-with-an-edit-list.mp4
+# Cut files whose edit list decides which pictures a time range holds: 1 s of grey, then 17 frames
+# that switch between white and black, then grey up to 2 s, with sound up to 2.6 s. The edit list
+# starts 1 s in, so the flashing is shown from 0 s, and without the list from 1 s. The cut is in the
+# sound after the last picture. In a second copy of each file the edit list box states 2 edits and
+# holds 1.
+late_edit="$scratch/late-edit.mp4"
+log "${late_edit##*/}"
+ff -f lavfi -i "color=gray:s=64x64:r=25:d=2" -f lavfi -i "sine=r=48000:d=2.6" -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -pix_fmt yuv420p \
+  -vf "geq=lum='if(between(N\\,25\\,41)\\,if(mod(N\\,2)\\,235\\,16)\\,126)':cb=128:cr=128" \
+  -c:v libx264 -preset medium -crf 20 -bf 2 -g 25 -c:a aac -movflags +faststart \
+  -video_track_timescale 90000 "$late_edit"
+ff -i "$late_edit" -c copy -movflags +frag_keyframe+empty_moov+default_base_moof \
+  -map_metadata -1 -fflags +bitexact "$scratch/late-edit-fragments.mp4"
+# FFmpeg's edit starts at frame 0, 7,200 ticks into the media. This one starts at frame 25.
+media="$scratch" edited "$late_edit" whole-cut-with-a-late-edit-list.mp4 \
+  "00 00 03 e8 00 01 7b b0 00 01 00 00"
+media="$scratch" with_an_edit_list "$scratch/late-edit-fragments.mp4" \
+  whole-fragmented-cut-with-a-late-edit-list.mp4 90000
+# FFmpeg leaves out the 25 packets before the edit, but in a fragmented file it applies no edit list.
+for name in cut fragmented-cut; do
+  whole="$scratch/whole-$name-with-a-late-edit-list.mp4"
+  last_packet=49
+  if [ "$name" = cut ]; then last_packet=24; fi
+  packet "$whole" "$last_packet"
+  whole_size=$(stat -c %s "$whole")
+  if [ "$((whole_size - 100))" -le "$((offset + size))" ]; then
+    log "${whole##*/} holds too little sound after its last picture"
+    exit 1
+  fi
+  truncated "$whole" $((whole_size - 100)) "damaged-$name-with-a-late-edit-list.mp4"
+  unreadable="damaged-$name-with-an-edit-list-stating-2-edits-and-holding-1.mp4"
+  log "$unreadable"
+  cp "$media/damaged-$name-with-a-late-edit-list.mp4" "$media/$unreadable"
+  written_over "$unreadable" \
+    $(($(offsets_of "$media/$unreadable" "65 6c 73 74" | sed -n 1p) + 8)) '\x00\x00\x00\x02'
+done
+# The movie box of two copies states 8 bytes, the size of its header, so the track lies outside it. FFmpeg
+# still reads the track.
+log track-outside-the-movie-box-with-a-late-edit-list.mp4
+cp "$scratch/whole-cut-with-a-late-edit-list.mp4" \
+  "$media/track-outside-the-movie-box-with-a-late-edit-list.mp4"
+log damaged-cut-with-the-track-outside-the-movie-box.mp4
+cp "$media/damaged-cut-with-a-late-edit-list.mp4" \
+  "$media/damaged-cut-with-the-track-outside-the-movie-box.mp4"
+for name in track-outside-the-movie-box-with-a-late-edit-list.mp4 \
+  damaged-cut-with-the-track-outside-the-movie-box.mp4; do
+  written_over "$name" $(($(offsets_of "$media/$name" "6d 6f 6f 76" | sed -n 1p) - 4)) \
+    '\x00\x00\x00\x08'
 done
 # Two frames that nothing depends on swap their times, so the decoder shows them out of the
 # order their times give.

@@ -244,12 +244,12 @@ fn fragmented_mp4_with_a_broken_box_size_is_damaged() {
         ),
         (
             "damaged-fragmented-large-moov.mp4",
-            7,
+            0,
             "the MP4 moov box at byte 28 states a size of 7042 bytes, and only 6914 bytes fit",
         ),
         (
             "damaged-fragmented-large-mvex.mp4",
-            7,
+            0,
             "the MP4 mvex box at byte 1070 states a size of 6942 bytes, and only 133 bytes fit",
         ),
         (
