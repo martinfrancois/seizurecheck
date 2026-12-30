@@ -8,7 +8,7 @@
 use seizurecheck_core::frame::{Pixels, Timestamp};
 use seizurecheck_decode::{DecodeError, VideoFile};
 
-use crate::{ending, fixture, not_read, once};
+use crate::{ending, error_of, fixture, not_read, once};
 
 /// A time in microseconds, which every time of the fixtures is a whole number of.
 fn microseconds(timestamp: Timestamp) -> i64 {
@@ -101,6 +101,33 @@ fn a_fragmented_file_follows_its_edit_list_too() {
     let (frames, end) = shown("edit-list-in-a-fragmented-file.mp4");
     assert_eq!(frames, FROM_HALFWAY_THROUGH_FRAME_0);
     assert_eq!(end, 700_000);
+}
+
+/// Why: `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`.
+#[test]
+fn bytes_after_the_last_box_of_a_file_without_fragments_change_nothing() {
+    for name in [
+        "edit-list-with-zero-bytes-after-the-last-box.mp4",
+        "edit-list-with-text-after-the-last-box.mp4",
+    ] {
+        let (frames, end) = shown(name);
+        assert_eq!(frames, FROM_HALFWAY_THROUGH_FRAME_0, "{name}");
+        assert_eq!(end, 690_000, "{name}");
+    }
+}
+
+#[test]
+fn bytes_after_the_last_box_of_a_fragmented_file_are_damage() {
+    let (frames, error) =
+        error_of("damaged-edit-list-in-a-fragmented-file-with-text-after-the-last-box.mp4");
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(frames, 17);
+    assert_eq!(
+        message,
+        "the MP4 box at byte 2146 states a size of 2003986804 bytes, and only 27 bytes fit"
+    );
 }
 
 #[test]

@@ -151,8 +151,12 @@ refused  damaged-cut-at-a-frame-boundary.flv
 refused  damaged-cut-at-a-frame-boundary.ivf
 refused  damaged-cut-at-a-frame-boundary.nut
 refused  damaged-cut-at-a-frame-boundary.ogv
+refused  damaged-cut-before-the-last-picture-without-an-edit-list.mp4
+refused  damaged-cut-in-the-last-picture-without-an-edit-list.mp4
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
+refused  damaged-cut-in-the-sound-with-an-edit-list.mp4
+refused  damaged-cut-in-the-sound-without-an-edit-list.mp4
 refused  damaged-cut-inside-a-chunk-header.avi
 refused  damaged-cut-inside-a-key.mxf
 refused  damaged-cut-inside-a-packet.avi
@@ -171,6 +175,7 @@ refused  damaged-dual-prime-in-a-b-picture-backward.m2v
 refused  damaged-dual-prime-in-a-b-picture-both.m2v
 refused  damaged-dual-prime-in-a-b-picture-forward.m2v
 refused  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4
+refused  damaged-edit-list-in-a-fragmented-file-with-text-after-the-last-box.mp4
 refused  damaged-empty-packet.nut
 refused  damaged-empty.mp4
 refused  damaged-ffmpeg-same-length-final-tag.flv
@@ -335,6 +340,8 @@ refused  edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
 750e4a56ed553cecf78fa2ac155bec237315a879cc22a0cb514bca5ea783dbf4  edit-list-in-a-fragmented-file.mp4
 750e4a56ed553cecf78fa2ac155bec237315a879cc22a0cb514bca5ea783dbf4  edit-list-starting-and-ending-inside-a-frame.mp4
 refused  edit-list-with-a-second-edit-starting-inside-a-frame.mp4
+750e4a56ed553cecf78fa2ac155bec237315a879cc22a0cb514bca5ea783dbf4  edit-list-with-text-after-the-last-box.mp4
+750e4a56ed553cecf78fa2ac155bec237315a879cc22a0cb514bca5ea783dbf4  edit-list-with-zero-bytes-after-the-last-box.mp4
 2eff36d4a107ff038234839be6ff38c0931fd7bc9d25e0aafa797151c1fc14e6  ffv1-420-16.mkv
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  ffv1-420-8-bt601-525.mkv
 d27f36c9b003c18b5628744a420f2665e4a82c65de0eda68dad9d7b81b0f402d  ffv1-420-8-bt601-625.mkv

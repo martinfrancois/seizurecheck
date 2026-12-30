@@ -266,6 +266,28 @@ fn fragmented_mp4_with_a_broken_box_size_is_damaged() {
     }
 }
 
+/// The index still finds all 9 pictures, of which the decoder holds 2 when the reading ends. Why:
+/// `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`.
+#[test]
+fn an_mp4_file_cut_in_the_sound_after_its_last_picture_is_damaged() {
+    for (name, message) in [
+        (
+            "damaged-cut-in-the-sound-without-an-edit-list.mp4",
+            "the MP4 mdat box at byte 1533 states a size of 4845 bytes, and only 4493 bytes fit",
+        ),
+        (
+            "damaged-cut-in-the-sound-with-an-edit-list.mp4",
+            "the MP4 mdat box at byte 1617 states a size of 4845 bytes, and only 4493 bytes fit",
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message: found, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!((frames, found.as_str()), (7, message), "{name}");
+    }
+}
+
 /// No tool writes such a table, whether it times the pictures before the fragments of a
 /// fragmented file or those of the track it reads among two. Why the file is refused:
 /// `docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md`.

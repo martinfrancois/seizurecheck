@@ -276,11 +276,14 @@ fn opening_explains_missing_mp4_headers_and_an_unsupported_playlist() {
 #[test]
 fn a_file_cut_off_at_or_inside_a_frame_is_damaged() {
     // The index of an MP4 file knows where every frame is. A cut right before the last frame
-    // leaves a file that reads to its end without any other sign.
+    // leaves a file that reads to its end without any other sign. The first three files have an
+    // edit list.
     for name in [
         "damaged-truncated-before-last-frame.mp4",
         "damaged-truncated-in-last-frame.mp4",
         "damaged-truncated-in-first-frame.mp4",
+        "damaged-cut-before-the-last-picture-without-an-edit-list.mp4",
+        "damaged-cut-in-the-last-picture-without-an-edit-list.mp4",
     ] {
         let (decoded, error) = error_of(name);
         let length = fs::metadata(fixture(name)).unwrap().len();

@@ -2080,6 +2080,46 @@ ff -i "$edit_source" -c copy \
   -map_metadata -1 -fflags +bitexact "$negative_fragments"
 with_an_edit_list "$negative_fragments" \
   edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
+
+# --- Bytes after the last box of an MP4 file, and cuts inside its mdat box --------------------
+# The cases of docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md. Four zero
+# bytes are too few for a box header, and the first four letters of a text state a size far past
+# the end of the file.
+followed_by() {
+  log "$3"
+  { cat "$media/$1" && printf '%b' "$2"; } >"$media/$3"
+}
+followed_by edit-list-starting-and-ending-inside-a-frame.mp4 '\0\0\0\0' \
+  edit-list-with-zero-bytes-after-the-last-box.mp4
+followed_by edit-list-starting-and-ending-inside-a-frame.mp4 'written after the last box\n' \
+  edit-list-with-text-after-the-last-box.mp4
+followed_by edit-list-in-a-fragmented-file.mp4 'written after the last box\n' \
+  damaged-edit-list-in-a-fragmented-file-with-text-after-the-last-box.mp4
+# Copies whose index comes before the pictures and the sound, with FFmpeg's edit list and without
+# one. The damaged-truncated files above are cut at and inside a picture and have an edit list.
+# These are cut so too without one, and once in the sound after the last picture with and without.
+for edits in with without; do
+  log "cuts-$edits-an-edit-list"
+  uncut="$scratch/uncut-$edits-an-edit-list.mp4"
+  edit_options=()
+  if [ "$edits" = without ]; then edit_options=(-use_editlist 0); fi
+  ff -i "$fragmented" -c copy "${edit_options[@]}" -movflags +faststart -map_metadata -1 \
+    -fflags +bitexact "$uncut"
+  packet "$uncut" 8
+  sound=$((offset + size))
+  uncut_size=$(stat -c %s "$uncut")
+  if [ "$((uncut_size - sound))" -lt 100 ]; then
+    log "${uncut##*/} holds no sound after its last picture"
+    exit 1
+  fi
+  truncated "$uncut" $(((sound + uncut_size) / 2)) \
+    "damaged-cut-in-the-sound-$edits-an-edit-list.mp4"
+  if [ "$edits" = without ]; then
+    truncated "$uncut" "$offset" damaged-cut-before-the-last-picture-without-an-edit-list.mp4
+    truncated "$uncut" $((offset + size / 2)) \
+      damaged-cut-in-the-last-picture-without-an-edit-list.mp4
+  fi
+done
 # Two frames that nothing depends on swap their times, so the decoder shows them out of the
 # order their times give.
 retimed times-out-of-order.mp4 \

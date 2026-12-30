@@ -15,6 +15,7 @@
 //! - ASF: the data packets count of the File Properties Object.
 //! - Ogg: the end-of-stream flag on the last page of the video stream.
 //! - Fragmented MP4: the size of each top-level box.
+//! - MP4 without fragments: the size of each `mdat` box after the movie box.
 //! - MXF: the footer location stated by the header partition.
 //! - GIF: the trailer after the last block.
 //! - Animated PNG: the `IEND` chunk after the last frame.
@@ -27,6 +28,7 @@
 //! `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
 //! for GIF and animated PNG
 //! `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`,
+//! for MP4 without fragments `docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md`,
 //! and for animated WebP
 //! `docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md`.
 

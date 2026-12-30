@@ -198,7 +198,7 @@ The script works in three steps.
    `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
    `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
    that FFmpeg's `geq` filter turns black or white by frame number.
-   The five files whose names start with `edit-list-` come from one MP4 file of 18 frames with
+   Five of the files whose names start with `edit-list-` come from one MP4 file of 18 frames with
    B-frames, whose even frames before frame 8 are white and all others black, with edit list
    entries written over the ones FFmpeg wrote. `edit-list-starting-and-ending-inside-a-frame.mp4`
    has one edit from halfway through the first frame to three quarters through the last.
@@ -209,6 +209,11 @@ The script works in three steps.
    halfway through the first frame, and without its random access index.
    `edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4` is made the same way
    from fragments that FFmpeg's writer gives negative composition offsets.
+   `edit-list-with-zero-bytes-after-the-last-box.mp4` and `edit-list-with-text-after-the-last-box.mp4`
+   are the first of them with 4 zero bytes and a line of text after the last box, and
+   `damaged-edit-list-in-a-fragmented-file-with-text-after-the-last-box.mp4` is the one in fragments
+   with that line. The four `damaged-cut-` files that name an edit list are `fragmented.mp4` without
+   fragments and with its movie box first, cut before or in its last picture or in the sound after it.
    The four `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
    after its first group of pictures, after a picture in the middle of its second, before the
    last packet of its last group or at its end, which MPEG-1 allows, and all five pin one
