@@ -16848,6 +16848,58 @@ mod tests {
         }
     }
 
+    /// Light lines one pixel thick, each in the second row of a tile of two rows, and a flicker of
+    /// one code in those rows alone. The pattern check has to see the lines in the blocks beside the
+    /// flicker as well.
+    #[test]
+    fn all6_batches_see_thin_lines_beside_a_flicker_in_their_rows() {
+        let (width, height) = (192_usize, 96_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        let frames: Vec<Frame> = (0..50_usize)
+            .map(|idx| {
+                let pts = i64::try_from(idx).expect("pts fits");
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let luma = if row % 8 == 1 { 220 } else { 30 };
+                    let flickers = row % 2 == 1 && col % 64 == 0 && idx % 2 == 1;
+                    (luma - u8::from(flickers), 124, 132)
+                })
+            })
+            .collect();
+
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+        for result in &expected.results {
+            let reads_patterns = !matches!(
+                result.rule_set.id,
+                RuleSetId::Wcag2_3_1 | RuleSetId::Trace2024
+            );
+            let fails = result.verdict == Verdict::Fail;
+            assert_eq!(fails, reads_patterns, "{}", result.rule_set.short_name);
+        }
+
+        let mut parallel = in_all6_batches(format, &frames);
+        assert!(parallel.primary_mut().max_committed_all6_batch > 1);
+        for (first, last) in parallel.replay_stretches(None) {
+            for position in first..=last {
+                let index = usize::try_from(position).expect("small position");
+                parallel.replay(position, &frames[index]);
+            }
+        }
+        let got = parallel
+            .finish(None)
+            .expect("parallel finish")
+            .expect("parallel resolved");
+        for (got, expected) in got.results.iter().zip(&expected.results) {
+            assert_eq!(got.verdict, expected.verdict, "{}", got.rule_set.short_name);
+        }
+        assert_eq!(got, expected);
+    }
+
     /// `frames` under every rule set on 4 threads, before the replay.
     fn in_all6_batches(format: FrameFormat, frames: &[Frame]) -> ParallelAnalyzer {
         let mut analyzer = ParallelAnalyzer::new(

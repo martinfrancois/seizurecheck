@@ -2132,16 +2132,16 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                                 .copy_from_slice(&plqb_r[c_off + s_off..c_off + s_off + 16]);
                             let (plo_a, phi_a) = pba[b_off + sub];
                             let (plo_b, phi_b) = pbb[b_off + sub];
-                            if row_idx == 0 {
-                                let slot_a = &mut block_row_a[b_off + sub];
-                                slot_a.0 = slot_a.0.min(plo_a);
-                                slot_a.1 = slot_a.1.max(phi_a);
-                                max_a = max_a.max(phi_a);
-                                let slot_b = &mut block_row_b[b_off + sub];
-                                slot_b.0 = slot_b.0.min(plo_b);
-                                slot_b.1 = slot_b.1.max(phi_b);
-                                max_b = max_b.max(phi_b);
-                            }
+                            // Either row takes the ranges here. Where row 0 has no change in the
+                            // whole word but row 1 does, row 0 added only its own pixels.
+                            let slot_a = &mut block_row_a[b_off + sub];
+                            slot_a.0 = slot_a.0.min(plo_a);
+                            slot_a.1 = slot_a.1.max(phi_a);
+                            max_a = max_a.max(phi_a);
+                            let slot_b = &mut block_row_b[b_off + sub];
+                            slot_b.0 = slot_b.0.min(plo_b);
+                            slot_b.1 = slot_b.1.max(phi_b);
+                            max_b = max_b.max(phi_b);
                             if need_cut_a {
                                 update_cutoffs_16(
                                     &pla64[s_off..s_off + 16],
@@ -3647,6 +3647,113 @@ mod tests {
                     assert_eq!(lum_q, exp_lum_q);
                     assert_eq!(red_bits, exp_red_bits);
                     assert_eq!(blk, exp_blk);
+                }
+            }
+        }
+    }
+
+    /// A tile of two rows takes the block ranges of the previous frame for the pixels that neither
+    /// row changed, whichever row holds the changes beside them.
+    #[test]
+    fn a_tile_of_two_rows_keeps_the_block_ranges_of_both_rows() {
+        const WIDTH: usize = 64;
+        const LEN: usize = 2 * WIDTH;
+        const CUTOFFS: [u32; 1] = [80 * LUMINANCE_UNITS_PER_CD_M2];
+        let depth = BitDepth::new(8).expect("8-bit depth");
+        let photometer = |model| Photometer::new(model, depth, Range::Narrow, Primaries::Bt709);
+        let photometers = [
+            photometer(PhotometricModel::Bt1886),
+            photometer(PhotometricModel::OfcomTable),
+        ];
+        let dual = DualPhotoTables::new(&photometers[0], &photometers[1]).expect("dual tables");
+        let subset = photometers[1].red_is_subset_of(&photometers[0]);
+        let light = |photometer: &Photometer, codes: &[u8]| -> Vec<u32> {
+            codes
+                .iter()
+                .map(|&code| photometer.luminance_and_own_red([u16::from(code); 3]).0)
+                .collect()
+        };
+        let quantized = |light: &[u32]| {
+            let mut out = vec![0_i16; light.len()];
+            crate::pattern::quantize_row(light, &mut out);
+            out
+        };
+        let ranges = |light: &[u32]| -> Vec<(u32, u32)> {
+            (0..WIDTH / 16)
+                .map(|block| {
+                    let both = (0..2).flat_map(|row| &light[row * WIDTH + block * 16..][..16]);
+                    let (lo, hi) = (both.clone().min(), both.max());
+                    (*lo.expect("32 pixels"), *hi.expect("32 pixels"))
+                })
+                .collect()
+        };
+
+        // One dark and one light row, either way round. Each bit of `changed` is 16 pixels of a row.
+        for rows in [[60_u8, 200], [200, 60]] {
+            let before: Vec<u8> = (0..LEN).map(|at| rows[at / WIDTH]).collect();
+            let light_before = photometers.each_ref().map(|p| light(p, &before));
+            let quantized_before = light_before.each_ref().map(|l| quantized(l));
+            let ranges_before = light_before.each_ref().map(|l| ranges(l));
+            for changed in 0..256_usize {
+                let mut now = before.clone();
+                let mut masks = [0_u64; 2];
+                for at in (0..LEN).filter(|at| changed >> (at / 16) & 1 == 1) {
+                    now[at] = 120;
+                    masks[at / WIDTH] |= 1 << (at % WIDTH);
+                }
+                let expected = photometers.each_ref().map(|p| light(p, &now));
+
+                let [mut light_a, mut light_b] = [[0_u32; LEN]; 2];
+                let [mut quantized_a, mut quantized_b] = [[0_i16; LEN]; 2];
+                let [mut red_a, mut red_b] = [[0_u64; 2]; 2];
+                let [mut ranges_a, mut ranges_b] = [[(u32::MAX, 0_u32); WIDTH / 16]; 2];
+                let [mut least_a, mut least_b] = [[u32::MAX]; 2];
+                let measured = photometers[0]
+                    .measure_strip_dual_own_8_with_blocks_bits_soa(
+                        &photometers[1],
+                        &dual,
+                        subset,
+                        &now,
+                        &now,
+                        &now,
+                        WIDTH,
+                        &masks,
+                        &mut light_a,
+                        &mut quantized_a,
+                        &mut red_a,
+                        &mut ranges_a,
+                        Some(&ranges_before[0]),
+                        &light_before[0],
+                        Some(&quantized_before[0]),
+                        &[0; 2],
+                        false,
+                        &mut light_b,
+                        &mut quantized_b,
+                        &mut red_b,
+                        &mut ranges_b,
+                        Some(&ranges_before[1]),
+                        &light_before[1],
+                        Some(&quantized_before[1]),
+                        &[0; 2],
+                        false,
+                        &CUTOFFS,
+                        &mut least_a,
+                        &CUTOFFS,
+                        &mut least_b,
+                    )
+                    .expect("8-bit codes have fast tables");
+
+                let got = [
+                    (&light_a, ranges_a, measured[0].0, least_a),
+                    (&light_b, ranges_b, measured[1].0, least_b),
+                ];
+                for (expected, (light, got_ranges, highest, least)) in expected.iter().zip(got) {
+                    let case = format!("rows {rows:?}, changed {changed:#010b}");
+                    assert_eq!(light.as_slice(), expected, "{case}");
+                    assert_eq!(got_ranges.as_slice(), ranges(expected), "{case}");
+                    assert_eq!(Some(&highest), expected.iter().max(), "{case}");
+                    let above = expected.iter().filter(|&&value| value >= CUTOFFS[0]);
+                    assert_eq!(least[0], above.min().copied().unwrap_or(u32::MAX), "{case}");
                 }
             }
         }
