@@ -244,6 +244,23 @@ fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
     check_rested(false, Rest::Plain);
 }
 
+/// The second reading once took 10-bit and 12-bit stripes for nearly black ones when it looked for a
+/// frame without a pattern. It started in the middle of the rest, knew nothing of the first move and
+/// passed this clip.
+#[test]
+fn stripes_in_deep_colour_that_move_back_after_a_rest_fail_in_every_way() {
+    for bits in [8, 10, 12] {
+        let clip = stripes::deep_colour_that_rests(bits);
+        let compared = ways::compare(&clip.frames, &clip.ranges);
+        assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+        for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+            if rule_set.pattern.is_some() {
+                assert!(fails, "{}: {}", rule_set.short_name, clip.name);
+            }
+        }
+    }
+}
+
 /// Every way of analysis: each rule set alone and all six, on one thread and on several.
 fn check_rested(returns: bool, how: Rest) {
     let clip = Rested {

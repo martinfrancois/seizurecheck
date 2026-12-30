@@ -10,6 +10,22 @@ use crate::photometry::Photometer;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+/// Sets `out` to the luminance of row `y` of `frame`, in any bit depth and for every photometer.
+/// `row` holds one pixel per column. Its code values have 16 bits, because those of 10-bit and
+/// 12-bit video don't fit in a byte.
+fn witness_row(
+    frame: &Frame,
+    photometer: &Photometer,
+    y: usize,
+    row: &mut [[u16; 3]],
+    out: &mut [u32],
+) {
+    rgb_row_into(frame, y, row);
+    for (&rgb, light) in row.iter().zip(out) {
+        *light = photometer.luminance(rgb);
+    }
+}
+
 /// Single-threaded fused luminance + 16x16 `block_ranges` + `(min_l, max_l)` for use inside
 /// outer frame-parallel witness workers (zero nested Rayon barriers, zero heap allocs).
 pub(crate) fn witness_frame_with_blocks_serial(
@@ -60,8 +76,7 @@ pub(crate) fn witness_frame_with_blocks_serial(
         }
         return (f_lo, f_hi);
     }
-    codes.resize(width, [0_u8; 3]);
-    let mut red = vec![false; width];
+    let mut row = vec![[0_u16; 3]; width];
     for (by, (band_slice, brow)) in lum
         .chunks_mut(width * band_rows)
         .zip(block_ranges.chunks_mut(block_cols))
@@ -70,15 +85,7 @@ pub(crate) fn witness_frame_with_blocks_serial(
         brow.fill((u32::MAX, 0));
         let first_row = by * band_rows;
         for (dy, out) in band_slice.chunks_exact_mut(width).enumerate() {
-            rgb_row_into(frame, first_row + dy, codes);
-            if photometer
-                .measure_band_own_8(codes, out, &mut red)
-                .is_none()
-            {
-                for (&rgb, light) in codes.iter().zip(out.iter_mut()) {
-                    *light = photometer.luminance(rgb.map(u16::from));
-                }
-            }
+            witness_row(frame, photometer, first_row + dy, &mut row, out);
             for (bx, chunk) in out.chunks(band_rows).enumerate() {
                 let (mut lo, mut hi) = brow[bx];
                 for &v in chunk {
@@ -151,15 +158,9 @@ pub(crate) fn witness_frame_with_blocks(
             .fold((u32::MAX, 0_u32), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
     }
     bands.map(lum, |start, dst| {
-        let mut row = vec![[0u8; 3]; width];
-        let mut red = vec![false; width];
+        let mut row = vec![[0_u16; 3]; width];
         for (y, out) in (start / width..).zip(dst.chunks_exact_mut(width)) {
-            rgb_row_into(frame, y, &mut row);
-            if photometer.measure_band_own_8(&row, out, &mut red).is_none() {
-                for (&rgb, light) in row.iter().zip(out) {
-                    *light = photometer.luminance(rgb.map(u16::from));
-                }
-            }
+            witness_row(frame, photometer, y, &mut row, out);
         }
     });
     let mut f_lo = u32::MAX;
@@ -197,15 +198,9 @@ pub(crate) fn witness_frame(frame: &Frame, photometer: &Photometer, bands: &Band
         return lum;
     }
     bands.map(&mut lum, |start, dst| {
-        let mut row = vec![[0u8; 3]; width];
-        let mut red = vec![false; width];
+        let mut row = vec![[0_u16; 3]; width];
         for (y, out) in (start / width..).zip(dst.chunks_exact_mut(width)) {
-            rgb_row_into(frame, y, &mut row);
-            if photometer.measure_band_own_8(&row, out, &mut red).is_none() {
-                for (&rgb, light) in row.iter().zip(out) {
-                    *light = photometer.luminance(rgb.map(u16::from));
-                }
-            }
+            witness_row(frame, photometer, y, &mut row, out);
         }
     });
     lum
@@ -639,8 +634,17 @@ impl PatternDetector {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOTION_LOOKBACK, PatternDetector, Timeline};
-    use crate::frame::TimeBase;
+    use super::{
+        MOTION_LOOKBACK, PatternDetector, Timeline, witness_frame, witness_frame_with_blocks,
+        witness_frame_with_blocks_serial,
+    };
+    use crate::bands::{BAND_ROWS, Bands};
+    use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+    use crate::conversion::rgb_row_into;
+    use crate::frame::{
+        BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+    };
+    use crate::photometry::{Photometer, PhotometricModel};
     use crate::rule_set::Interval;
 
     const GAP: Interval = Interval::fraction(1, 2);
@@ -671,6 +675,89 @@ mod tests {
                 let fresh = (reference + 1..oldest)
                     .any(|number| reference < timeline.oldest_within(number, MOTION_LOOKBACK));
                 assert!(fresh, "frame 200 shown for {shown}, frame {requested}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_witness_reads_the_luminance_of_every_bit_depth() {
+        const WIDTH: usize = 40;
+        const HEIGHT: usize = 35;
+        let bands = Bands::new(WIDTH);
+        for bits in [8, 10, 12] {
+            let bit_depth = BitDepth::new(bits).expect("a bit depth");
+            // From black to white over the picture, each code within the narrow range.
+            let steps = u32::from(219_u16 << (bits - 8));
+            let y = (0..WIDTH * HEIGHT).map(|index| {
+                let index = u32::try_from(index * 37 % (WIDTH * HEIGHT)).expect("a small picture");
+                let share = index * steps / u32::try_from(WIDTH * HEIGHT).expect("a small picture");
+                (16 << (bits - 8)) + u16::try_from(share).expect("a sample")
+            });
+            let chroma = vec![128 << (bits - 8); WIDTH * HEIGHT];
+            let format = FrameFormat {
+                width: 40,
+                height: 35,
+                bit_depth,
+                colour: ColourDescription {
+                    matrix: Matrix::Bt709,
+                    range: Range::Narrow,
+                    primaries: Primaries::Bt709,
+                    transfer: Transfer::SdrVideo,
+                },
+                field_order: FieldOrder::Progressive,
+            };
+            let timestamp = Timestamp {
+                pts: 0,
+                time_base: TimeBase::new(1, 25).expect("a time base"),
+            };
+            let pixels = Pixels::PlanarYCbCr {
+                subsampling: ChromaSubsampling::Cs444,
+                y: y.collect(),
+                cb: chroma.clone(),
+                cr: chroma,
+            };
+            let frame = Frame::new(format, timestamp, pixels).expect("a frame");
+            for model in [
+                PhotometricModel::Bt1886,
+                PhotometricModel::Pq,
+                PhotometricModel::Hlg,
+            ] {
+                let photometer = Photometer::new(model, bit_depth, Range::Narrow, Primaries::Bt709);
+                let mut row = vec![[0_u16; 3]; WIDTH];
+                let mut expected = Vec::new();
+                for y in 0..HEIGHT {
+                    rgb_row_into(&frame, y, &mut row);
+                    expected.extend(row.iter().map(|&rgb| photometer.luminance(rgb)));
+                }
+                let mut blocks = vec![(u32::MAX, 0); 9];
+                for (index, &light) in expected.iter().enumerate() {
+                    let block = index / WIDTH / BAND_ROWS * 3 + index % WIDTH / BAND_ROWS;
+                    let (low, high) = blocks[block];
+                    blocks[block] = (low.min(light), high.max(light));
+                }
+                let range = (
+                    *expected.iter().min().expect("pixels"),
+                    *expected.iter().max().expect("pixels"),
+                );
+                let name = format!("{bits} bits, {model:?}");
+                assert_eq!(
+                    witness_frame(&frame, &photometer, &bands),
+                    expected,
+                    "{name}"
+                );
+                let (mut light, mut found) = (Vec::new(), Vec::new());
+                let got =
+                    witness_frame_with_blocks(&frame, &photometer, &bands, &mut light, &mut found);
+                assert_eq!((got, &light, &found), (range, &expected, &blocks), "{name}");
+                let (mut light, mut found) = (Vec::new(), Vec::new());
+                let got = witness_frame_with_blocks_serial(
+                    &frame,
+                    &photometer,
+                    &mut light,
+                    &mut found,
+                    &mut Vec::new(),
+                );
+                assert_eq!((got, &light, &found), (range, &expected, &blocks), "{name}");
             }
         }
     }

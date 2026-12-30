@@ -162,12 +162,12 @@ impl Picture {
                 cr: plane(2).collect(),
             }
         } else {
-            let ten = |sample: u8| u16::from(sample) * 4;
+            let deep = |sample: u8| u16::from(sample) << (format.bit_depth.bits() - 8);
             Pixels::PlanarYCbCr {
                 subsampling,
-                y: luma.map(ten).collect(),
-                cb: plane(1).map(ten).collect(),
-                cr: plane(2).map(ten).collect(),
+                y: luma.map(deep).collect(),
+                cb: plane(1).map(deep).collect(),
+                cr: plane(2).map(deep).collect(),
             }
         };
         Frame::new(format, timestamp, pixels).expect("a frame of the format")

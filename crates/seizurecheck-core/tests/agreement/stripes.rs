@@ -357,6 +357,77 @@ impl Rested {
     }
 }
 
+/// Stripes of `bits` bits that move one way, rest and move back while others beside them move to and
+/// fro. They never leave the picture, and twice they cover enough of it for a second reading: just
+/// before the rest and just after it. That reading may start anew in the rest only at a frame
+/// without a pattern, and there is none.
+pub fn deep_colour_that_rests(bits: u8) -> Clip {
+    const COLUMNS: usize = 240;
+    const ROWS: usize = 24;
+    const BAR: usize = 4;
+    const LAST: usize = 30;
+    let format = FrameFormat {
+        width: 480,
+        height: 48,
+        bit_depth: BitDepth::new(bits).expect("a bit depth"),
+        colour: ColourDescription {
+            matrix: Matrix::Bt709,
+            range: Levels::Narrow,
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let time_base = TimeBase::new(1, 25).expect("a rate");
+    let mut frames = Vec::new();
+    // Each part is the first column, the width in percent of the picture and the shift. The grey
+    // changes a little from frame to frame, because a second reading starts only at a frame that
+    // repeats nothing.
+    let mut show = |parts: &[(usize, usize, usize)]| {
+        let grey = 60 + u8::from(!frames.len().is_multiple_of(2));
+        let mut picture = Picture {
+            columns: COLUMNS,
+            blocks: vec![[grey, 128, 128]; COLUMNS * ROWS],
+        };
+        for &(left, share, shift) in parts {
+            let area = Area {
+                left: COLUMNS * left / 100,
+                top: 0,
+                width: COLUMNS * share / 100,
+                height: ROWS,
+                sparse: 1,
+            };
+            stripe(&mut picture, area, [40, 120], true, BAR, shift);
+        }
+        let pts = i64::try_from(frames.len()).expect("a short clip");
+        frames.push(picture.frame(format, Timestamp { pts, time_base }));
+    };
+    for _ in 0..60 {
+        show(&[]);
+    }
+    let far = 2 * BAR * LAST;
+    for index in 0..318 {
+        let share = if index < 300 { 18 } else { 60 };
+        show(&[(0, share, far + index / 2)]);
+    }
+    let at = far + 318 / 2;
+    for _ in 0..230 {
+        show(&[(0, 22, at)]);
+    }
+    for index in 1..=LAST {
+        let parts = [(0, 22, at - index / 2), (22, 12, index / 4 % 2 * BAR)];
+        show(if index > 1 { &parts } else { &parts[..1] });
+    }
+    for _ in 0..25 {
+        show(&[]);
+    }
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name: format!("stripes of {bits} bits that rest between two moves"),
+    }
+}
+
 /// Random [`Rested`] clips.
 pub fn rested(seed: u64) -> Clip {
     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
