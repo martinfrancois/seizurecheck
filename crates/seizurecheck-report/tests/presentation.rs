@@ -12,7 +12,7 @@ use seizurecheck_report::{
     FieldsStopped, FlashMap, FoundIn, LargestFlashArea, NotCovered, NotCoveredId, Number,
     PhotometricModel, PresentationFailure, PresentationField, PresentationIntervalOrigin,
     PresentationModel, PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult,
-    SourceSample, Verdict, Warning, WarningKind,
+    SourceSample, Verdict, Warning, WarningKind, Window,
 };
 
 /// `result` as a pass: no failure, no warning and no count.
@@ -74,6 +74,23 @@ fn with_entries(
 fn report(presentation: PresentationReport) -> Result<Report, ReportError> {
     both_ways(vec![fields_fail()], presentation)
 }
+
+#[track_caller]
+fn assert_presentation_error<T: std::fmt::Debug>(
+    result: Result<T, ReportError>,
+    reason: &'static str,
+) {
+    assert_eq!(result.unwrap_err(), ReportError::Presentation { reason });
+}
+
+const DIFFERENT_RULE_SETS: &str = "the frames and the fields must be measured against one rule set";
+const WRONG_MODEL: &str = "an interlaced source, counts, full-height raster and progressive output must agree with the model";
+const UNKNOWN_FIELD_FAILURE: &str = "source identities must name failures found in the fields";
+const WRONG_ENDPOINTS: &str = "failure endpoints must name emitted samples at the reported times";
+const TWO_TIMES: &str = "one presentation sample must have one exact time";
+const WRONG_STILL_OR_FOCUS: &str =
+    "the still and spatial focus must identify the first failing sample";
+const WRONG_HTML_TIME: &str = "the HTML still must have its reported presentation time";
 
 fn stretch(start: (u64, u64), end: (u64, u64), count: u32, lower_bound: bool) -> CountStretch {
     CountStretch {
@@ -356,10 +373,24 @@ fn fields_on_both_displays_keep_each_failure_on_its_own_display() {
     let mut wrong = fields.clone();
     wrong.also_measured_with[0].curve = Curve::Gamma22;
     wrong.failures.last_mut().unwrap().measured_with = Some(wrong.also_measured_with[0]);
-    assert!(RuleSetResult::measured_both_ways(frames.clone(), wrong).is_err());
+    assert_presentation_error(
+        RuleSetResult::measured_both_ways(frames.clone(), wrong),
+        DIFFERENT_RULE_SETS,
+    );
     let mut unnamed = fields;
     unnamed.failures[0].measured_with = None;
-    assert!(RuleSetResult::measured_both_ways(frames, unnamed).is_err());
+    assert_eq!(
+        RuleSetResult::measured_both_ways(frames, unnamed).unwrap_err(),
+        wrong_display()
+    );
+}
+
+fn wrong_display() -> ReportError {
+    ReportError::Displays {
+        rule_set: "wcag-2-2-sc-2-3-1".to_owned(),
+        reason: "a failure or warning names its display exactly when the file was measured on \
+                 several, and only a display the result lists",
+    }
 }
 
 #[test]
@@ -389,7 +420,7 @@ fn a_report_refuses_a_failure_without_its_display_or_on_one_the_entry_does_not_l
             Ok(_) => assert!(consistent, "{display:?}"),
             Err(error) => {
                 assert!(!consistent, "{display:?}: {error}");
-                assert!(matches!(error, ReportError::Displays { .. }), "{error:?}");
+                assert_eq!(error, wrong_display());
             }
         }
     }
@@ -406,7 +437,10 @@ fn fields_measured_on_a_display_the_frames_do_not_list_do_not_combine() {
         ..passing(support::wcag())
     };
 
-    assert!(RuleSetResult::measured_both_ways(frames, support::wcag()).is_err());
+    assert_presentation_error(
+        RuleSetResult::measured_both_ways(frames, support::wcag()),
+        DIFFERENT_RULE_SETS,
+    );
 }
 
 /// The larger flash area of two measurements stands, at the earlier time where they are equal, and
@@ -501,7 +535,13 @@ fn a_large_flash_in_the_view_goes_beside_a_failure_of_the_other_measurement() {
 
 #[test]
 fn two_results_of_different_rule_sets_do_not_combine() {
-    assert!(RuleSetResult::measured_both_ways(support::wcag(), support::itu()).is_err());
+    // The display is the same, so only the rule set is refused.
+    let mut other = support::wcag();
+    other.id = "itu-r-bt1702-3".to_owned();
+    assert_presentation_error(
+        RuleSetResult::measured_both_ways(support::wcag(), other),
+        DIFFERENT_RULE_SETS,
+    );
 }
 
 #[test]
@@ -592,7 +632,10 @@ fn a_count_without_length_inside_a_lower_count_of_the_other_measurement_is_refus
             with_counts(vec![stretch((0, 1), (1, 1), 5, false)]),
             with_counts(vec![instant]),
         );
-        assert!(combined.is_err());
+        assert_presentation_error(
+            combined,
+            "a count without length lies inside a lower count of the other measurement",
+        );
     }
 }
 
@@ -611,16 +654,21 @@ fn a_report_with_both_measurements_names_the_measurement_of_each_failure() {
     assert_eq!(json["rule_sets"][0]["failures"][1]["found_in"], "fields");
     // A failure found in the frames has no field to name.
     metadata.failures[0].failure = 0;
-    assert!(both_ways(vec![combined], metadata).is_err());
+    assert_presentation_error(both_ways(vec![combined], metadata), UNKNOWN_FIELD_FAILURE);
 }
 
 #[test]
-fn a_failure_without_its_measurement_contradicts_a_field_measurement() {
-    // No identity is missing: only the measurement the failures do not name is.
+fn a_failure_or_warning_without_its_measurement_contradicts_a_field_measurement() {
+    // Keep an identity for each failure found in the fields.
     let mut fields = presentation();
     fields.failures.clear();
-    assert!(both_ways(vec![support::wcag()], fields.clone()).is_err());
-    assert!(both_ways(vec![fields_fail(), support::itu()], fields).is_err());
+    let reason = "every failure and warning must name the measurement that found it";
+    assert_presentation_error(both_ways(vec![support::wcag()], fields.clone()), reason);
+    assert_presentation_error(both_ways(vec![support::nhk()], fields), reason);
+    assert_presentation_error(
+        both_ways(vec![fields_fail(), support::itu()], presentation()),
+        reason,
+    );
 }
 
 #[test]
@@ -634,7 +682,10 @@ fn a_report_that_names_a_measurement_without_the_field_measurement_is_refused() 
             vec![],
             rule_sets,
         );
-        assert!(report.is_err());
+        assert_presentation_error(
+            report,
+            "a failure or warning that names its measurement needs the field measurement",
+        );
     }
 }
 
@@ -674,7 +725,10 @@ fn fields_measured_up_to_a_time_hold_no_failure_after_it() {
         at: support::time(3, 1),
         reason: "picture times must be exact".to_owned(),
     });
-    assert!(report(stopped).is_err());
+    assert_presentation_error(
+        report(stopped),
+        "a failure found in the fields must end before the model stopped",
+    );
 }
 
 fn presentation() -> PresentationReport {
@@ -712,19 +766,30 @@ fn presentation() -> PresentationReport {
 }
 
 #[test]
-fn presentation_rejects_missing_duplicate_and_unknown_failure_identities() {
+fn presentation_rejects_missing_and_unknown_failure_identities() {
     assert!(report(presentation()).is_ok());
     let mut missing = presentation();
     missing.failures.clear();
-    let mut duplicate = presentation();
-    duplicate.failures.push(duplicate.failures[0].clone());
+    assert_presentation_error(
+        report(missing),
+        "every failure found in the fields needs exactly one source identity",
+    );
     let mut unknown_rule = presentation();
     unknown_rule.failures[0].rule_set = "unknown".to_owned();
+    assert_presentation_error(report(unknown_rule), UNKNOWN_FIELD_FAILURE);
     let mut unknown_failure = presentation();
     unknown_failure.failures[0].failure = 1;
-    for invalid in [missing, duplicate, unknown_rule, unknown_failure] {
-        assert!(report(invalid).is_err());
-    }
+    assert_presentation_error(report(unknown_failure), UNKNOWN_FIELD_FAILURE);
+}
+
+#[test]
+fn presentation_rejects_two_identities_for_the_same_failure() {
+    let (rule, mut metadata) = two_field_failures();
+    metadata.failures[1] = metadata.failures[0].clone();
+    assert_presentation_error(
+        both_ways(vec![rule], metadata),
+        "a failure identity must appear only once",
+    );
 }
 
 #[test]
@@ -734,48 +799,155 @@ fn the_list_names_flashes_between_fields_exactly_where_the_fields_were_not_measu
         at: support::time(4, 1),
         reason: "no clock".to_owned(),
     });
-    for (presentation, entries) in [(stopped, vec![]), (presentation(), vec![between_fields()])] {
+    for (presentation, entries, reason) in [
+        (stopped, vec![], "the fields were not measured to the end"),
+        (
+            presentation(),
+            vec![between_fields()],
+            "the fields were measured to the end",
+        ),
+    ] {
         let refused = with_entries(entries, vec![fields_fail()], presentation);
-        assert!(
-            matches!(
-                refused,
-                Err(ReportError::NotCovered {
-                    id: NotCoveredId::FlashesBetweenFields,
-                    ..
-                })
-            ),
-            "{refused:?}"
+        assert_eq!(
+            refused.unwrap_err(),
+            ReportError::NotCovered {
+                id: NotCoveredId::FlashesBetweenFields,
+                reason,
+            }
         );
     }
 }
 
 #[test]
-fn presentation_rejects_counts_indices_and_inconsistent_still_identity() {
-    let mut beyond_sample = presentation();
-    beyond_sample.failures[0].last.sample = 200;
-    let mut beyond_picture = presentation();
-    beyond_picture.failures[0].last.picture = 100;
-    let mut wrong_field = presentation();
-    wrong_field.failures[0].first.field = PresentationField::Top;
-    let mut wrong_time = presentation();
-    wrong_time.failures[0].still.time = support::time(0, 30);
-    let mut wrong_picture = presentation();
-    wrong_picture.failures[0].still.picture = 34;
+fn presentation_needs_a_sample_even_when_there_are_no_failures() {
+    let mut empty = presentation();
+    empty.failures.clear();
+    empty.samples = 0;
+    empty.source_pictures = 0;
+    assert_presentation_error(
+        both_ways(vec![passing(support::wcag())], empty),
+        WRONG_MODEL,
+    );
+}
+
+#[test]
+fn presentation_checks_the_picture_count_and_analysis_order() {
     let mut wrong_count = presentation();
     wrong_count.source_pictures = 99;
-    let mut wrong_focus = presentation();
-    wrong_focus.failures[0].focus = Some(wrong_focus.failures[0].first.clone());
-    for invalid in [
-        beyond_sample,
-        beyond_picture,
-        wrong_field,
-        wrong_time,
-        wrong_picture,
-        wrong_count,
-        wrong_focus,
-    ] {
-        assert!(report(invalid).is_err());
+    assert_presentation_error(report(wrong_count), WRONG_MODEL);
+
+    let mut interlaced = presentation();
+    interlaced.analysis_field_order = PresentationOrder::TopFieldFirst;
+    assert_presentation_error(report(interlaced), WRONG_MODEL);
+}
+
+#[test]
+fn the_source_and_analysis_pictures_must_have_the_same_size() {
+    let mut wider = presentation();
+    wider.source_video.width += 1;
+    assert_presentation_error(report(wider), WRONG_MODEL);
+
+    let mut taller = presentation();
+    taller.source_video.height += 1;
+    assert_presentation_error(report(taller), WRONG_MODEL);
+}
+
+#[test]
+fn presentation_rejects_a_sample_past_the_end_even_in_the_last_picture() {
+    // Both counts give 53 pictures. Only 106 samples include the bottom field of picture 52.
+    let mut metadata = presentation();
+    metadata.source_pictures = 53;
+    metadata.samples = 106;
+    assert!(report(metadata.clone()).is_ok());
+    metadata.samples = 105;
+    assert_presentation_error(report(metadata), WRONG_ENDPOINTS);
+}
+
+#[test]
+fn presentation_checks_the_picture_of_a_sample() {
+    let mut metadata = presentation();
+    let last = &mut metadata.failures[0].last;
+    last.sample = 199;
+    last.picture = 99;
+    assert!(report(metadata.clone()).is_ok());
+    // Picture 100 is outside the source. Picture 98 exists but belongs to other samples.
+    for picture in [100, 98] {
+        metadata.failures[0].last.picture = picture;
+        assert_presentation_error(report(metadata.clone()), WRONG_ENDPOINTS);
     }
+}
+
+#[test]
+fn presentation_checks_the_field_of_each_endpoint() {
+    let mut wrong_first = presentation();
+    let failure = &mut wrong_first.failures[0];
+    failure.first.field = PresentationField::Top;
+    failure.still = failure.first.clone();
+    assert_presentation_error(report(wrong_first), WRONG_ENDPOINTS);
+
+    let mut wrong_last = presentation();
+    wrong_last.failures[0].last.field = PresentationField::Top;
+    assert_presentation_error(report(wrong_last), WRONG_ENDPOINTS);
+}
+
+#[test]
+fn the_first_sample_must_not_follow_the_last() {
+    let mut metadata = presentation();
+    // Keep the failure times and put the last sample before sample 67.
+    metadata.failures[0].last.sample = 65;
+    metadata.failures[0].last.picture = 32;
+    assert_presentation_error(report(metadata), WRONG_ENDPOINTS);
+}
+
+#[test]
+fn presentation_times_must_match_both_ends_of_the_failure() {
+    let mut wrong_start = presentation();
+    let failure = &mut wrong_start.failures[0];
+    failure.first.time = support::time(68, 30);
+    failure.still = failure.first.clone();
+    assert_presentation_error(report(wrong_start), WRONG_ENDPOINTS);
+
+    let mut wrong_end = presentation();
+    wrong_end.failures[0].last.time = support::time(104, 30);
+    assert_presentation_error(report(wrong_end), WRONG_ENDPOINTS);
+}
+
+#[test]
+fn the_still_must_match_the_first_sample_in_every_field() {
+    let mut wrong_sample = presentation();
+    wrong_sample.failures[0].still.sample = 68;
+    assert_presentation_error(report(wrong_sample), WRONG_STILL_OR_FOCUS);
+    let mut wrong_picture = presentation();
+    wrong_picture.failures[0].still.picture = 34;
+    assert_presentation_error(report(wrong_picture), WRONG_STILL_OR_FOCUS);
+    let mut wrong_field = presentation();
+    wrong_field.failures[0].still.field = PresentationField::Top;
+    assert_presentation_error(report(wrong_field), WRONG_STILL_OR_FOCUS);
+    let mut wrong_time = presentation();
+    wrong_time.failures[0].still.time = support::time(68, 30);
+    assert_presentation_error(report(wrong_time), WRONG_STILL_OR_FOCUS);
+}
+
+#[test]
+fn only_a_failure_with_a_focus_needs_a_focus_on_the_first_sample() {
+    let mut metadata = presentation();
+    metadata.failures[0].focus = Some(metadata.failures[0].first.clone());
+    assert_presentation_error(report(metadata.clone()), WRONG_STILL_OR_FOCUS);
+
+    let mut rule = fields_fail();
+    rule.failures[0].focus = Some(Window {
+        x: 0,
+        y: 0,
+        width: NonZeroU32::MIN,
+        height: NonZeroU32::MIN,
+    });
+    assert!(both_ways(vec![rule.clone()], metadata.clone()).is_ok());
+    metadata.failures[0].focus = Some(metadata.failures[0].last.clone());
+    assert_presentation_error(
+        both_ways(vec![rule.clone()], metadata),
+        WRONG_STILL_OR_FOCUS,
+    );
+    assert_presentation_error(both_ways(vec![rule], presentation()), WRONG_STILL_OR_FOCUS);
 }
 
 #[test]
@@ -790,7 +962,7 @@ fn presentation_of_a_progressive_source_is_refused() {
             sample.field = PresentationField::WholePicture;
         }
     }
-    assert!(report(progressive).is_err());
+    assert_presentation_error(report(progressive), WRONG_MODEL);
 }
 
 #[test]
@@ -805,7 +977,7 @@ fn presentation_compares_times_as_exact_fractions() {
 fn presentation_html_rejects_a_still_from_another_time() {
     let report = report(presentation()).unwrap();
     let mut still = support::still("wcag-2-2-sc-2-3-1", 0);
-    assert!(report.to_html(&[still.clone()]).is_err());
+    assert_presentation_error(report.to_html(&[still.clone()]), WRONG_HTML_TIME);
     still.time = support::time(67, 30);
     assert!(report.to_html(&[still]).is_ok());
 }
@@ -828,7 +1000,10 @@ fn presentation_html_names_the_source_of_the_first_and_the_last_still() {
          presentation sample 105"
     ));
     // A still between the first and the last failing sample has no source the report names.
-    assert!(report.to_html(&[still_at(67), still_at(104)]).is_err());
+    assert_presentation_error(
+        report.to_html(&[still_at(67), still_at(104)]),
+        WRONG_HTML_TIME,
+    );
 }
 
 #[test]
@@ -860,7 +1035,7 @@ fn presentation_rejects_two_times_for_one_sample() {
     let mut metadata = presentation();
     metadata.failures[0].last.sample = 67;
     metadata.failures[0].last.picture = 33;
-    assert!(report(metadata).is_err());
+    assert_presentation_error(report(metadata), TWO_TIMES);
 }
 
 #[test]
@@ -873,8 +1048,8 @@ fn presentation_html_names_counts_and_duration_provenance() {
     assert!(html.contains("Duration provenance: AVI stream header"));
 }
 
-#[test]
-fn presentation_checks_sample_times_across_failures() {
+/// Two failures start one sample apart and end on the same sample.
+fn two_field_failures() -> (RuleSetResult, PresentationReport) {
     let mut fields = support::wcag();
     let mut later = fields.failures[0].clone();
     later.start = support::time(68, 30);
@@ -884,14 +1059,39 @@ fn presentation_checks_sample_times_across_failures() {
     let mut later = metadata.failures[0].clone();
     later.failure = 1;
     later.first.time = support::time(68, 30);
-    later.still.time = support::time(68, 30);
+    later.first.sample = 68;
+    later.first.picture = 34;
+    later.first.field = PresentationField::Top;
+    later.still = later.first.clone();
     metadata.failures.push(later);
-    assert!(both_ways(vec![rule.clone()], metadata.clone()).is_err());
-    metadata.failures[1].first.sample = 68;
-    metadata.failures[1].first.picture = 34;
-    metadata.failures[1].first.field = PresentationField::Top;
-    metadata.failures[1].still = metadata.failures[1].first.clone();
-    assert!(both_ways(vec![rule], metadata).is_ok());
+    (rule, metadata)
+}
+
+#[test]
+fn presentation_checks_sample_times_across_failures() {
+    let (rule, mut metadata) = two_field_failures();
+    assert!(both_ways(vec![rule.clone()], metadata.clone()).is_ok());
+    let later = &mut metadata.failures[1];
+    later.first.sample = 67;
+    later.first.picture = 33;
+    later.first.field = PresentationField::Bottom;
+    later.still = later.first.clone();
+    assert_presentation_error(both_ways(vec![rule], metadata), TWO_TIMES);
+}
+
+#[test]
+fn presentation_times_must_increase_with_sample_numbers_across_failures() {
+    // Sample 68 must come strictly after sample 67 at 67/30 s.
+    for time in [support::time(67, 30), support::time(66, 30)] {
+        let (mut rule, mut metadata) = two_field_failures();
+        rule.failures[1].start = time;
+        metadata.failures[1].first.time = time;
+        metadata.failures[1].still.time = time;
+        assert_presentation_error(
+            both_ways(vec![rule], metadata),
+            "presentation times must increase with sample indices",
+        );
+    }
 }
 
 #[test]
@@ -927,5 +1127,8 @@ fn the_flash_map_of_both_measurements_holds_the_larger_number_of_each_part() {
     assert_eq!(combined.flash_map, frames.flash_map);
 
     let other_grid = with_map(|map| map.cell_pixels = NonZeroU32::new(61).unwrap());
-    assert!(RuleSetResult::measured_both_ways(frames, other_grid).is_err());
+    assert_presentation_error(
+        RuleSetResult::measured_both_ways(frames, other_grid),
+        "the flash maps of the frames and the fields must divide the picture the same way",
+    );
 }

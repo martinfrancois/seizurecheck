@@ -1137,74 +1137,63 @@ fn a_report_of_a_time_range_says_which_range_and_what_was_read_around_it() {
     assert!(value["video"]["duration"].is_null());
 }
 
-#[test]
-fn refuses_a_time_range_that_a_failure_reaches_outside() {
-    let mut range = one_to_seven_seconds();
-    range.from = time(2, 1);
+/// Accept the exact range, then move each end in by one frame.
+fn check_time_range(rule: seizurecheck_report::RuleSetResult, first: u64, last: u64) {
     let report = Report::new(
         "0.1.0",
         input(),
         video(),
         default_viewing_condition(),
         vec![],
-        vec![itu()],
+        vec![rule],
     )
     .expect("the example report is consistent");
+    let of_frames = |from, to| {
+        let mut range = one_to_seven_seconds();
+        range.from = time(from, 30);
+        range.to = time(to, 30);
+        report.clone().of_time_range(range)
+    };
 
-    assert_eq!(
-        report.of_time_range(range),
-        Err(ReportError::OutsideTheTimeRange {
-            rule_set: "itu-r-bt1702-3".to_owned()
-        })
-    );
+    assert!(of_frames(first, last).is_ok());
+    for (from, to) in [(first + 1, last), (first, last - 1)] {
+        assert_eq!(
+            of_frames(from, to),
+            Err(ReportError::OutsideTheTimeRange {
+                rule_set: "itu-r-bt1702-3".to_owned()
+            }),
+            "{from}..{to}"
+        );
+    }
 }
 
-/// Each result has nothing but one failure or one warning on one side of the range, so the refusal
-/// can't come from another entry.
+#[test]
+fn refuses_a_time_range_that_a_failure_reaches_outside() {
+    // The first failure starts at 67/30 s and the second ends at 180/30 s.
+    let mut rule = itu();
+    rule.transition_counts.clear();
+    check_time_range(rule, 67, 180);
+}
+
+#[test]
+fn refuses_a_time_range_that_only_a_transition_count_reaches_outside() {
+    // The stretches reach beyond the failures at both ends.
+    check_time_range(itu(), 37, 181);
+}
+
 #[test]
 fn refuses_a_time_range_that_a_failure_or_a_warning_alone_reaches_outside() {
-    // A failure from 2.23 s to 3.5 s.
     let mut failure = itu();
     failure.failures.truncate(1);
     failure.transition_counts.clear();
-    // A warning from 2.1 s to 2.5 s.
+    check_time_range(failure, 67, 105);
+
     let mut warning = itu_with_a_pattern_warning();
     warning.failures.clear();
     warning.transition_counts.clear();
     warning.verdict = Verdict::Pass;
     warning.verdict_under_lenient_readings = Verdict::Pass;
-
-    for (rule_set, inside, starts_late, ends_early) in [
-        (failure, (67, 105), (68, 210), (30, 104)),
-        (warning, (63, 75), (64, 210), (30, 74)),
-    ] {
-        let report = Report::new(
-            "0.1.0",
-            input(),
-            video(),
-            default_viewing_condition(),
-            vec![],
-            vec![rule_set],
-        )
-        .expect("a consistent report");
-        let of_frames = |(from, to)| {
-            let mut range = one_to_seven_seconds();
-            range.from = time(from, 30);
-            range.to = time(to, 30);
-            report.clone().of_time_range(range)
-        };
-
-        assert!(of_frames(inside).is_ok());
-        for outside in [starts_late, ends_early] {
-            assert_eq!(
-                of_frames(outside),
-                Err(ReportError::OutsideTheTimeRange {
-                    rule_set: "itu-r-bt1702-3".to_owned()
-                }),
-                "{outside:?}"
-            );
-        }
-    }
+    check_time_range(warning, 63, 75);
 }
 
 #[test]
