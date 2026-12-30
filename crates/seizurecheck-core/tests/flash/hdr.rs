@@ -375,6 +375,41 @@ fn a_change_of_blue_alone_in_a_bright_pq_red_of_bt709_primaries_makes_no_red_fla
     assert_eq!(verdicts_in_bt709_primaries(&video), [Pass; 6]);
 }
 
+/// At 8 bit in narrow range every code from 235 up gives the light of nominal peak, so a white with
+/// a red code above the others looks like grey 245. After 1.6 seconds of it, the first of seven red
+/// transitions leaves it by way of a colour that is no saturated red and less than 0.2 from both.
+/// The red has 478.2 cd/m2 and grey 163 has 475.8 cd/m2, no luminance transition.
+#[test]
+fn a_red_flash_after_a_white_above_nominal_fails_whatever_its_codes() {
+    const RED: [u16; 3] = [200, 16, 16];
+    let after = |white: [u16; 3]| {
+        let mut colours = vec![grey(190); 2];
+        colours.extend([RED; 3]);
+        colours.extend([grey(190); 3]);
+        colours.extend([grey(200); 3]);
+        colours.extend([white; 40]);
+        colours.extend([[200, 163, 163]; 7]);
+        colours.extend([RED, grey(163), RED, grey(163), RED, grey(163)]);
+        colours.extend([RED; 30]);
+        Video {
+            colours,
+            ..video(PQ, 8, grey(190), RED)
+        }
+    };
+    for white in [grey(245), [255, 242, 241], [255, 254, 254], [255, 235, 235]] {
+        let failing: Vec<bool> = verdicts_in_bt709_primaries(&after(white))
+            .iter()
+            .map(|verdict| *verdict == Fail)
+            .collect();
+        // The Trace Center proposal alone compares sampled frames only, and passes.
+        let expected: Vec<bool> = RULE_SETS
+            .iter()
+            .map(|rule_set| rule_set.red_flash.red_share_extrema)
+            .collect();
+        assert_eq!(failing, expected, "{white:?}");
+    }
+}
+
 #[test]
 fn hlg_red_flash_against_a_grey_of_the_same_luminance() {
     // (800, 400, 400) is a saturated red of 100.44 cd/m2, and grey 616 is

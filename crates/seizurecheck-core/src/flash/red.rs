@@ -2987,13 +2987,14 @@ fn encode_extreme_uv_bits(extreme: [u8; 3], table: &[u32; 256], uvd: &[[u64; 3];
     u16::MAX
 }
 
-/// First 8-bit code value `c` from which `table[k] > table[k - 1]` holds for all `k >= c`.
-fn strict_increasing_from_8(table: &[u32; 256]) -> u8 {
-    let mut s = 255_usize;
-    while s > 0 && table[s] > table[s - 1] {
-        s -= 1;
+/// First 8-bit code value `c` from which `table[k] > table[k - 1]` holds for all `k >= c`, or 256
+/// where the highest code gives no more light than the one below it, as in narrow-range PQ and HLG.
+fn strict_increasing_from_8(table: &[u32; 256]) -> u16 {
+    let mut from = 256_u16;
+    while from > 1 && table[usize::from(from) - 1] > table[usize::from(from) - 2] {
+        from -= 1;
     }
-    u8::try_from((s + 1).min(255)).unwrap_or(255)
+    from
 }
 
 /// Encodes per-pixel fast-path state into `u16`:
@@ -4722,8 +4723,8 @@ pub(crate) struct SharePairTables {
     min_a_u8: u8,
     min_b_u8: u8,
     min_ok: bool,
-    strict_a: u8,
-    strict_b: u8,
+    strict_a: u16,
+    strict_b: u16,
     flat_low_a: u8,
     flat_low_b: u8,
     clamped_red_uv_a: [u16; 256],
@@ -4875,7 +4876,10 @@ impl SharePairTables {
         let (flat_low_b, clamped_red_uv_b, q_far_excl_b) =
             compute_clamped_red_tables(table_b, photometer_b, distance_b);
         let max_t = table_a[255].max(table_b[255]);
-        let fast_16 = max_t <= (65_535 << 8) && table_a.is_sorted() && table_b.is_sorted();
+        let fast_16 = max_t <= (65_535 << 8)
+            && table_a.is_sorted()
+            && table_b.is_sorted()
+            && strict_a.max(strict_b) <= 255;
         let shift16 = if max_t <= (65_535 << 7) { 7_u32 } else { 8_u32 };
         let div16 = 1_u32 << shift16;
         let lo16 = if fast_16 {
@@ -5722,7 +5726,7 @@ fn share_pair_slow_tables(
             let mut done_b = false;
             if !red_a
                 && ((qa == 0 && cur_r >= min_a)
-                    || (qa <= grey_a && cur_gt_gb && cur_r_u8 >= strict_a))
+                    || (qa <= grey_a && cur_gt_gb && u16::from(cur_r_u8) >= strict_a))
             {
                 if ra != qa {
                     a.origins[i] = number - 1;
@@ -5732,7 +5736,7 @@ fn share_pair_slow_tables(
             }
             if !red_b
                 && ((qb == 0 && cur_r >= min_b)
-                    || (qb <= grey_b && cur_gt_gb && cur_r_u8 >= strict_b))
+                    || (qb <= grey_b && cur_gt_gb && u16::from(cur_r_u8) >= strict_b))
             {
                 if rb != qb {
                     b.origins[i] = number - 1;
@@ -8142,8 +8146,9 @@ pub(crate) fn share_pair_with_tables_soa(
     }
     let min_a = tables.min_a;
     let min_b = tables.min_b;
-    let strict_a = tables.strict_a;
-    let strict_b = tables.strict_b;
+    // A strict start above 255 leaves the 16-bit tables unused.
+    let strict_a = u8::try_from(tables.strict_a).unwrap_or(u8::MAX);
+    let strict_b = u8::try_from(tables.strict_b).unwrap_or(u8::MAX);
     let bt709_a = a.photometer.primaries() == Primaries::Bt709 && fifth_a;
     let bt709_b = b.photometer.primaries() == Primaries::Bt709 && fifth_b;
     let no_red_a = a.no_red_now;
@@ -8796,7 +8801,8 @@ pub(crate) fn share_single_with_tables_soa(
     let fifth = band.distance.numerator == 1 && band.distance.denominator == 5;
     let bt709 = band.photometer.primaries() == Primaries::Bt709 && fifth;
     let min_nz = tables.min_a;
-    let strict = tables.strict_a;
+    // A strict start above 255 leaves the 16-bit tables unused.
+    let strict = u8::try_from(tables.strict_a).unwrap_or(u8::MAX);
     let min_u8 = tables.min_a_u8;
     let fast_ok = tables.fast_16 && tables.min_ok;
     let no_red = band.no_red_now;
@@ -9134,7 +9140,7 @@ pub(crate) fn detect_share_extrema_8_own(
                     let skip = if q == 0 {
                         usize::from(current[0]) >= min_nonzero
                     } else if q <= grey
-                        && current[0] >= strict_inc
+                        && u16::from(current[0]) >= strict_inc
                         && current[0] > current[1]
                         && current[0] > current[2]
                     {
@@ -9805,13 +9811,14 @@ mod tests {
     #[test]
     fn fast_share_extrema_8_own_matches_reference() {
         let pixels = 131;
-        let mut frames = random_red_frames_8(pixels);
-        frames.extend(held_colours(pixels, 2_000, 16, 0x9E37_79B9));
+        let frames = red_share_frames_8(pixels);
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
         for (model, range) in [
             (PhotometricModel::Bt1886, Range::Narrow),
             (PhotometricModel::OfcomTable, Range::Narrow),
             (PhotometricModel::Srgb, Range::Full),
+            (PhotometricModel::Pq, Range::Narrow),
+            (PhotometricModel::Hlg, Range::Narrow),
         ] {
             let photometer =
                 Photometer::new(model, BitDepth::new(8).unwrap(), range, Primaries::Bt709);
@@ -9903,6 +9910,39 @@ mod tests {
             }
         }
     }
+
+    fn red_share_frames_8(pixels: usize) -> Vec<Vec<[u8; 3]>> {
+        [
+            random_red_frames_8(pixels),
+            held_colours(pixels, 2_000, 16, 0x9E37_79B9),
+            red_after_white_above_nominal(pixels),
+        ]
+        .concat()
+    }
+
+    /// A grey, a white above nominal white with a red code above the others, held for three
+    /// frames, and a saturated red, over and over. In narrow range PQ and HLG give all three
+    /// components of that white the light of nominal white, so it has the red share of the grey.
+    fn red_after_white_above_nominal(pixels: usize) -> Vec<Vec<[u8; 3]>> {
+        let whites = (235..=254).flat_map(|g| (235..=254).map(move |b| [255, g, b]));
+        let whites: Vec<[u8; 3]> = whites.collect();
+        whites
+            .chunks(pixels)
+            .flat_map(|whites| {
+                let white: Vec<_> = whites.iter().copied().cycle().take(pixels).collect();
+                let of = |colour| vec![colour; pixels];
+                [
+                    of([16; 3]),
+                    of([200; 3]),
+                    white.clone(),
+                    white.clone(),
+                    white,
+                    of([200, 16, 16]),
+                ]
+            })
+            .collect()
+    }
+
     fn share_test_frames(pixels: usize) -> Vec<Vec<[u8; 3]>> {
         let mut frames = Vec::new();
         for j in 0_u8..100 {
@@ -10297,6 +10337,19 @@ mod tests {
                 range,
                 Primaries::Bt709,
                 &held_colours(2_048, 200, black, seed * 0x9E37_79B9),
+            );
+        }
+    }
+
+    #[test]
+    fn a_red_change_starts_at_the_last_frame_of_a_white_above_nominal() {
+        use PhotometricModel::{Bt1886, Hlg, Pq};
+        for models in [[Pq, Bt1886], [Bt1886, Pq], [Hlg, Bt1886], [Bt1886, Hlg]] {
+            check_share_histories_of(
+                models,
+                Range::Narrow,
+                Primaries::Bt709,
+                &red_after_white_above_nominal(200),
             );
         }
     }
