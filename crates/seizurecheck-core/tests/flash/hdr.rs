@@ -345,6 +345,36 @@ fn the_same_code_values_in_bt709_primaries_make_no_red_flash() {
     );
 }
 
+/// The verdicts of all rule sets on `video`, read as narrow-range PQ of BT.709 primaries.
+fn verdicts_in_bt709_primaries(video: &Video) -> Vec<Verdict> {
+    let bt709 = ColourDescription {
+        primaries: Primaries::Bt709,
+        transfer: Transfer::Pq,
+        matrix: Matrix::Identity,
+        range: Range::Narrow,
+    };
+    let analysis = analyse_as(
+        ViewingCondition::Default,
+        &video.definition(),
+        bt709,
+        &RULE_SETS,
+    );
+    analysis
+        .results
+        .iter()
+        .map(|result| result.verdict)
+        .collect()
+}
+
+/// A saturated red and the same red with more blue, at 8 bit, are 0.116 apart in BT.709 primaries,
+/// too close for a red flash. Their luminances are 354.5 and 396.1 cd/m2, a Michelson contrast of
+/// 0.0555, below 1/17.
+#[test]
+fn a_change_of_blue_alone_in_a_bright_pq_red_of_bt709_primaries_makes_no_red_flash() {
+    let video = video(PQ, 8, [181, 142, 83], [181, 142, 168]);
+    assert_eq!(verdicts_in_bt709_primaries(&video), [Pass; 6]);
+}
+
 #[test]
 fn hlg_red_flash_against_a_grey_of_the_same_luminance() {
     // (800, 400, 400) is a saturated red of 100.44 cd/m2, and grey 616 is

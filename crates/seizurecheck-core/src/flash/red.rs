@@ -987,7 +987,10 @@ fn emit_single_channel(
         let p1 = [origin[0] as u8, origin[1] as u8, origin[2] as u8];
         #[expect(clippy::cast_possible_truncation, reason = "checked <= 255 above")]
         let p2 = [seen[0] as u8, seen[1] as u8, seen[2] as u8];
-        if let Some((separated, against_black)) = bt709_fifth_fast_pair(table, p1, p2) {
+        // The light of PQ and HLG is too large for the 32-bit arithmetic of the fast test.
+        if table[255] < (1_u32 << 24)
+            && let Some((separated, against_black)) = bt709_fifth_fast_pair(table, p1, p2)
+        {
             if separated && !against_black {
                 *transition = Some(if now_red {
                     Direction::Rising
@@ -9683,15 +9686,32 @@ mod tests {
         }
     }
 
+    /// Changes of one channel of a bright saturated red, there and back twice. Under PQ the first
+    /// two are shorter than the chromaticity distance and the third is longer.
+    fn changes_of_one_channel_of_a_bright_red(pixels: usize) -> Vec<Vec<[u8; 3]>> {
+        [
+            [[192, 147, 78], [192, 147, 177]],
+            [[180, 16, 16], [180, 160, 16]],
+            [[175, 16, 16], [175, 195, 16]],
+        ]
+        .into_iter()
+        .flat_map(|pair| pair.into_iter().cycle().take(4))
+        .map(|colour| vec![colour; pixels])
+        .collect()
+    }
+
     #[test]
     fn fast_single_channel_8_matches_reference() {
         let pixels = 131;
-        let frames = random_red_frames_8(pixels);
+        let mut frames = random_red_frames_8(pixels);
+        frames.extend(changes_of_one_channel_of_a_bright_red(pixels));
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
         for (model, range) in [
             (PhotometricModel::Bt1886, Range::Narrow),
             (PhotometricModel::OfcomTable, Range::Narrow),
             (PhotometricModel::Srgb, Range::Full),
+            (PhotometricModel::Pq, Range::Narrow),
+            (PhotometricModel::Pq, Range::Full),
         ] {
             let photometer =
                 Photometer::new(model, BitDepth::new(8).unwrap(), range, Primaries::Bt709);
