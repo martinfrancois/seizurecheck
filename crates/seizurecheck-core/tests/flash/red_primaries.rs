@@ -21,8 +21,8 @@ use seizurecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::support::{Fail, Pass, Video, analyse, analyse_as, colour_of, layered, mask, toggling};
 
-/// The verdicts of ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391, the
-/// Trace Center 2024 proposal and NHK/JBA.
+/// In `RULE_SETS` order, these are the verdicts for WCAG 2.3.1, the Trace Center 2024
+/// proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom and NHK/JBA.
 type SixVerdicts = [Verdict; 6];
 
 const ALL_SIX_PASS: SixVerdicts = [Pass; 6];

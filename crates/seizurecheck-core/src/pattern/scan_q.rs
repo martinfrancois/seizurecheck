@@ -19,11 +19,10 @@
 //! - Let `d = hi_q.wrapping_sub(lo_q) as u16 = u(hi) - u(lo)`.
 //!   - `d <= CHANGE_Q - 1` proves `hi - lo <= CHANGE_Q * 256 - 1 < change` (no crossing).
 //!   - `d >= CHANGE_Q + 1` proves `hi - lo >= CHANGE_Q * 256 + 1 > change` (exact crossing at `at`).
-//!   - `d == CHANGE_Q` proves neither, so `resolve_d_eq_change_q` decides it from the exact `u32`
-//!     luminance.
-//! - In `probe_q`, for `S = u(ext_q[k-1]) + u(ext_q[k])`, `2*u(s) >= S + 2` proves `2*s > before+after`
-//!   and `2*u(s) + 2 <= S` proves `2*s < before+after`; any `2*u(s) in {S, S+1}` tie or candidate
-//!   run returns `ProbeQ::NeedExact` to run exact `u32` refinement on that single line.
+//!   - For `d == CHANGE_Q`, [`resolve_d_eq_change_q`] settles the tie in place using the
+//!     exact `u32` luminance of the current pixel and, when needed, earlier pixels.
+//! - If rounding leaves the position of an edge uncertain, [`refine_single_edge_q_tie`]
+//!   finds the midpoint from the exact extremes of the two adjacent stripes.
 
 use std::borrow::Borrow;
 use std::iter;
@@ -37,8 +36,9 @@ use crate::bands::{BAND_ROWS, Bands};
 use crate::frame::Frame;
 use crate::photometry::Photometer;
 
-/// Exact `u32` luminance oracle for rare `< 0.5%` quantized ties, ambiguous rescans,
-/// plateau verification, and dot-lattice projection without allocating an 8.3 MiB `u32` plane.
+/// Supplies exact `u32` luminance so [`resolve_d_eq_change_q`] can settle ties in place.
+/// Edge refinement, plateau checks and dot-lattice projection can also read samples
+/// directly from the frame without allocating a separate `u32` plane.
 #[derive(Clone, Copy)]
 pub(crate) enum ExactLuminance<'a> {
     Plane(&'a [u32]),
@@ -1558,8 +1558,8 @@ pub(super) struct FastRowMajorQ {
     pub(super) peer_used: usize,
     pub(super) exact_pool: Vec<Vec<FastEdge>>,
     exact_used: usize,
-    /// Sparse side-table `(dir_idx, slot_idx, is_wide, exact_pool_idx)` for the `< 0.001%`
-    /// ambiguous lanes with stored exact `u32` edges, keeping `HotLaneQ` at 32 bytes.
+    /// Maps a direction, lane slot and wide or peer rule to an entry in `exact_pool`.
+    /// Keeping the index here leaves `HotLaneQ` at 32 bytes.
     exact_index: Vec<(u8, u32, bool, u32)>,
     pub(super) row_lane: HotLaneQ,
     pub(super) row_peer_pool: Vec<PeerLaneQ>,
@@ -1825,10 +1825,9 @@ fn stripe_extreme_u32(
     ext
 }
 
-/// Cold exact `u32` midpoint tie-breaker for `edges[k]` when `classify_q` lands in `2*q in {S, S+1}`.
-/// Because `!lane.ambig`, `edges[k - 1].at() < raw_k < edges[k + 1].at()` and both stripe extremes
-/// over `[edges[k - 1].at(), raw_k)` and `[raw_k, edges[k + 1].at())` are 100% bit-exact even if
-/// `k - 1` or `k + 1` has already been refined.
+/// Locates `edges[k]` when [`exact_place_on`] cannot decide which side of the midpoint
+/// a pixel falls on. The neighbouring edges bound the two stripes whose exact extremes
+/// determine the midpoint, even if either neighbour has already been refined.
 #[cold]
 #[inline(never)]
 fn refine_single_edge_q_tie(
@@ -1960,8 +1959,8 @@ fn exact_place_on<T: Copy + Ord + BitXor<Output = T>>(
     }
 }
 
-/// Refines `edges[k]` **exactly** in-place on `EdgeQ` by walking its ramp, falling back to the cold
-/// local-stripe `u32` tie-breaker ONLY on the `< 0.5%` of edges hitting `2*q in {S, S+1}`.
+/// Walks the ramp to refine `edges[k]` in place. If rounding obscures the midpoint,
+/// [`refine_single_edge_q_tie`] checks the two adjacent stripes.
 fn refine_single_edge_q(
     edges: &mut [EdgeQ],
     view: PlaneView<'_>,
@@ -2801,7 +2800,7 @@ fn window_failing_q(
     None
 }
 
-/// Exact Boyer-Moore probe + full interior refinement over non-ambiguous `EdgeQ` (ZERO rescan!).
+/// Probes `EdgeQ` windows with Boyer-Moore and refines the interior edges of a surviving line.
 #[expect(
     clippy::too_many_arguments,
     reason = "Boyer-Moore probe with 64-edge fast path and 2048-edge general path"
@@ -3672,10 +3671,9 @@ fn scan_row_tile_q<const PAIR: bool>(
     *watch_slot = watch;
 }
 
-/// Fast 16-pixel SSE2 `i16` row scanner for `Direction::Rows`, scanning wide (and optionally
-/// peer when `PAIR == true`) in a single contiguous L1D pass with exact `d == change_q` resolution.
+/// Scans the wide rule and, when `PAIR` is true, its peer in one pass over the row.
+/// [`resolve_d_eq_change_q`] settles `d == change_q` ties in place.
 /// Returns `(w_lo, w_hi, p_lo, p_hi, has_plateau_cand)`.
-/// On the `< 0.01%` row where `wide.ambig` becomes `true`, caller falls back to `find_edges_absolute_raw`.
 #[expect(
     clippy::too_many_lines,
     clippy::similar_names,
@@ -3906,7 +3904,6 @@ pub(super) fn scan_row_q<const PAIR: bool>(
     (lo, hi, p_lo, p_hi, has_plateau_cand)
 }
 
-/// Window-local exact Boyer-Moore probe + direct compact-chain writer on non-ambiguous `EdgeQ`
 /// A strong regular run (`pairs >= strong_pairs`) recorded directly during `compact_planes`
 /// `StrongOnly` / `All` / `StrongPlusWeakMasked` so `emit_surviving_map_into` and
 /// `rm_q_collect_diff_tiles` can emit stripes directly from already-refined `EdgeQ`s without
@@ -4490,7 +4487,7 @@ fn emit_compact_run_q(
     }
 }
 
-/// (ZERO `rescan_line_exact_u32`!).
+/// Writes compact chains from `EdgeQ` without a strong run recorder for tests.
 #[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
@@ -4727,8 +4724,7 @@ fn probe_and_write_compact_chains_q_impl(
     emit_state.written_span()
 }
 
-/// Exact single-line `u32` rescan producing `FastEdge`s and final `(lo, hi)` for the rare ~1–3%
-/// of lines where `ambig` or `probe_q == NeedExact` triggers.
+/// Finds the edges of one line from exact `u32` luminance and returns the final `(lo, hi)`.
 #[inline]
 pub(super) fn rescan_line_exact_u32(
     plane: &[u32],
@@ -4774,7 +4770,7 @@ pub(super) fn rescan_line_exact_u32(
     (lo, hi)
 }
 
-/// Cold exact one-sided `u32` tie-breaker when `nh_q - nl_q == change_q`:
+/// Resolves a crossing tie (`nh_q - nl_q == change_q`) in place using exact luminance.
 /// - `rising == true`: checks whether any prior pixel in `[at - steps_back .. at)` is `<= cur - change`.
 /// - `rising == false`: checks whether any prior pixel in `[at - steps_back .. at)` is `>= cur + change`.
 #[cold]
@@ -5066,7 +5062,8 @@ fn pack_i16_mask8(v: &[i16; 8]) -> u32 {
     u32::from((m2[0] | m2[1]).cast_unsigned())
 }
 
-/// Scalar multi-crossing / `d == change_q` tie tail handler for a single lane in `0..8`.
+/// Handles the remaining crossings of one lane, using [`resolve_d_eq_change_q`] to settle
+/// `d == change_q` ties in place.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -5432,9 +5429,9 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
 
 /// The crossings of eight lanes over the eight rows of a strip.
 ///
-/// A change of exactly `change_q` counts as one here, though the exact luminance may decide against
-/// it. From there on the lane's crossings and bounds are only a guess, and so they are in a lane
-/// whose line for the other rule has parted. [`take_lane_alone_step8_q`] replaces them.
+/// A change of exactly `change_q` counts as a crossing here until [`resolve_d_eq_change_q`]
+/// settles the tie in place. [`take_lane_alone_step8_q`] replaces the provisional crossings
+/// and bounds from that point on, as it does when the other rule's line has parted.
 struct Crossings {
     /// A bit for each, eight to a row.
     at: u64,
@@ -5506,9 +5503,8 @@ fn find_crossings_step8_q(
 /// Takes eight lanes at once through the eight rows of a strip. Runs only where at least three of
 /// them are marked as possibly having a crossing.
 ///
-/// A lane leaves the eight for [`take_lane_alone_step8_q`] where a change is exactly `change_q`,
-/// which only the exact luminance decides, and where the other rule has a line of its own or needs
-/// one from here on.
+/// A lane leaves the eight for [`take_lane_alone_step8_q`] when [`resolve_d_eq_change_q`]
+/// must settle a tie in place or when the other rule has or needs a line of its own.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -7738,8 +7734,8 @@ fn scan_frame_q<const PAIR: bool, S: Pass>(
     }
 }
 
-/// Dispatches `frame_map_cached` directly on `EdgeQ` (ZERO rescan for `!ambig`!), falling back
-/// to `rescan_line_exact_u32` ONLY for the rare `< 0.5%` of lines where `ambig == true`.
+/// Probes the line's edges and writes compact chains. During the scan,
+/// [`resolve_d_eq_change_q`] has already settled any crossing ties in place.
 #[inline]
 #[expect(
     clippy::too_many_arguments,
@@ -10133,9 +10129,8 @@ mod tests {
         reason = "verifies the raw_mask gate on diverged lanes against scalar scan"
     )]
     fn raw_mask_gate_diverged_lanes_bit_exact() {
-        // Construct a PAIR=true frame where 5..8 columns in an 8-column chunk are STATE_DIVERGED
-        // (wake_mask has many bits set) while raw_mask has 0, 1, 2, 3, or 4 bits set, and verify
-        // 100% bit-exactness against scalar `scan_line_pair_fast`.
+        // Vary the number of crossings in a group whose wide and peer lanes have diverged.
+        // Compare the edge positions and directions with `scan_row_q::<true>` on each column.
         let width = 64_usize;
         let height = 96_usize;
         let change = 20_u32 * LUMINANCE_UNITS_PER_CD_M2;
@@ -10194,7 +10189,7 @@ mod tests {
                 &diag_g, &diag_g, false, &mut rm,
             );
 
-            // Compare every column's wide & peer edges against scalar `scan_row_q::<true>`.
+            // Scan each column as a row to get the expected wide and peer edges.
             let mut col_buf = vec![0_u32; height];
             let mut ref_lane = HotLaneQ::default();
             let mut ref_peer_pool = Vec::new();

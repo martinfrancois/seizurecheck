@@ -53,34 +53,10 @@ struct RedTransition {
     against_black: bool,
 }
 
-/// The red transition of `pixel` at the newest frame, if it has one.
-///
-/// A red transition needs an earlier frame, among those a luminance
-/// transition is compared with, at which the pixel was on the other side of
-/// the saturated-red test and far from its colour now. The newest such frame
-/// decides. Chromaticity is measured only once the saturated-red flags
-/// differ, which is rare, so a frame without red costs one comparison per
-/// pixel and earlier frame.
-///
-/// A pixel whose code values are the same as in the frame before has no
-/// transition at this frame, although the earlier frame is still among
-/// those. The transition is dated at the frames in which the pixel
-/// changes, which is what the admission rules compare between pixels:
-/// without this, the synchrony gate adds a pixel that turned red up to 66 ms
-/// ago to an area that changes now. See
-/// `docs/adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md`.
-/// For BT.709 primaries, every non-zero colour with `2 * R >= 5 * (G + B)` (`R/(R+G+B) >= 5/7`)
-/// lies within CIE 1976 u'v' distance `0.1824 < 0.2 = 1/5` of every saturated red (`R >= 4*(G+B)`).
-/// Because projective maps preserve convex hulls, the maximum distance is attained at extreme
-/// vertices and no exact chromaticity calculation is needed.
 #[inline]
-/// Exact BT.709 fast-path proving a non-red pixel is strictly within chromaticity distance
-/// `1/5` of EVERY saturated red (`R >= 4*(G + B)`) in BT.709 primaries.
-///
-/// The saturated-red region in CIE 1976 `(u', v')` is the triangle with vertices `(1,0,0)`,
-/// `(4,1,0)`, and `(4,0,1)`. Any linear light `(r, g, b)` with `r > 0` satisfying all three
-/// inequalities below lies strictly within distance `0.1998 < 1/5` of all three vertices,
-/// catching ~89% of within-fifth non-reds in integer arithmetic without evaluating `chroma8`.
+/// For BT.709 primaries, test three bounds in linear light. `128 * r` must be at least
+/// `257 * g + 72 * b`, `206 * g + 122 * b` and `120 * g + 186 * b`. With `r > 0`, these
+/// bounds put the colour strictly within a CIE 1976 u'v' distance of `1/5` of every saturated red.
 fn bt709_within_fifth_of_saturated_red(code: [u16; 3], table: &[u32; 256]) -> bool {
     if code[0] <= code[1] || code[0] <= code[2] {
         return false;
@@ -137,6 +113,18 @@ fn chroma8_fifth_fast(
     chroma8_fifth_fast_with(reduce_chroma8(table, uvd, a), table, uvd, b)
 }
 
+/// The red transition of `pixel` at the newest frame, if it has one.
+///
+/// Look back through the comparison window for a frame where the pixel's saturated-red
+/// flag differs from its flag now and the colours are far enough apart. The most recent
+/// such frame decides the transition. It rises if the pixel is saturated red now and
+/// falls otherwise.
+///
+/// The pixel's code values must also differ from those in the preceding frame.
+/// Otherwise the synchrony gate could count a pixel that turned red up to 66 ms ago
+/// alongside pixels changing now. See [ADR 0071].
+///
+/// [ADR 0071]: https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md
 #[expect(
     clippy::too_many_arguments,
     reason = "per-pixel sampled red transition check sharing caller-owned chromaticity caches"
@@ -1204,7 +1192,7 @@ pub(crate) fn compute_max_gb_for_red(table: &[u32; 256]) -> u8 {
     .expect("table index fits in u8")
 }
 
-/// Precomputed per-photometry lookup tables for `detect_single_channel_8_with_masks`
+/// Precomputed per-photometry lookup tables for `detect_single_channel_8_with_masks_soa`
 /// so doomed-leg pruning never rebuilds two 512B tables per 2-row tile.
 #[derive(Clone, Debug)]
 pub(crate) struct SingleChannelLut {
@@ -2772,8 +2760,9 @@ fn bt709_uvd32(table: &[u32; 256], [r, g, b]: [u8; 3]) -> [u32; 3] {
     [u >> sh, v >> sh, d >> sh]
 }
 
-/// Reduces an 8-bit colour's exact chromaticity `(4X, 9Y, X+15Y+3Z)` to 15-bit precision
-/// directly from the 1 KiB linear light table and 72-byte `uvd` matrix (L1-resident).
+/// Computes an 8-bit colour's `(4X, 9Y, X+15Y+3Z)` from the linear light table and `uvd` matrix.
+/// The common right shift is `50 - d.leading_zeros()` when positive, so the denominator
+/// retains at most 14 bits (`64 - 50`).
 #[inline]
 #[expect(
     clippy::many_single_char_names,
@@ -2793,10 +2782,12 @@ fn reduce_chroma8(table: &[u32; 256], uvd: &[[u64; 3]; 3], [r, g, b]: [u8; 3]) -
 /// Pure-integer proof that `seen` lies strictly within chromaticity distance `1/5` of the
 /// quantized saturated red extreme stored in `packed_uv` (`(q5:5, uq:5, vq:4)` with `tag = 1`).
 ///
-/// The 5+4-bit `1/128` cell center has max Euclidean error `sqrt(2)/256 = 0.005524`, and
-/// `reduce_chroma8` has max error `sqrt(2)/16384 = 0.000086`, total `<= 0.005611`.
-/// Comparing squared distance against `(198/1024)^2 = 0.193359^2` leaves a `> 0.0010`
-/// safety margin below `1/5 = 0.20`.
+/// The centre of a `1/128` cell is at most `sqrt(2)/256` from the reduced extreme.
+/// When `reduce_chroma8` shifts, the 14-bit denominator is at least `8192`. Truncating
+/// numerator and denominator changes each coordinate in `[0, 1]` by less than `1/8192`,
+/// so each colour moves by less than `sqrt(2)/8192` (about `0.000173`). Both `seen` and the
+/// extreme are reduced, so the sum is less than `0.005870`. That leaves over `0.00077`
+/// between `198/1024 + 0.005870` and `1/5`.
 #[inline]
 fn within_fifth_of_quantized_uv([us, vs, ds]: [u64; 3], packed_uv: u16) -> bool {
     let uq = u64::from((packed_uv >> 4) & 0x1F);
@@ -5330,8 +5321,8 @@ fn share_pair_extreme_uv_update_turning(
     }
 }
 
-/// Outlined exact-chromaticity fallback when `fast_uv16_bt709_check` is inconclusive (or
-/// primaries are not BT.709). Returns `(handled, emitted, ratio_dirty)`.
+/// Checks the chromaticity when `fast_uv_packed_bt709_check` is inconclusive or the
+/// primaries differ from BT.709. Returns `(handled, emitted, ratio_dirty)`.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,

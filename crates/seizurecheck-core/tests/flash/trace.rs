@@ -49,8 +49,8 @@ const SETS: [&str; 17] = [
     "wcagc_30fps_area03",
 ];
 
-/// The rule sets as the analysis and as Trace's lists name them, in the
-/// order of `RULE_SETS`.
+/// The analysis and Trace names for each rule set, in the order ITU-R BT.1702-3,
+/// Ofcom, WCAG 2.3.1, ISO 9241-391 and the Trace Center 2024 proposal.
 const RULE_SET_NAMES: [(RuleSet, TraceRuleSet); 5] = [
     (ITU_R_BT1702_3, TraceRuleSet::ItuR),
     (OFCOM_ANNEX_1, TraceRuleSet::Ofcom),

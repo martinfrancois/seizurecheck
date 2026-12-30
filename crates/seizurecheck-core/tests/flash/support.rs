@@ -30,11 +30,10 @@ use seizurecheck_testgen::{
 
 pub use seizurecheck_core::analysis::Verdict::{Fail, Pass};
 
-/// The five rule sets that fail at their flash limit, in the order of
-/// `RULE_SETS`: ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the
-/// Trace Center 2024 proposal. The NHK/JBA guideline is not among them: its
-/// relaxed tier decides in place of the flash limit, and its tests are in
-/// `nhk_jba`.
+/// The five rule sets that fail at their flash limit, in the order ITU-R BT.1702-3,
+/// Ofcom, WCAG 2.3.1, ISO 9241-391 and the Trace Center 2024 proposal.
+/// The NHK/JBA guideline has a relaxed tier that can decide the verdict in place
+/// of the flash limit. Its tests are in `nhk_jba`.
 pub const WITHOUT_A_TIER: [RuleSet; 5] = [
     ITU_R_BT1702_3,
     OFCOM_ANNEX_1,
