@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.0.1](https://github.com/martinfrancois/seizurecheck/compare/v1.0.0...v1.0.1) (2026-12-31)
+
+
+**Some videos that passed version 1.0.0 now fail, as they should.** Each of them already failed when it was checked with
+`--threads 1`, apart from the last one:
+
+- 8-bit video with light lines one pixel thick beside a slight flicker, checked against all six rule sets;
+- 10-bit or 12-bit video with stripes that move, rest for some seconds and move back;
+- 8-bit PQ or HLG video with a white above nominal right before red flashes.
+
+If one of these can be in videos you have checked, check them again.
+
+**Some MP4 and MOV files that got a verdict from version 1.0.0 now get none.** Version 1.0.0 could check them without
+noticing that a part was missing or unreadable, and some of them passed wrongly:
+
+- a file cut in the sound after its last picture;
+- a cut file with an edit list or another box that can't be read, also with `--to` before the cut;
+- a file with a `moov` box that states a wrong size and leaves out the video track;
+- a file with an `mdat` box after the `moov` box that states a size past the end of the file.
+
+The message names the box and the byte where it starts. Export the file again, or copy it again from its source.
+
+**The analysis version of every rule set goes up by one.** The frames of MPEG-2 video in an ASF file now have the times
+that the file states, so such a video can get another verdict.
+
+
+### Bug Fixes
+
+* **core:** find no red flash in a change of blue alone in 8-bit PQ video ([885955f](https://github.com/martinfrancois/seizurecheck/commit/885955f7658e64cb52c5e81132bd8c4d8651b647)), refs [#1312](https://github.com/martinfrancois/seizurecheck/issues/1312)
+* **core:** find patterns in 10-bit and 12-bit video after a rest ([aad814f](https://github.com/martinfrancois/seizurecheck/commit/aad814ff05a630d7cbd5e35fc093efe1486016d8)), refs [#1309](https://github.com/martinfrancois/seizurecheck/issues/1309)
+* **core:** find the start of a red change after a white above nominal ([6bba314](https://github.com/martinfrancois/seizurecheck/commit/6bba314d701048fff9dd277031736e14f3b0c16a)), refs [#1313](https://github.com/martinfrancois/seizurecheck/issues/1313)
+* **core:** see thin lines beside a flicker when all six rule sets run together ([3e4a458](https://github.com/martinfrancois/seizurecheck/commit/3e4a4586336573f7d7c6d934752bde4f3f652ba4)), refs [#1307](https://github.com/martinfrancois/seizurecheck/issues/1307)
+* **decode:** give an MP4 file with bytes after its last box its verdict ([d010e64](https://github.com/martinfrancois/seizurecheck/commit/d010e64d7881ebb25b1af58f9d395bf4a8e9dc85)), refs [#1124](https://github.com/martinfrancois/seizurecheck/issues/1124)
+* **decode:** go on after a repeated Theora frame when a still is read again ([94cbc48](https://github.com/martinfrancois/seizurecheck/commit/94cbc486732f486c943d7159f5037f25212ea6d9))
+* **decode:** read AVI headers with any number of lists inside one another ([b22c603](https://github.com/martinfrancois/seizurecheck/commit/b22c603bbfb6481a0e920c21781e3d7b6c0e76e0)), refs [#1350](https://github.com/martinfrancois/seizurecheck/issues/1350)
+* **decode:** refuse a cut file whose boxes cannot be read, also with `--to` ([e475542](https://github.com/martinfrancois/seizurecheck/commit/e475542c0897d4a0eafc074abc1f3c0f5170b6c0)), refs [#1246](https://github.com/martinfrancois/seizurecheck/issues/1246)
+* **decode:** use ASF picture times for MPEG-2 video ([b766927](https://github.com/martinfrancois/seizurecheck/commit/b76692730f5f6665cd67d5a3113bc02c0c005c8f)), refs [#1159](https://github.com/martinfrancois/seizurecheck/issues/1159)
+
 ## [1.0.0](https://github.com/martinfrancois/seizurecheck/compare/v0.7.1...v1.0.0) (2026-12-30)
 
 
