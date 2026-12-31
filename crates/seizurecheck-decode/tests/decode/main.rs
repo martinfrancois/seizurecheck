@@ -39,6 +39,7 @@ mod jpeg2000_whole_chroma;
 mod lossless;
 mod macroblock_syntax;
 mod made_up_sets;
+mod most_pixels;
 mod motion_codes;
 mod mpeg_set;
 mod orientation;

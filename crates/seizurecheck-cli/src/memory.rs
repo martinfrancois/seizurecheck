@@ -17,6 +17,7 @@
 
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::viewing_condition::ViewingCondition;
+use seizurecheck_decode::BESIDE_THE_VIDEO;
 use sysinfo::{ProcessesToUpdate, System};
 
 use crate::setting_names::SettingNames;
@@ -318,6 +319,42 @@ fn estimate(planned: &Planned<'_>, figures: &Figures) -> u64 {
         .saturating_add(FIXED)
 }
 
+/// How many times the pixels of the largest picture that can fit a coded picture may have. A decoder
+/// counts the whole blocks and the padded rows that a picture is stored in, and a stream can crop its
+/// pictures. Why: `docs/adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md`.
+const CODED_PIXELS: u64 = 2;
+
+/// The pixels a coded picture may have however little memory there is. A decoded one of 8 bytes per pixel
+/// takes 67 MB, which [`FIXED`] covers.
+const ALWAYS_DECODED: u64 = 4096 * 2048;
+
+/// The most pixels a coded picture may have for the analysis `planned`, whatever size that says, to
+/// have a chance of the memory `allowed`. A larger one never passes [`fit`], so the decoder need not
+/// take memory for it.
+pub fn most_pixels(planned: &Planned<'_>, allowed: Allowed) -> u64 {
+    let fitting = allowed.bytes().saturating_sub(FIXED) / per_pixel(planned);
+    fitting.saturating_mul(CODED_PIXELS).max(ALWAYS_DECODED)
+}
+
+/// The memory with which [`most_pixels`] lets a picture beside the video have this many `pixels`.
+pub fn needed_beside(planned: &Planned<'_>, pixels: u64) -> u64 {
+    pixels
+        .div_ceil(CODED_PIXELS * BESIDE_THE_VIDEO)
+        .saturating_mul(per_pixel(planned))
+        .saturating_add(FIXED)
+}
+
+/// The bytes per pixel of [`needed`] before the file says its frame rate. A high one only adds to them.
+fn per_pixel(planned: &Planned<'_>) -> u64 {
+    let one_pixel = Planned {
+        width: 1,
+        height: 1,
+        frames_per_second: None,
+        ..*planned
+    };
+    needed(&one_pixel) - FIXED
+}
+
 /// The bytes of `pictures` decoded pictures of `width` by `height` pixels, which the decoder
 /// threads of a file with this `codec` hold beside what the estimates count. The estimates cover the
 /// other codecs that decode on several threads, because they were measured with those.
@@ -354,6 +391,24 @@ impl Allowed {
             }
             Self::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
         }
+    }
+
+    /// How much memory there is, and what to do for a run that needs up to `at_most` bytes.
+    pub fn too_little(self, at_most: u64, names: SettingNames) -> String {
+        let fewer = names.fewer_rule_sets();
+        let remedy = match self {
+            Self::Stated(_) => format!(
+                "Allow more{}, such as {}, or {fewer}",
+                names
+                    .memory
+                    .map_or_else(String::new, |name| format!(" with {name}")),
+                names.memory_limit_of(&enough(at_most))
+            ),
+            Self::Available(_) => format!(
+                "Check the file on a machine with more memory, close other programs, or {fewer}"
+            ),
+        };
+        format!("{}. {remedy}", self.words(names))
     }
 
     /// What a warning tells the user to do for an analysis that needs up to `at_most` bytes.
@@ -448,23 +503,12 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
     let needed = needed(planned);
     let at_most = needed_at_most(planned);
     if needed > allowed.bytes() {
-        let remedy = match allowed {
-            Allowed::Stated(_) => format!(
-                "Allow more{}, such as {}, or {fewer}",
-                names
-                    .memory
-                    .map_or_else(String::new, |name| format!(" with {name}")),
-                // The higher estimate, so that the next run does not ask for more again.
-                names.memory_limit_of(&enough(at_most))
-            ),
-            Allowed::Available(_) => format!(
-                "Check the file on a machine with more memory, close other programs, or {fewer}"
-            ),
-        };
         return Fit::Short(format!(
             "the analysis of pictures of {width} by {height} pixels needs about {} of memory \
-             under the selected rule sets, and {has}. {remedy}",
-            gigabytes_up(needed)
+             under the selected rule sets, and {}",
+            gigabytes_up(needed),
+            // The higher estimate, so that the next run does not ask for more again.
+            allowed.too_little(at_most, names)
         ));
     }
     if at_most > allowed.bytes() {
@@ -537,7 +581,7 @@ mod tests {
     use seizurecheck_core::rule_set::RuleSet;
     use seizurecheck_core::viewing_condition::{Distance, Length, Screen, ViewingCondition};
 
-    use super::{Allowed, Fit, Planned, decoder_pictures, may_hold};
+    use super::{Allowed, Fit, Planned, decoder_pictures, may_hold, most_pixels};
     use crate::mapping::offered_rule_sets;
     use crate::setting_names::SettingNames;
 
@@ -738,6 +782,68 @@ mod tests {
             needed(1920, 1080, Some(60), &offered_rule_sets(), true),
             2_513_536_000
         );
+    }
+
+    /// The decoder may take every picture whose analysis fits, up to 16K, and none that can't fit and has
+    /// twice as many pixels.
+    #[test]
+    fn the_decoder_takes_every_picture_that_fits_and_none_twice_as_large() {
+        let all = offered_rule_sets();
+        let one = |at: usize| all[at..=at].to_vec();
+        let selections = (0..all.len()).map(one).chain([all.clone()]);
+        for rule_sets in selections {
+            for (width, height) in [(1920, 1080), (7680, 4320), (15360, 8640)] {
+                let planned = |factor: u32| Planned {
+                    width: width * factor,
+                    ..seen_at(width, height, &rule_sets)
+                };
+                let allowed = Allowed::Stated(super::needed(&planned(1)));
+                let most = most_pixels(&planned(1), allowed);
+                let pixels = u64::from(width) * u64::from(height);
+                assert_eq!(most, (2 * pixels).max(4096 * 2048));
+                assert!(!matches!(
+                    super::fit(&planned(1), allowed, OPTIONS),
+                    Fit::Short(_)
+                ));
+                assert!(matches!(
+                    super::fit(&planned(5), allowed, OPTIONS),
+                    Fit::Short(_)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn the_memory_named_for_a_picture_beside_the_video_lets_it_pass() {
+        let all = offered_rule_sets();
+        let planned = seen_at(1, 1, &all);
+        for pixels in [33_554_433, 64_000_000, 64_000_001, 1 << 40] {
+            let needed = super::needed_beside(&planned, pixels);
+            let most =
+                |bytes| most_pixels(&planned, Allowed::Stated(bytes)) * super::BESIDE_THE_VIDEO;
+            assert!(most(needed) >= pixels, "{pixels}");
+            assert!(
+                most(needed - 1) < pixels || most(0) >= pixels - 8,
+                "{pixels}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_small_picture_is_decoded_however_little_memory_there_is() {
+        let all = offered_rule_sets();
+        for bytes in [0, 1, 160_000_000, 160_000_001] {
+            let planned = seen_at(1920, 1080, &all);
+            assert_eq!(most_pixels(&planned, Allowed::Available(bytes)), 8_388_608);
+        }
+    }
+
+    fn seen_at(width: u32, height: u32, rule_sets: &[RuleSet]) -> Planned<'_> {
+        Planned {
+            width,
+            height,
+            ..seen(rule_sets, ViewingCondition::Default)
+        }
     }
 
     /// The highest peaks in typical video and in video that flashes over the whole frame, in bytes per

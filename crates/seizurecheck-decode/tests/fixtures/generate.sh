@@ -1121,6 +1121,37 @@ mapfile -t second < <(raw yuv420p 64x32)
 ff "${first[@]}" "${second[@]}" -map 0:v -map 1:v -frames:v 3 -an -threads 1 \
   -map_metadata -1 -fflags +bitexact -flags:v +bitexact "${ffv1[@]}" \
   -disposition:v:0 0 -disposition:v:1 default "$media/two-video-streams.mkv"
+# Two video streams of the default disposition: the first has larger pictures that flash, the second is
+# gray.
+log two-video-streams-the-larger-one-flashes.mov
+ff -f lavfi -i "color=c=black:s=128x64:r=10:d=3,drawbox=c=white:t=fill:enable='mod(n\\,2)'" \
+  -f lavfi -i "color=c=gray:s=64x32:r=5:d=3" -map 0:v -map 1:v -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -vf setsar=1 -c:v:0 mjpeg -pix_fmt:v:0 yuvj420p \
+  -c:v:1 mjpeg -pix_fmt:v:1 yuvj420p -disposition:v default \
+  "$media/two-video-streams-the-larger-one-flashes.mov"
+# A video of 64 by 32 pixels with cover art of 256 by 128.
+log cover-art-larger-than-the-video.mp4
+ff -f lavfi -i "testsrc2=s=64x32:r=25:d=0.12" -f lavfi -i "color=c=gray:s=256x128:r=25:d=0.04" -map 0:v -map 1:v \
+  -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf setsar=1 -c:v:0 mjpeg -pix_fmt:v:0 yuvj420p -c:v:1 png -pix_fmt:v:1 rgb24 \
+  -disposition:v:1 attached_pic "$media/cover-art-larger-than-the-video.mp4"
+# VC-2, which FFmpeg reads with its Dirac decoder.
+log vc2.mkv
+ff -f lavfi -i "testsrc2=s=128x64:r=25" -frames:v 3 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -vf setsar=1 -c:v vc2 -strict -1 -b:v 5M -pix_fmt yuv420p \
+  "$media/vc2.mkv"
+log vc2.ts
+ff -i "$media/vc2.mkv" -c copy -map_metadata -1 -fflags +bitexact "$media/vc2.ts"
+
+# Small pictures, then ones of 4096 by 2176 pixels, more than fit in the memory of a small run. B-frames keep
+# the last small pictures in the decoder until it reads the first large one.
+log h264-grows-to-4096-by-2176.h264
+for size in 128x68 4096x2176; do
+  ff -f lavfi -i "color=c=gray:s=$size:r=25:d=0.6,format=yuv420p" -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -c:v libx264 -preset ultrafast -bf 3 -threads 1 "$media/part-$size.h264"
+done
+cat "$media/part-128x68.h264" "$media/part-4096x2176.h264" > "$media/h264-grows-to-4096-by-2176.h264"
+rm "$media/part-128x68.h264" "$media/part-4096x2176.h264"
 # A picture attached to an audio file, as cover art is, and no video.
 log attached-picture-only.m4a
 mapfile -t picture < <(raw rgb24 16x8)

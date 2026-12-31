@@ -8,17 +8,26 @@ use std::fs;
 use std::path::PathBuf;
 
 use libfuzzer_sys::fuzz_target;
-use seizurecheck_decode::VideoFile;
+use seizurecheck_decode::{Options, VideoFile};
 
 /// A file of 340 bytes can hold a large picture that repeats a thousand times. Reading all of it is
 /// slow but no fault, and libFuzzer would end every run with it as a hang.
 const PIXELS_READ: u64 = 1 << 23;
 
+/// The most pixels of a picture that is decoded. The command always gives the decoder such a limit, from
+/// the memory there is. A picture beside the video may have four times as many, which still takes less than
+/// libFuzzer's limit of 2,560 MB.
+const MOST_PIXELS: u64 = 4096 * 4096;
+
 fuzz_target!(|bytes: &[u8]| {
     // FFmpeg reads files by path, so the bytes go to a file of this process first.
     let path = input_path();
     fs::write(&path, bytes).expect("the input is written");
-    if let Ok(mut video) = VideoFile::open(&path) {
+    let options = Options {
+        most_pixels: Some(MOST_PIXELS),
+        ..Options::default()
+    };
+    if let Ok(mut video) = VideoFile::open_with(&path, &options) {
         let format = video.info().format;
         let frames = PIXELS_READ.div_ceil(u64::from(format.width) * u64::from(format.height));
         for frame in video

@@ -45,6 +45,14 @@ the same Apache-2.0 licence as the pictures. The two headers give FFmpeg the pro
 full-range fields 0 and 1 for profile 5, 1 and 0 for profile 8. A check of only the first
 picture would miss the profile 5 refusal.
 
+`two-video-streams-the-larger-one-flashes.mov` holds two Motion JPEG streams of the default disposition: a
+black and white flash of 128 by 64 pixels and gray pictures of 64 by 32. FFmpeg picks the first for its
+bit rate, which it knows only after it read ahead. `cover-art-larger-than-the-video.mp4` has a video of 64
+by 32 pixels and an attached PNG picture of 256 by 128. `vc2.mkv` and `vc2.ts` hold the same three
+VC-2 pictures of 128 by 64, whose decoder in FFmpeg does not name a size that is above its limit. The
+transport stream does not state the size either. `h264-grows-to-4096-by-2176.h264` has 15 gray pictures of
+128 by 68 pixels before 15 larger ones.
+
 `dolby-vision-profile-7-in-two-tracks.mp4` has two video tracks: the first states a base layer
 and holds the test picture, the second states an enhancement layer alone and holds a grey one.
 Two Matroska files hold the same two pictures. The track of the grey one has a configuration

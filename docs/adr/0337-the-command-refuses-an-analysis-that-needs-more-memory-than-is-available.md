@@ -24,6 +24,9 @@ second estimate has a frame-rate term of its own, and both estimates are higher.
 Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): too
 little memory ends the run with code 3.
 
+Narrowed by [ADR 0737](0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md): a picture with more
+than twice the pixels that fit, and more than 4096 by 2048, is refused before it is decoded.
+
 ## Context and Problem Statement
 
 The analysis holds planes of the frame's size for as long as it runs. Under all six rule sets an

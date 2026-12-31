@@ -94,6 +94,7 @@ mod webp;
 pub use colour::ColourTags;
 pub use composition_playlist::Package;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
+pub use ffi::BESIDE_THE_VIDEO;
 pub use info::{
     AvcIntraSet, Crop, DroppedPictures, EmptyFrameSlots, EnlargedFrames, LeadingPictures, Notes,
     PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,

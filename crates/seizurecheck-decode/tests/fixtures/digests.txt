@@ -107,6 +107,7 @@ refused  composition-playlist-of-an-imf-package.xml
 d8e10a899dcf2099d9284dcbf218e4dc8c288d7f7e098419daa9db8c1d70f2b8  container-crop-around-a-flash.mkv
 41468aaca666446ae7bd1153c1dbc4451b6b0dc73b97ad725130cd1ffb0a7897  container-crop-around-a-flash.mp4
 30be21fcd5a3fd4b3cd3e9af4cea3bb8ff514872d300f0f5921266c392f7b679  container-crop-over-a-flashing-border.mkv
+35fe4a2fda1113fc26adf17334f14aaf6f22da3567107011507f396a529be7a9  cover-art-larger-than-the-video.mp4
 f3d0651d5fba9efcdfb28567964a893ffff50d651c3cb7089a02dc829b6b048d  cut-after-a-picture-shown-later-past-a-wrap.h264
 6daaf5b41bcdd27620c0bfcbc148c57483599545557e4aec0a314e0e58d4e099  cut-after-a-picture-shown-later.h264
 778b68b4c316815e873d419a3d598247dd5ed3382dcab7e7049e0a91f13725d0  cut-after-a-picture-shown-later.hevc
@@ -469,6 +470,7 @@ b2c5309f714b1c832bafc4f6f7693463ec9c2ed87d8051fe11f764dda4bebd89  h264-four-open
 aa04126343b094eb14e0d4382953e0d76a26d0ed1cacda905e43640ae36f0b5c  h264-four-open-groups.ts
 refused  h264-frame-numbers-skip-the-zero.h264
 67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-frame-numbers-start-again-from-zero.h264
+refused  h264-grows-to-4096-by-2176.h264
 03a8cc6985e8f3479024456b4efe480395b8e934391fc8552de4c6af5a3ef8ba  h264-high-10-intra-full-range.mxf
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
@@ -914,6 +916,7 @@ d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-bac
 refused  times-step-back-at-a-join.mkv
 refused  track-outside-the-movie-box-with-a-late-edit-list.mp4
 13e4e9b6c82b03cada9c24665d8bf9d13177575fb805e7a3aebcc753fb1ef691  transfer-message-twice.hevc
+22d40784aa38b68fc48e97afe93979c60b2114d525578bac3c795700bbeb87db  two-video-streams-the-larger-one-flashes.mov
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
@@ -1024,6 +1027,8 @@ eda506a57e32dcc252f1d120a4224a82dd609154734d9b58db1c491595337dc7  unsupported-yu
 389ba347a10ac5bed5642ee56886d1c23a6879548b24406752ecd0a5b2f3ea7c  untagged-flash-lossless.webp
 04fbf3723edac2308fe7e2792d13dc819f70e1147be81d5a6ed5282fd7c4f5e6  untagged-flash-lossy.webp
 2faf7d14b2b838ff92a3910d5de3815dbb3cab38398258801192fb339cdc4c6e  untagged-flash.avif
+0b13eee1e9a67e91f8d541253dc304db86a508a5d5f4615163b75790ddfb8430  vc2.mkv
+9eea4df399b43b1695ed23c3e4b60f764a6fe124014d2e36b4c3bbf695253b63  vc2.ts
 fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-transition-1000-ms-after-the-first.mkv
 9d5ae59e18fdf248bb84363bd7b34d8d94795923ac8603afae3449e10f2d3492  vfr-seventh-transition-999-ms-after-the-first.mkv
 refused  vp8-alpha.webm

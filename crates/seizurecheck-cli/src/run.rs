@@ -20,8 +20,8 @@ use seizurecheck_core::rule_set::{Interval, RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{
-    DecodeError, DisplayMatrix, Notes, Options, OtherShapes, Presentation, PresentationDecodeError,
-    PresentationState, PresentedVideo, VideoFile, VideoInfo,
+    DecodeError, DisplayMatrix, Notes, Options, OtherShapes, PictureSize, Presentation,
+    PresentationDecodeError, PresentationState, PresentedVideo, VideoFile, VideoInfo,
 };
 use seizurecheck_report::{self as report, Mark, Report, ReportError, Verdict};
 
@@ -632,8 +632,12 @@ fn frames_for_every_picture(
         pass: None,
     };
     let end = limited.and_then(|(range, margins)| range.to()?.checked_add(margins.after));
-    let video = VideoFile::open_with(&check.file, &options).map_err(|error| {
-        NoVerdict::decoding(&check.file, &PresentationDecodeError::Decode(error))
+    let video = VideoFile::open_with(&check.file, &options).map_err(|error| match error {
+        DecodeError::TooManyPixels { size } => too_many_pixels(check, size, available_memory),
+        error @ DecodeError::TooManyPixelsBeside { size } => {
+            too_many_pixels_beside(check, &error, size, available_memory)
+        }
+        error => NoVerdict::decoding(&check.file, &PresentationDecodeError::Decode(error)),
     })?;
     let info = video.info().clone();
     let on_its_side = matches!(
@@ -705,12 +709,19 @@ fn check_using(
         frames,
         &Options {
             decode_threads,
+            most_pixels: most_pixels(check, available),
             ..decoder_options()
         },
     );
     let options = reading.options;
     let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
         Ok(video) => video,
+        Err(DecodeError::TooManyPixels { size }) => {
+            return Err(too_many_pixels(check, size, available));
+        }
+        Err(error @ DecodeError::TooManyPixelsBeside { size }) => {
+            return Err(too_many_pixels_beside(check, &error, size, available));
+        }
         Err(_) if decode_threads > 1 => {
             progress.step("retrying with one decoder thread", 0);
             return check_using(
@@ -792,6 +803,9 @@ fn check_using(
     }
     let first = match video.next() {
         Some(Ok(frame)) => frame,
+        Some(Err(PresentationDecodeError::Decode(DecodeError::TooManyPixels { size }))) => {
+            return Err(too_many_pixels(check, size, available));
+        }
         Some(Err(_)) | None if decode_threads > 1 => {
             drop(video);
             drop((options, other_reading));
@@ -881,6 +895,10 @@ fn check_using(
         }
         Err(error) => return Err(error),
     };
+    if let Some(PresentationDecodeError::Decode(DecodeError::TooManyPixels { size })) = read.refused
+    {
+        return Err(too_many_pixels(check, size, available));
+    }
     // Shrinking a larger picture would lose detail of it, and one frame can't stand for two shapes. Why:
     // docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md and
     // docs/adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md.
@@ -950,6 +968,19 @@ fn check_using(
     if read.offers_one_frame {
         return Err(NoVerdict::still(path));
     }
+    // The analysis met no picture that is too large. A limit could only take something from the report now,
+    // because the readings after it can decode a little further than the analysis did.
+    let options = Options {
+        most_pixels: None,
+        ..options
+    };
+    let other_reading = other_reading.map(|reading| shapes::Reading {
+        options: Options {
+            most_pixels: None,
+            ..reading.options
+        },
+        ..reading
+    });
     let (file_read, notes, kept_frame) = (read.decoded, read.notes, read.map_frame);
     let colours = read.colours;
     if let Some(reason) = check
@@ -2103,6 +2134,58 @@ fn memory_fit_of(
     memory::fit(&planned(check, size, rate), allowed, check.names)
 }
 
+/// The most pixels a coded picture of the file may have, so that the decoder takes no memory for one
+/// whose analysis can't fit. `None` when the system does not say how much memory there is. Why:
+/// `docs/adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md`.
+fn most_pixels(check: &Check, available_memory: Option<u64>) -> Option<u64> {
+    let allowed = allowed_memory(check, available_memory)?;
+    of_each_part(check, |part| memory::most_pixels(part, allowed))
+        .into_iter()
+        .max()
+}
+
+/// What `of` says of the rule sets that measure the same frames where the shape of the pictures changes. They
+/// are analysed one after the other then, so each part needs less memory.
+fn of_each_part(check: &Check, of: impl Fn(&memory::Planned<'_>) -> u64) -> Vec<u64> {
+    shapes::read_on_their_own(&check.rule_sets)
+        .into_iter()
+        .filter(|rule_sets| !rule_sets.is_empty())
+        .map(|rule_sets| of(&planned(&check.of_the_same_frames(rule_sets), (1, 1), None)))
+        .collect()
+}
+
+/// Why the decoder took no picture of `size`, which has more than [`most_pixels`].
+fn too_many_pixels(check: &Check, size: PictureSize, available_memory: Option<u64>) -> NoVerdict {
+    let fit = allowed_memory(check, available_memory).map(|allowed| {
+        let planned = planned(check, (size.width, size.height), None);
+        memory::fit(&planned, allowed, check.names)
+    });
+    if let Some(memory::Fit::Short(refusal)) = fit {
+        return NoVerdict::unfinished(&check.file, refusal);
+    }
+    NoVerdict::unfinished(&check.file, DecodeError::TooManyPixels { size })
+}
+
+/// The same for a picture of `size` beside the video, which `error` tells of.
+fn too_many_pixels_beside(
+    check: &Check,
+    error: &DecodeError,
+    size: PictureSize,
+    available_memory: Option<u64>,
+) -> NoVerdict {
+    let pixels = u64::from(size.width) * u64::from(size.height);
+    let needed = of_each_part(check, |part| memory::needed_beside(part, pixels))
+        .into_iter()
+        .min();
+    let reason = allowed_memory(check, available_memory)
+        .zip(needed)
+        .map_or_else(
+            || error.to_string(),
+            |(allowed, needed)| format!("{error}, and {}", allowed.too_little(needed, check.names)),
+        );
+    NoVerdict::unfinished(&check.file, reason)
+}
+
 /// The memory the analysis may take, or `None` when the system does not say.
 fn allowed_memory(check: &Check, available_memory: Option<u64>) -> Option<memory::Allowed> {
     check
@@ -3221,7 +3304,19 @@ fn offer(
             .map(|_| KeptFrame::of(&frame));
         let offered = worker(frame, next).map_err(|error| NoVerdict::analysis(path, &error))?;
         if offered == Offered::Ended {
-            stopped = true;
+            // The decoder met that picture before it gave the last ones of the range, and then what those
+            // say about the file is missing.
+            refused = frames_left
+                .next_if(|next| {
+                    matches!(
+                        next,
+                        Err(PresentationDecodeError::Decode(
+                            DecodeError::TooManyPixels { .. }
+                        ))
+                    )
+                })
+                .and_then(Result::err);
+            stopped = refused.is_none();
             break;
         }
         map_frame = kept.or(map_frame);
@@ -4014,6 +4109,64 @@ mod tests {
                 "frame {wanted} wanted from {start}"
             );
         }
+    }
+
+    /// The decoder can meet the picture before it gives the last ones of the range, and then the notes about
+    /// the file would lack them.
+    #[test]
+    fn a_picture_too_large_right_after_the_range_ends_the_run_and_damage_there_does_not() {
+        use seizurecheck_core::analysis::Offered;
+        use seizurecheck_core::frame::{Frame, Pixels, TimeBase, Timestamp};
+        use seizurecheck_decode::{DecodeError, PictureSize, Position, PresentationDecodeError};
+
+        let (mut format, _) = fixture_1080p25_info();
+        format.width = 2;
+        format.height = 2;
+        format.colour.matrix = seizurecheck_core::colour::Matrix::Identity;
+        let refused_by = |error: &DecodeError, after: i64| {
+            let time_base = TimeBase::new(1, 25).expect("a time base");
+            let frames = (0..after)
+                .map(|pts| {
+                    let pixels = Pixels::PackedRgb(vec![64; 12]);
+                    Ok(Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame"))
+                })
+                .chain([Err(PresentationDecodeError::Decode(error.clone()))]);
+            let offers = super::offer(
+                frames,
+                &mut |frame, _| {
+                    Ok(match frame.timestamp().pts {
+                        3.. => Offered::Ended,
+                        _ => Offered::Analysed,
+                    })
+                },
+                None,
+                &mut super::Listener {
+                    path: std::path::Path::new("video"),
+                    progress: &super::Silent,
+                    close_frames: None,
+                },
+            )
+            .expect("frames to offer");
+            assert_eq!(offers.stopped, offers.refused.is_none());
+            offers.refused.map(|error| error.to_string())
+        };
+        let too_large = DecodeError::TooManyPixels {
+            size: PictureSize {
+                width: 4096,
+                height: 2176,
+            },
+        };
+        assert_eq!(refused_by(&too_large, 4), Some(too_large.to_string()));
+        // The frame at 4 came before it, so nothing is missing.
+        assert_eq!(refused_by(&too_large, 5), None);
+        let damaged = DecodeError::Damaged {
+            position: Position {
+                frame: 4,
+                byte: None,
+            },
+            message: "words".to_owned(),
+        };
+        assert_eq!(refused_by(&damaged, 4), None);
     }
 
     /// Keeps the warnings it gets.

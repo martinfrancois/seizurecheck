@@ -71,6 +71,29 @@ enum Kind {
     Unstarted,
     /// One of the lines of [`REFERENCE_TRACES`], which is no error.
     Trace,
+    /// The error of a picture with more pixels than the decoder may take, see [`too_large`].
+    TooLarge(TooLarge),
+}
+
+/// The width and height in pixels of a picture with more pixels than the decoder may take.
+pub(crate) type TooLarge = (u32, u32);
+
+/// How the lines start and go on that FFmpeg and dav1d log where a picture has more pixels than the
+/// option `max_pixels` allows (`av_image_check_size2` in `libavutil/imgutils.c` and
+/// `dav1d_parse_obus` in dav1d's `src/obu.c`). The width and the height stand in between.
+const TOO_LARGE: [(&str, &str); 2] = [
+    ("Picture size ", " exceeds specified max pixel count "),
+    ("Frame size ", " exceeds limit "),
+];
+
+/// Whether an error FFmpeg logged as `text` says that a picture has more pixels than the decoder may
+/// take.
+fn too_large(text: &str) -> Option<TooLarge> {
+    TOO_LARGE.iter().find_map(|(start, end)| {
+        let (size, _) = text.strip_prefix(start)?.split_once(end)?;
+        let (width, height) = size.split_once('x')?;
+        Some((width.parse().ok()?, height.parse().ok()?))
+    })
 }
 
 /// The errors FFmpeg's H.264 parser and decoder log for a packet whose picture parameter set they
@@ -238,6 +261,16 @@ impl Sink {
         if errors.peek().is_some() && errors.all(|message| message.text == text) && harmless() {
             messages.clear();
         }
+    }
+
+    /// The size of the picture an error is about that has more pixels than the decoder may take, or
+    /// `None` when no such error waits.
+    pub(crate) fn too_large(&self) -> Option<TooLarge> {
+        let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        messages.iter().find_map(|message| match message.kind {
+            Kind::TooLarge(size) => Some(size),
+            Kind::Error | Kind::Unstarted | Kind::Trace => None,
+        })
     }
 
     /// Whether messages wait and FFmpeg's own video decoders logged every one of them.
@@ -539,13 +572,13 @@ unsafe extern "C" fn callback<V>(
         text.to_owned()
     };
     // SAFETY: `format` is a C string, see the function's contract.
-    let kind = match (
-        is_reference_trace,
-        is_unstarted(unsafe { CStr::from_ptr(format) }, &text),
-    ) {
-        (true, _) => Kind::Trace,
-        (false, true) => Kind::Unstarted,
-        (false, false) => Kind::Error,
+    let format = unsafe { CStr::from_ptr(format) };
+    let kind = if is_reference_trace {
+        Kind::Trace
+    } else if is_unstarted(format, &text) {
+        Kind::Unstarted
+    } else {
+        too_large(&text).map_or(Kind::Error, Kind::TooLarge)
     };
     let message = match name {
         Some(name) => format!("{name}: {text}"),
@@ -805,6 +838,24 @@ mod tests {
         // The decoder seizurecheck opened logs it for a packet it got.
         sink.push("h264: no frame!".to_owned(), false, Kind::Unstarted);
         assert!(!sink.holds_only_unstarted_reading_ahead());
+    }
+
+    #[test]
+    fn a_line_about_too_many_pixels_gives_the_size_where_it_has_one() {
+        for (line, size) in [
+            (
+                "Picture size 8000x4000 exceeds specified max pixel count 1000, see the \
+                 documentation if you wish to increase it",
+                Some((8000, 4000)),
+            ),
+            (
+                "Frame size 8000x4000 exceeds limit 1000",
+                Some((8000, 4000)),
+            ),
+            ("Picture size 0x4000 is invalid", None),
+        ] {
+            assert_eq!(too_large(line), size, "{line}");
+        }
     }
 
     #[test]

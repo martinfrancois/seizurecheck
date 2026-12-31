@@ -275,12 +275,14 @@ such as B pictures or a scene change between chosen pictures, the script uses th
 
 ## Fuzzing the decoder
 
-`crates/seizurecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file,
-opens that file as a user's file is opened, reads its frames, up to about 8 million pixels, and then
-`VideoFile::notes`. An error from the decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the
-target. The fuzz crate is a workspace of its own, so `cargo build` and `cargo test` in the root
-never build libFuzzer, and `ci/check.sh` checks only that it is formatted, that its lockfile is
-current and that it builds.
+`crates/seizurecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file, opens
+that file as a user's file is opened, reads its frames, up to about 8 million pixels, and then
+`VideoFile::notes`. The decoder takes no picture of more than 4096 by 4096 pixels, as the command limits it by
+the memory there is ([ADR
+0737](../adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md)). An error from the
+decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the target. The fuzz
+crate is a workspace of its own, so `cargo build` and `cargo test` in the root never build libFuzzer, and
+`ci/check.sh` checks only that it is formatted, that its lockfile is current and that it builds.
 
 ### On GitHub
 
