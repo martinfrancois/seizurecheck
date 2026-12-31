@@ -1153,6 +1153,9 @@ Platform, language and decoding:
 - [ADR 0735](adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md): a cut file with
   an edit list or another box that seizurecheck cannot read gets no verdict, also for a time range
   before the cut
+- [ADR 0736](adr/0736-the-shift-ffmpeg-adds-to-a-part-of-the-frame-times-is-taken-out.md): where FFmpeg
+  moves only a part of the frame times of a fragmented MP4 file later, because of negative composition
+  offsets, seizurecheck takes the difference out
 
 - [ADR 0242](adr/0242-mxf-stated-footers-must-fit-the-file.md): an MXF header's stated
   footer must fit the file, and a zero header footer offset gets the unstated-length note
