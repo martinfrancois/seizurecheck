@@ -74,16 +74,22 @@ https://github.com/martinfrancois/seizurecheck/blob/main/docs/installation.md#su
   and needs no system library.
 
 - macOS 11.0 or newer: the program is not signed or notarised by Apple, so
-  macOS refuses to open a downloaded copy. Remove the quarantine mark from the
-  checked file, then run it:
+  macOS refuses to open a downloaded copy. If it shows a message about
+  seizurecheck, do not press "Move to Trash"; close the message. Then, in the
+  terminal, go to the extracted folder, the one that holds seizurecheck, remove
+  the quarantine mark from the checked file and run it:
 
     xattr -d com.apple.quarantine seizurecheck
+    ./seizurecheck --version
 
 - Windows 10 or newer, x86-64: the program is not signed, and it needs no
-  Visual C++ runtime. If Windows blocks it, run this once in PowerShell in the
-  folder of the checked file:
+  Visual C++ runtime. Start it in PowerShell, not with a double-click. If
+  Windows says that it protected your PC, press "Don't run". Then, in
+  PowerShell, go to the extracted folder, the one that holds seizurecheck.exe,
+  remove the download mark from the checked file and run it:
 
     Unblock-File seizurecheck.exe
+    .\seizurecheck.exe --version
 
 What this archive holds
 -----------------------
