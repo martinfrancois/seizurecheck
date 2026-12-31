@@ -14,10 +14,10 @@ jobs:
     permissions:
       issues: write
       pull-requests: read
-    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@0ced3c2b8b17c53f6e0dcb6c0733f2de5c01a58b # v1.6.0
+    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@d42479be5ffdb53c63013c5be70ce7750522f274 # v1.9.0
     with:
       max-open-claims: 3
-      # Without this, work awaiting review takes up a slot. See docs/adr/0400-count-only-issues-without-an-open-pr.md
+      # With false, work awaiting review would take up a slot. See docs/adr/0400-count-only-issues-without-an-open-pr.md
       exclude-open-prs: true
       claim-labels: help wanted
       blocking-labels: blocked,needs triage
@@ -31,7 +31,7 @@ jobs:
     permissions:
       issues: read
       pull-requests: write
-    uses: martinfrancois/.github/.github/workflows/pr-claim-check.yml@0ced3c2b8b17c53f6e0dcb6c0733f2de5c01a58b # v1.6.0
+    uses: martinfrancois/.github/.github/workflows/pr-claim-check.yml@d42479be5ffdb53c63013c5be70ce7750522f274 # v1.9.0
     with:
       cleanup-only: true
       delete-resolved: true

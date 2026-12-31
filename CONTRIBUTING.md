@@ -69,6 +69,9 @@ Even at the limit, you can claim an available issue your open pull request cover
 If you close the pull request and the issue stays open, it counts again unless
 another open pull request of yours covers it.
 
+If the bot refuses a claim because of this limit and you have room again within 30 days,
+it tells you once, as long as the issue is still free.
+
 If you haven't opened a pull request for the issue 14 days after you were assigned (or after your
 last comment there), the bot asks in the issue whether you're still working on it. Reply there or
 open a pull request, a draft is fine; if neither happens within 7 days of that reminder, the bot
