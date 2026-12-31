@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.2](https://github.com/martinfrancois/seizurecheck/compare/v1.0.1...v1.0.2) (2026-12-31)
+
+
+**Some fragmented MP4 files that passed earlier versions now fail, as they should.** In a file whose composition offsets
+become more negative from one fragment to the next, later frames got a time that was one or more frames too late, so a
+flash sequence could seem slower than it is. FFmpeg writes such files with `-movflags +dash+negative_cts_offsets` and
+similar options. If you have checked fragmented MP4 files with negative offsets, check them again.
+
+**Some files that got a verdict now get none.** The message says why:
+
+- a file with very large pictures, when there is too little memory for them. The memory is now compared before the first
+  picture is decoded, also for cover art, for a second video stream and for larger pictures right after the end of a time
+  range. Such a run ends with exit code 3, where it could end with no message before. More memory gives the verdict.
+- a damaged fragmented MP4 file whose boxes don't tell which times its frames have, and one where FFmpeg leaves out
+  frames.
+
+**The analysis version of every rule set goes up by one.** Reports on 8-bit SDR video with a few flat stripes can also
+name one more interpretation, `bounded-flat-stripe-turns`. No video is known whose verdict changes because of it.
+
+
+### Bug Fixes
+
+* **core:** find flat stripes with few edges in 8-bit SDR video on several threads ([51e8346](https://github.com/martinfrancois/seizurecheck/commit/51e8346a85a0659b801e46d389352b642889e9d6)), refs [#1310](https://github.com/martinfrancois/seizurecheck/issues/1310)
+* **decode:** avoid i64 overflow in Reached::packet ([#1378](https://github.com/martinfrancois/seizurecheck/issues/1378)) ([cc94238](https://github.com/martinfrancois/seizurecheck/commit/cc9423849154b2d7c96b3b5b88c32976e5f4bb3d)), refs [#1349](https://github.com/martinfrancois/seizurecheck/issues/1349)
+* **decode:** check the memory before the first picture is decoded ([c92ea3a](https://github.com/martinfrancois/seizurecheck/commit/c92ea3a579f7cbb0749be08f2321ce6d318b12a2))
+* **decode:** give fragments with growing negative offsets their own times ([0bf1e4a](https://github.com/martinfrancois/seizurecheck/commit/0bf1e4a1ea021f95a912f5485b3ab439be39581d)), refs [#1251](https://github.com/martinfrancois/seizurecheck/issues/1251)
+* **report:** remove the misleading failure note below count charts ([#1259](https://github.com/martinfrancois/seizurecheck/issues/1259)) ([b1c834e](https://github.com/martinfrancois/seizurecheck/commit/b1c834e577332eaccffbfdf69f184c182a64a19b))
+* **report:** separate three or more area-limit windows in HTML ([#1385](https://github.com/martinfrancois/seizurecheck/issues/1385)) ([1ea3718](https://github.com/martinfrancois/seizurecheck/commit/1ea37185db438210f1c77e72a2dfdff338957b93))
+* state the NHK/JBA relaxed duration threshold as 11 or more transitions ([#1248](https://github.com/martinfrancois/seizurecheck/issues/1248)) ([fd12f1b](https://github.com/martinfrancois/seizurecheck/commit/fd12f1b8ee48eedc95975b2343e1774e0b23f670))
+* **xtask:** reject empty, ".", and ".." in ffmpeg::is_name ([#1384](https://github.com/martinfrancois/seizurecheck/issues/1384)) ([8f6a642](https://github.com/martinfrancois/seizurecheck/commit/8f6a6423b19b46f0840eb47d532857afdfac10f3))
+
 ## [1.0.1](https://github.com/martinfrancois/seizurecheck/compare/v1.0.0...v1.0.1) (2026-12-31)
 
 
