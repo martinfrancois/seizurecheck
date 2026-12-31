@@ -20,7 +20,7 @@ mod pes;
 mod program;
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, CString, c_int};
 use std::fs::File;
 use std::io::{self, BufReader, Seek as _, SeekFrom};
@@ -63,7 +63,7 @@ use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::video_file::{ANIMATED_WEBP, AVIF_SEQUENCE_BRAND};
 use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf, vvc, webp};
-use log::Sink;
+use log::{Sink, TooLarge};
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
 // not name it for a static build.
@@ -667,7 +667,49 @@ pub(crate) enum FaultCause {
     NotRead,
     /// Nothing: the system failed to read the file or had no memory left.
     Interrupted,
+    /// Nothing: a picture has more pixels than the caller allows.
+    TooLarge(TooLarge),
+    /// The same for a picture that FFmpeg only reads ahead in and that is not the video, such as cover art.
+    TooLargeBeside(TooLarge),
 }
+
+/// What the caller of [`Source`] allows its decoder.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Allowed {
+    /// How many threads it may decode on.
+    pub(crate) threads: usize,
+    /// How many pixels a coded picture may have, or `None` for all that FFmpeg takes.
+    pub(crate) pixels: Option<u64>,
+}
+
+#[cfg(test)]
+impl Allowed {
+    const ONE_THREAD: Self = Self {
+        threads: 1,
+        pixels: None,
+    };
+}
+
+/// The name of FFmpeg's option for the most pixels of a picture. FFmpeg compares it with the size a
+/// header states before it allocates the picture.
+const MAX_PIXELS: &str = "max_pixels";
+
+/// How many times [`Options::most_pixels`](crate::Options::most_pixels) a picture may have that FFmpeg only
+/// reads ahead in, such as cover art. It needs the memory of the decoder and none for the analysis.
+pub const BESIDE_THE_VIDEO: u64 = 4;
+
+/// The codecs whose size can change partway and whose FFmpeg decoder names the size in every error that the
+/// option [`MAX_PIXELS`] causes. With another decoder such an error can look like damage. Why:
+/// `docs/adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md`.
+const SAYS_TOO_LARGE: [codec::Id; 7] = [
+    codec::Id::H264,
+    codec::Id::HEVC,
+    codec::Id::VVC,
+    codec::Id::VP8,
+    codec::Id::VP9,
+    codec::Id::AV1,
+    codec::Id::MPEG2VIDEO,
+];
 
 /// Whether the operating system failed a call for a reason of its own, such as too little memory,
 /// rather than FFmpeg for what it read. `EIO` is not among them: FFmpeg's readers also return it
@@ -728,6 +770,13 @@ impl From<io::Error> for OpenFault {
 impl Opening {
     /// The step failed with `error`, in the words of the log when it has some.
     fn stopped_by(self, sink: &Sink, error: ffmpeg::Error) -> OpenFault {
+        if let Some(size) = sink.too_large() {
+            return OpenFault::Stopped(Fault {
+                message: what_failed(sink, error),
+                byte: None,
+                cause: FaultCause::TooLarge(size),
+            });
+        }
         let message = what_failed(sink, error);
         if failed_by_the_system(error) {
             OpenFault::Interrupted(message)
@@ -1482,31 +1531,31 @@ impl Source {
         path: &Path,
         wanted: Option<usize>,
     ) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, true, 1)
+        Self::open_mode(path, wanted, true, Allowed::ONE_THREAD)
     }
 
-    /// Opens with source timestamp provenance and an optional frame-thread count.
-    pub(crate) fn open_for_presentation_with_threads(
+    /// Opens with source timestamp provenance and what the decoder may take.
+    pub(crate) fn open_for_presentation_within(
         path: &Path,
         wanted: Option<usize>,
-        decode_threads: usize,
+        allowed: Allowed,
     ) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, true, decode_threads)
+        Self::open_mode(path, wanted, true, allowed)
     }
 
     /// Opens `path` and a decoder for the video stream `wanted`, or for the one FFmpeg picks.
     #[cfg(test)]
     pub(crate) fn open(path: &Path, wanted: Option<usize>) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, false, 1)
+        Self::open_mode(path, wanted, false, Allowed::ONE_THREAD)
     }
 
-    /// Opens `path` and a decoder with an optional frame-thread count.
-    pub(crate) fn open_with_threads(
+    /// Opens `path` and a decoder with what it may take.
+    pub(crate) fn open_within(
         path: &Path,
         wanted: Option<usize>,
-        decode_threads: usize,
+        allowed: Allowed,
     ) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, false, decode_threads)
+        Self::open_mode(path, wanted, false, allowed)
     }
 
     #[expect(
@@ -1517,7 +1566,7 @@ impl Source {
         path: &Path,
         wanted: Option<usize>,
         presentation: bool,
-        decode_threads: usize,
+        allowed: Allowed,
     ) -> Result<Self, OpenFault> {
         initialise();
         let metadata = std::fs::metadata(path).map_err(OpenFault::from)?;
@@ -1525,6 +1574,12 @@ impl Source {
         // A regular file, unlike a pipe, seizurecheck can open again at a corrupt packet or when the
         // reading ends without waiting for a writer.
         let opens_again = metadata.is_file();
+        if opens_again
+            && let Some(most) = allowed.pixels
+            && let Some(cause) = too_large_ahead(path, wanted, most)
+        {
+            return Err(too_large_to_open(cause));
+        }
         let sink = Box::new(Sink::default());
         let strays = log::strays();
         let (
@@ -1542,6 +1597,11 @@ impl Source {
         ) = sink.within(|| {
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
+            // A decoder that names no size, such as FFmpeg's for Dirac, passes `too_large_ahead`.
+            let size = picture_size_of(&stream);
+            if allowed.pixels.is_some_and(|most| pixels_of(size) > most) {
+                return Err(too_large_to_open(FaultCause::TooLarge(size)));
+            }
             let dolby_vision = check_dolby_vision(&input, &stream)?;
             let mut facts = stream_facts(&input, &stream, &header);
             facts.container_colours = header.colours.get(stream.index()).copied();
@@ -1579,18 +1639,21 @@ impl Source {
             facts.header_colours = tags_in_headers(&colours.tags_in_headers);
             // Frame threads read ahead. Keep the last provable field before a missing
             // PES time independent of the worker count (ADR 0425).
-            let decode_threads = if presentation
+            let threads = if presentation
                 && facts.container == MPEG_TS
                 && stream.parameters().id() == codec::Id::H264
             {
                 1
             } else {
-                decode_threads
+                allowed.threads
             };
+            let codec = stream.parameters().id();
+            let pixels = allowed.pixels.filter(|_| SAYS_TOO_LARGE.contains(&codec));
+            let allowed = Allowed { threads, pixels };
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let (decoder, multi_threaded) =
-                unsafe { open_decoder(&stream, &sink, decode_threads, says_ycbcr(&facts)) }?;
+                unsafe { open_decoder(&stream, &sink, allowed, says_ycbcr(&facts)) }?;
             let configured = header.configured.contains(&stream.index());
             Ok((
                 input,
@@ -2318,6 +2381,15 @@ impl Source {
         }
     }
 
+    /// A picture of `size` has more pixels than the decoder may take.
+    fn too_large(&self, size: TooLarge, message: String) -> Fault {
+        Fault {
+            message,
+            byte: self.byte,
+            cause: FaultCause::TooLarge(size),
+        }
+    }
+
     /// seizurecheck's own reading of the file failed with `error`.
     fn unread(&self, error: &io::Error) -> Fault {
         let message = format!("reading the file failed: {error}");
@@ -2360,6 +2432,10 @@ impl Source {
             };
             self.sink.sift(|lines| references.sift(lines, window));
         }
+        if let Some(size) = self.sink.too_large() {
+            let message = self.sink.take().unwrap_or_default();
+            return Err(self.too_large(size, message));
+        }
         if let Some(message) = self.sink.take() {
             return Err(self.fault(message));
         }
@@ -2398,7 +2474,11 @@ impl Source {
 
     /// A failed call, in the words of the log when it has some.
     fn failed(&self, error: ffmpeg::Error) -> Fault {
+        let too_large = self.sink.too_large();
         let message = what_failed(&self.sink, error);
+        if let Some(size) = too_large {
+            return self.too_large(size, message);
+        }
         // An unimplemented decoding operation does not make a legal stream damaged.
         // Keep the typed distinction even when FFmpeg supplies a more specific log.
         if error == ffmpeg::Error::PatchWelcome {
@@ -3477,6 +3557,17 @@ struct Header {
     colours: Vec<Tags>,
 }
 
+/// The width and height of the pictures of `stream`, 0 where FFmpeg knows none.
+fn picture_size_of(stream: &format::stream::Stream) -> (u32, u32) {
+    // SAFETY: the parameters are valid while their stream lives, and both fields are plain integers.
+    let (width, height) = unsafe {
+        let raw = stream.parameters().as_ptr();
+        ((*raw).width, (*raw).height)
+    };
+    let side = |side| u32::try_from(side).unwrap_or(0);
+    (side(width), side(height))
+}
+
 /// Opens the container at `path` and reads what it says about its streams, and what it said
 /// before FFmpeg read ahead into the packets.
 fn open_input(
@@ -3491,64 +3582,11 @@ fn open_input(
                 .to_owned(),
         ));
     };
-    let mut options = Dictionary::new();
-    options.set("format_whitelist", &CONTAINERS.join(","));
-    options.set("protocol_whitelist", "file");
-    // FFmpeg's FLV reader keeps the `filesize` of the metadata only with this option. Without
-    // it a cut FLV file passes with a note. Why:
-    // `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
-    options.set("flv_full_metadata", "1");
-    // FFmpeg's APNG reader gives a delay of 0 one frame at 15 frames per second; a browser shows
-    // it for 100 ms. Why:
-    // `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
-    options.set(
-        "default_fps",
-        &crate::apng::FRAMES_PER_SECOND_OF_A_ZERO_DELAY.to_string(),
-    );
-    // FFmpeg's WebP reader lengthens every delay of 10 ms or less to 100 ms on its own. With this
-    // it lengthens only a delay of 0, and `shown_delays` lengthens and counts the others, as for
-    // every animated image. FFmpeg's GIF reader has the option too and does not use it.
-    options.set("min_delay", "0");
-    // FFmpeg's MP4 reader leaves out a frame that an edit list enters partway. seizurecheck applies
-    // the edit list of the video track itself (`edits_of`). Why:
-    // `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
-    options.set("ignore_editlist", "1");
-    // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
-    // Without it, a name such as `concat:a|b` selects another input protocol.
-    let url = CString::new(format!("file:{path}"))
-        .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
-    let unreadable = |code: c_int| {
-        let error = ffmpeg::Error::from(code);
-        let message = what_failed(sink, error);
-        if failed_by_the_system(error) {
-            OpenFault::Interrupted(message)
-        } else {
-            OpenFault::Unreadable(message)
-        }
-    };
-    // FFmpeg chooses the reader from the first 2,048 bytes and reads an animated PNG whose chunks
-    // before its first frame do not fit them as a still picture. Why:
-    // `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
-    let reader = if crate::apng::is_animated(Path::new(path)) {
-        // SAFETY: the name is a C string with static lifetime, and FFmpeg's readers are static.
-        unsafe { sys::av_find_input_format(c"apng".as_ptr()) }
-    } else {
-        ptr::null()
-    };
-    // SAFETY: `url` is a C string that outlives the call. FFmpeg takes the options, frees the
-    // ones it uses and hands back the rest, which `Dictionary::own` frees. On success the
-    // context is valid, and `Input` owns it from `wrap` on and closes it when dropped, also
-    // when reading the stream information fails.
+    let mut input = open_container(path, sink)?;
+    // SAFETY: the context is valid, and `input` owns it. Its fields are the caller's to set before
+    // `avformat_find_stream_info`, which gets the context and nothing else that could end before it.
     unsafe {
-        let mut context = ptr::null_mut();
-        let mut left = options.disown();
-        let opened =
-            sys::avformat_open_input(&raw mut context, url.as_ptr(), reader, &raw mut left);
-        drop(Dictionary::own(left));
-        if opened < 0 {
-            return Err(unreadable(opened));
-        }
-        let mut input = format::context::Input::wrap(context);
+        let context = input.as_mut_ptr();
         if presentation && matches!(input.format().name(), MPEG_TS | MPEG_PS) {
             // Set before find_stream_info: its buffered packets must use the same timestamp
             // policy as later reads. This disables demuxer estimates. The H.264 parser
@@ -3611,6 +3649,192 @@ fn open_input(
             },
         ))
     }
+}
+
+/// Opens the container at `path`, whose errors go to `sink`, before FFmpeg reads ahead in it.
+fn open_container(path: &str, sink: &Sink) -> Result<format::context::Input, OpenFault> {
+    let mut options = Dictionary::new();
+    options.set("format_whitelist", &CONTAINERS.join(","));
+    options.set("protocol_whitelist", "file");
+    // FFmpeg's FLV reader keeps the `filesize` of the metadata only with this option. Without
+    // it a cut FLV file passes with a note. Why:
+    // `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+    options.set("flv_full_metadata", "1");
+    // FFmpeg's APNG reader gives a delay of 0 one frame at 15 frames per second; a browser shows
+    // it for 100 ms. Why:
+    // `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+    options.set(
+        "default_fps",
+        &crate::apng::FRAMES_PER_SECOND_OF_A_ZERO_DELAY.to_string(),
+    );
+    // FFmpeg's WebP reader lengthens every delay of 10 ms or less to 100 ms on its own. With this
+    // it lengthens only a delay of 0, and `shown_delays` lengthens and counts the others, as for
+    // every animated image. FFmpeg's GIF reader has the option too and does not use it.
+    options.set("min_delay", "0");
+    // FFmpeg's MP4 reader leaves out a frame that an edit list enters partway. seizurecheck applies
+    // the edit list of the video track itself (`edits_of`). Why:
+    // `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    options.set("ignore_editlist", "1");
+    // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
+    // Without it, a name such as `concat:a|b` selects another input protocol.
+    let url = CString::new(format!("file:{path}"))
+        .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
+    let unreadable = |code: c_int| {
+        let error = ffmpeg::Error::from(code);
+        let message = what_failed(sink, error);
+        if failed_by_the_system(error) {
+            OpenFault::Interrupted(message)
+        } else {
+            OpenFault::Unreadable(message)
+        }
+    };
+    // FFmpeg chooses the reader from the first 2,048 bytes and reads an animated PNG whose chunks
+    // before its first frame do not fit them as a still picture. Why:
+    // `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
+    let reader = if crate::apng::is_animated(Path::new(path)) {
+        // SAFETY: the name is a C string with static lifetime, and FFmpeg's readers are static.
+        unsafe { sys::av_find_input_format(c"apng".as_ptr()) }
+    } else {
+        ptr::null()
+    };
+    // SAFETY: `url` is a C string that outlives the call. FFmpeg takes the options, frees the
+    // ones it uses and hands back the rest, which `Dictionary::own` frees. On success the
+    // context is valid, and `Input` owns it from `wrap` on and closes it when dropped, also
+    // when reading the stream information fails.
+    unsafe {
+        let mut context = ptr::null_mut();
+        let mut left = options.disown();
+        let opened =
+            sys::avformat_open_input(&raw mut context, url.as_ptr(), reader, &raw mut left);
+        drop(Dictionary::own(left));
+        if opened < 0 {
+            return Err(unreadable(opened));
+        }
+        Ok(format::context::Input::wrap(context))
+    }
+}
+
+/// How many bytes of packets FFmpeg reads ahead at most to learn about the streams, by default
+/// (`probesize` in `libavformat/options_table.h`).
+const READ_AHEAD_BYTES: usize = 5_000_000;
+
+/// The first picture found with more pixels than allowed, `most` for the streams that can be the video
+/// and [`BESIDE_THE_VIDEO`] times that for the others, among the first pictures of the streams of `path`.
+///
+/// FFmpeg decodes these pictures when it reads ahead, and what it learns there decides the stream, the frame
+/// rate and the times. A limit there would change them, so this reads the file on its own, with decoders that
+/// have the limit, and it can only end the run. Any other fault is left to the reading that follows. Why:
+/// `docs/adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md`.
+fn too_large_ahead(path: &Path, wanted: Option<usize>, most: u64) -> Option<FaultCause> {
+    /// The first picture of a stream.
+    enum First {
+        Awaited(decoder::Video, fn(TooLarge) -> FaultCause),
+        /// It came, or the stream has no decoder.
+        Settled,
+    }
+    let sink = Sink::default();
+    sink.within(|| {
+        let mut input = open_container(path.to_str()?, &sink).ok()?;
+        let mut firsts: BTreeMap<usize, First> = BTreeMap::new();
+        let mut read = 0;
+        loop {
+            let videos = input.streams().filter(is_video);
+            // Some containers name a stream, or its codec, only when its first packets come.
+            for stream in videos {
+                let unnamed = stream.parameters().id() == codec::Id::None;
+                if unnamed || firsts.contains_key(&stream.index()) {
+                    continue;
+                }
+                let (most, cause): (_, fn(TooLarge) -> FaultCause) =
+                    if can_be_the_video(&input, &stream, wanted) {
+                        (most, FaultCause::TooLarge)
+                    } else {
+                        let most = most.saturating_mul(BESIDE_THE_VIDEO);
+                        (most, FaultCause::TooLargeBeside)
+                    };
+                let size = picture_size_of(&stream);
+                if pixels_of(size) > most {
+                    return Some(cause(size));
+                }
+                let allowed = Allowed {
+                    threads: 1,
+                    pixels: Some(most),
+                };
+                // SAFETY: `sink` is declared before the decoders and never moves, so it outlives them.
+                let opened = unsafe { open_decoder(&stream, &sink, allowed, false) };
+                if let Err(OpenFault::Stopped(Fault {
+                    cause: FaultCause::TooLarge(size),
+                    ..
+                })) = opened
+                {
+                    return Some(cause(size));
+                }
+                let first = opened.map_or(First::Settled, |(decoder, _)| {
+                    First::Awaited(decoder, cause)
+                });
+                firsts.insert(stream.index(), first);
+            }
+            let settled = |first: &First| matches!(first, First::Settled);
+            if read >= READ_AHEAD_BYTES || !firsts.is_empty() && firsts.values().all(settled) {
+                return None;
+            }
+            let mut packet = Packet::empty();
+            packet.read(&mut input).ok()?;
+            read += packet.size();
+            let Some(first) = firsts.get_mut(&packet.stream()) else {
+                continue;
+            };
+            let First::Awaited(decoder, cause) = first else {
+                continue;
+            };
+            let sent = decoder.send_packet(&packet);
+            let received = decoder.receive_frame(&mut Video::empty());
+            if let Some(size) = sink.too_large() {
+                return Some(cause(size));
+            }
+            // The decoder compared the size, so it need not hold pictures until it gives the first one.
+            if sent.is_ok() && (received.is_ok() || decoder.width() > 0) {
+                *first = First::Settled;
+            }
+        }
+    })
+}
+
+/// Whether [`pick_stream`] can pick `stream`. FFmpeg ranks the streams by their disposition first
+/// (`av_find_best_stream` in `libavformat/avformat.c`), and then by what it finds when it reads ahead.
+fn can_be_the_video(
+    input: &format::context::Input,
+    stream: &format::stream::Stream,
+    wanted: Option<usize>,
+) -> bool {
+    let rank = |stream: &format::stream::Stream| {
+        let said = stream.disposition();
+        let impaired = format::stream::Disposition::HEARING_IMPAIRED
+            | format::stream::Disposition::VISUAL_IMPAIRED;
+        u8::from(!said.intersects(impaired))
+            + u8::from(said.contains(format::stream::Disposition::DEFAULT))
+    };
+    if let Some(wanted) = wanted {
+        return stream.index() == wanted;
+    }
+    is_real_video(stream)
+        && input
+            .streams()
+            .filter(is_real_video)
+            .all(|other| rank(&other) <= rank(stream))
+}
+
+fn pixels_of((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height)
+}
+
+/// The refusal of a file for a picture with more pixels than allowed.
+fn too_large_to_open(cause: FaultCause) -> OpenFault {
+    OpenFault::Stopped(Fault {
+        message: "a picture has more pixels than allowed".to_owned(),
+        byte: None,
+        cause,
+    })
 }
 
 /// The entries of the index FFmpeg holds for a stream, in the order of their decoding times.
@@ -4302,7 +4526,7 @@ fn packet_of(frame: &Video) -> u64 {
 unsafe fn open_decoder(
     stream: &format::stream::Stream,
     sink: &Sink,
-    decode_threads: usize,
+    allowed: Allowed,
     says_ycbcr: bool,
 ) -> Result<(decoder::Video, bool), OpenFault> {
     let parameters = stream.parameters();
@@ -4322,7 +4546,7 @@ unsafe fn open_decoder(
         // looks for one itself (`get_siz` in `libavcodec/jpeg2000dec.c`).
         unsafe { (*context.as_mut_ptr()).pix_fmt = format.into() };
     }
-    let multi_threaded = decode_threads > 1
+    let multi_threaded = allowed.threads > 1
         && matches!(
             codec_id,
             codec::Id::H264 | codec::Id::HEVC | codec::Id::VP9 | codec::Id::AV1 | codec::Id::PRORES
@@ -4333,7 +4557,7 @@ unsafe fn open_decoder(
     context.set_threading(if multi_threaded {
         codec::threading::Config {
             kind: codec::threading::Type::Frame,
-            count: decode_threads,
+            count: allowed.threads,
         }
     } else {
         codec::threading::Config {
@@ -4365,6 +4589,10 @@ unsafe fn open_decoder(
     let mut options = Dictionary::new();
     for (name, value) in DECODER_OPTIONS {
         options.set(name, value);
+    }
+    if let Some(pixels) = allowed.pixels {
+        let pixels = c_int::try_from(pixels).unwrap_or(c_int::MAX);
+        options.set(MAX_PIXELS, &pixels.to_string());
     }
     let mut error_detection = ERROR_DETECTION.to_owned();
     if is_mpeg_video(codec_id) {
@@ -5888,7 +6116,11 @@ mod tests {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/media")
                 .join(name);
-            let source = Source::open_with_threads(&path, None, 4).unwrap();
+            let allowed = Allowed {
+                threads: 4,
+                pixels: None,
+            };
+            let source = Source::open_within(&path, None, allowed).unwrap();
             let threading = source.decoder.threading();
             assert_eq!((threading.kind, threading.count), expected, "{name}");
         }

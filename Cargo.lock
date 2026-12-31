@@ -935,6 +935,7 @@ dependencies = [
  "base64",
  "clap",
  "mimalloc",
+ "nix",
  "png",
  "rustix",
  "seizurecheck-core",

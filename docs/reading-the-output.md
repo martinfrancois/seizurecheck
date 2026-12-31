@@ -1188,7 +1188,10 @@ Before the analysis starts, seizurecheck makes two estimates and compares them w
 system has available, or with what a control group of the process allows:
 
 - The first is for ordinary video. When it does not fit, the run ends with exit code 3 and says how
-  much the analysis needs and how much there is.
+  much the analysis needs and how much there is. A picture of more than 4096 by 2048 pixels that has more
+  than twice the pixels that fit ends the run before it is decoded, also when the file has another video
+  stream that fits. Cover art, or a video stream that can't be the one seizurecheck reads, may have four
+  times as many pixels ([ADR 0737](adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md)).
 - The second is for video that flashes over the whole frame. When only this one does not fit, the
   analysis starts, and standard error first warns that if memory runs short the system may end it
   with no verdict, no report and no message from seizurecheck.

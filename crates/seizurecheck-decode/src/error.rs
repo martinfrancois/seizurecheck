@@ -246,6 +246,18 @@ pub enum DecodeError {
         /// What failed, in the words of the operating system or of FFmpeg.
         message: String,
     },
+    /// A picture has more pixels than [`Options::most_pixels`](crate::Options::most_pixels) allows. That
+    /// says nothing about the file, so opening it with a higher limit can succeed.
+    TooManyPixels {
+        /// The size the picture is coded in.
+        size: PictureSize,
+    },
+    /// A picture of another stream than the video has more than four times those pixels. FFmpeg decodes the
+    /// first pictures of every stream before the video can be read.
+    TooManyPixelsBeside {
+        /// The size the picture is coded in.
+        size: PictureSize,
+    },
     /// A property that must hold for the whole video changed between two frames.
     Changed {
         /// Where the change is.
@@ -334,7 +346,9 @@ impl DecodeError {
             | Self::Timestamp { .. }
             | Self::NoFrameRate
             | Self::Frame { .. } => true,
-            Self::Interrupted { .. } => false,
+            Self::Interrupted { .. }
+            | Self::TooManyPixels { .. }
+            | Self::TooManyPixelsBeside { .. } => false,
         }
     }
 }
@@ -531,6 +545,15 @@ impl fmt::Display for DecodeError {
             Self::UnsupportedColour { property, tag } => explain_colour(formatter, *property, tag),
             Self::Damaged { position, message } => explain_damage(formatter, position, message),
             Self::Interrupted { message } => formatter.write_str(message),
+            Self::TooManyPixels { size } => write!(
+                formatter,
+                "a picture of the video has {size} pixels, which is more than the memory allows to decode"
+            ),
+            Self::TooManyPixelsBeside { size } => write!(
+                formatter,
+                "a picture beside the video, such as cover art, has {size} pixels, which is more than the \
+                 memory allows to decode"
+            ),
             Self::NotRead { position, reason }
                 if reason == "Not yet implemented in FFmpeg, patches welcome" =>
             {

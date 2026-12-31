@@ -778,7 +778,11 @@ The program:
 - [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
   the command estimates the memory an analysis needs and gives no verdict before it starts when
   the machine has less; narrows ADR 0316, narrowed by ADR 0421, ADR 0521,
-  ADR 0522, ADR 0534 and ADR 0572
+  ADR 0522, ADR 0534, ADR 0572 and ADR 0737
+- [ADR 0737](adr/0737-a-picture-too-large-for-the-memory-is-refused-before-ffmpeg-decodes-it.md): a
+  reading of its own sizes the first pictures with limited decoders, so a picture far too large for the
+  memory is refused before a decoder takes memory for it. A file keeps the result it had or ends with exit
+  code 3; narrows ADR 0337
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by

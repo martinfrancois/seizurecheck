@@ -141,7 +141,7 @@ pub(crate) fn readings(
         }
         Some(Frames::Screen(size)) => Some(size),
     };
-    let (windowed, whole): (Vec<_>, Vec<_>) = rule_sets.iter().copied().partition(has_a_window);
+    let [windowed, whole] = read_on_their_own(rule_sets);
     let fitted = reading(windowed, size, OtherShapes::Fitted);
     let stretched = reading(whole, size, OtherShapes::Stretched);
     if stretched.rule_sets.is_empty() {
@@ -150,6 +150,12 @@ pub(crate) fn readings(
         let second = (!fitted.rule_sets.is_empty()).then_some(fitted);
         (stretched, second)
     }
+}
+
+/// The parts of `rule_sets` that can read the file on their own, as [`readings`] splits them.
+pub(crate) fn read_on_their_own(rule_sets: &[RuleSet]) -> [Vec<RuleSet>; 2] {
+    let (windowed, whole) = rule_sets.iter().copied().partition(has_a_window);
+    [windowed, whole]
 }
 
 /// Whether the area limits of `rule_set` hold in a window on the screen.

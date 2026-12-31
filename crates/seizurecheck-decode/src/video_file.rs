@@ -15,8 +15,8 @@ use crate::colour::{self, Medium, Tags};
 use crate::composition_playlist::package_of;
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{
-    CodedPicture, Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source,
-    StreamFacts,
+    Allowed, CodedPicture, Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape,
+    Source, StreamFacts,
 };
 use crate::frame_slots::FrameSlots;
 use crate::icc;
@@ -76,6 +76,12 @@ pub struct Options {
     /// decoding of undamaged H.264, HEVC, VP9, AV1 and `ProRes` files. Each thread holds a decoded
     /// picture.
     pub decode_threads: usize,
+    /// The most pixels a picture may be coded with, or `None` for all that FFmpeg takes. A first picture with
+    /// more ends the opening with [`DecodeError::TooManyPixels`], and a later one the decoding for the codecs
+    /// whose size can change, before the decoder takes memory for it. A picture beside the video may have
+    /// [`BESIDE_THE_VIDEO`](crate::BESIDE_THE_VIDEO) times as many. A picture is coded with a few pixels more
+    /// than it shows, up to a whole number of blocks and to rows of 64 pixels.
+    pub most_pixels: Option<u64>,
     /// The transfer function the frames are given in place of the one the file states, or
     /// `None` for the stated one. It measures the same pictures on another display, such as a
     /// television for a file that states a display gamma of 2.2. [`VideoInfo::tagged`] keeps
@@ -125,6 +131,7 @@ impl Default for Options {
             backdrop: Backdrop::default(),
             loop_tail: DEFAULT_LOOP_TAIL,
             decode_threads: 1,
+            most_pixels: None,
             transfer: None,
             colours: None,
             picture_size: None,
@@ -367,6 +374,12 @@ fn stopped(frame: u64, fault: Fault) -> DecodeError {
             reason: message,
         },
         FaultCause::Interrupted => DecodeError::Interrupted { message },
+        FaultCause::TooLarge(size) => DecodeError::TooManyPixels {
+            size: picture_size(size),
+        },
+        FaultCause::TooLargeBeside(size) => DecodeError::TooManyPixelsBeside {
+            size: picture_size(size),
+        },
     }
 }
 
@@ -374,12 +387,16 @@ fn open_source(
     path: &Path,
     stream: Option<usize>,
     exact: bool,
-    decode_threads: usize,
+    options: &Options,
 ) -> Result<Source, DecodeError> {
+    let allowed = Allowed {
+        threads: options.decode_threads,
+        pixels: options.most_pixels,
+    };
     let opened = if exact {
-        Source::open_for_presentation_with_threads(path, stream, decode_threads)
+        Source::open_for_presentation_within(path, stream, allowed)
     } else {
-        Source::open_with_threads(path, stream, decode_threads)
+        Source::open_within(path, stream, allowed)
     };
     opened.map_err(|fault| opening_error(path, fault))
 }
@@ -403,6 +420,10 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
         OpenFault::Stopped(fault) => stopped(0, fault),
     }
+}
+
+fn picture_size((width, height): (u32, u32)) -> PictureSize {
+    PictureSize { width, height }
 }
 
 /// The tags of a picture that count as stated by its stream. Those of a set FFmpeg made up do not, and
@@ -599,12 +620,7 @@ impl VideoFile {
         exact_source_timestamps: bool,
     ) -> Result<Self, DecodeError> {
         let path = path.as_ref().to_path_buf();
-        let mut source = open_source(
-            &path,
-            options.stream,
-            exact_source_timestamps,
-            options.decode_threads,
-        )?;
+        let mut source = open_source(&path, options.stream, exact_source_timestamps, options)?;
         let facts = source.facts().clone();
         let start = Position {
             frame: 0,
@@ -1356,7 +1372,7 @@ impl VideoFile {
             &self.path,
             Some(self.info.stream),
             self.exact_source_timestamps,
-            self.options.decode_threads,
+            &self.options,
         )?);
         self.pass_frames = 0;
         self.notes.repeated_passes += 1;
@@ -1365,7 +1381,8 @@ impl VideoFile {
 
     /// The sizes of the pictures, for [`Options::picture_size`], up to and with the first one shown at
     /// a time that is `past` the pictures of interest. Reads on from where the file is, and up to an
-    /// error, which a second reading at the size found meets again.
+    /// error, which a second reading at the size found meets again. The size of a picture with more pixels
+    /// than [`Options::most_pixels`] counts too.
     pub fn picture_sizes(mut self, past: impl Fn(Timestamp) -> bool) -> PictureSizes {
         let frames = self.frame_size();
         self.growing = Some(PictureSizes::of(frames.square().unwrap_or(PictureSize {
@@ -1377,6 +1394,11 @@ impl VideoFile {
         loop {
             let before = self.decoded_pictures;
             let read = self.advance(true);
+            if let Err(DecodeError::TooManyPixels { size }) = &read
+                && let Some(sizes) = &mut self.growing
+            {
+                sizes.add(*size);
+            }
             if let Some(sizes) = self.growing
                 && (read.is_err()
                     || self.decoded_pictures == before

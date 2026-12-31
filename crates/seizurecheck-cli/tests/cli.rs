@@ -3039,6 +3039,82 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
     assert!(reason.contains("--memory allows 0.1 GB"), "{reason}");
 }
 
+/// The pictures from 0.6 s on need more than 500 MB. The decoder meets the first of them before it gives the
+/// last small ones, so a range that ends there gets the whole report or none.
+#[test]
+fn a_range_that_ends_before_a_picture_too_large_for_the_memory_keeps_its_report() {
+    let video = fixture("h264-grows-to-4096-by-2176.h264");
+    let run = |memory, to, threads| {
+        let output = seizurecheck_as_given([
+            "--no-html".to_owned(),
+            "--json=-".to_owned(),
+            "--rule-set=trace-2024".to_owned(),
+            format!("--memory={memory}"),
+            format!("--to={to}"),
+            format!("--threads={threads}"),
+            video.display().to_string(),
+        ]);
+        if output.status.code() == Some(3) {
+            assert_unfinished(&output);
+            assert!(
+                stderr(&output).contains("the analysis of pictures of 4096 by 2176 pixels needs"),
+                "{}",
+                stderr(&output)
+            );
+            return None;
+        }
+        assert!(output.status.success(), "{}", stderr(&output));
+        Some(stdout(&output))
+    };
+    let mut refused = Vec::new();
+    for threads in [1, 4] {
+        for to in ["0.36", "0.44", "0.52"] {
+            let whole = run("3GB", to, threads);
+            assert!(whole.is_some(), "{to}");
+            let limited = run("500MB", to, threads);
+            if limited.is_none() {
+                refused.push(to);
+            } else {
+                assert_eq!(limited, whole, "{to} on {threads} threads");
+            }
+        }
+    }
+    assert!(
+        !refused.contains(&"0.36") && refused.contains(&"0.52"),
+        "{refused:?}"
+    );
+}
+
+/// The cover art of the fixture, with a header that says 8000 by 8000 pixels.
+#[test]
+fn cover_art_too_large_for_the_memory_gets_advice() {
+    let directory = scratch("cover_art_too_large_for_the_memory_gets_advice");
+    let mut bytes = fs::read(fixture("cover-art-larger-than-the-video.mp4")).expect("the fixture");
+    let header = bytes
+        .windows(4)
+        .position(|name| name == b"IHDR")
+        .expect("a PNG picture");
+    let side = 8000_u32.to_be_bytes();
+    // The checksum of the header, after the size and 5 other bytes.
+    bytes[header + 17..header + 21].copy_from_slice(&[0x89, 0x93, 0x3A, 0xA3]);
+    bytes[header + 4..header + 12].copy_from_slice(&[side, side].concat());
+    let video = directory.join("video.mp4");
+    fs::write(&video, bytes).expect("the video is written");
+
+    let output = seizurecheck(["--no-html", "--memory=1GB", video.to_str().expect("UTF-8")]);
+
+    assert_unfinished(&output);
+    assert!(
+        stderr(&output).contains(
+            "video.mp4: a picture beside the video, such as cover art, has 8000 by 8000 pixels, which is \
+             more than the memory allows to decode, and --memory allows 1.0 GB. Allow more with --memory, \
+             such as --memory 2GB, or select fewer rule sets with --rule-set. There is no verdict."
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
 #[test]
 fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
