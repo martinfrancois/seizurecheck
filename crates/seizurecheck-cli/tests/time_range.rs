@@ -600,3 +600,92 @@ fn a_time_range_before_a_cut_gets_a_verdict_only_with_an_edit_list_that_can_be_r
         ]));
     }
 }
+
+/// The verdicts, the times and the range of a report, without what names the file or says how sure
+/// its length is.
+fn measured(report: &Value) -> Vec<&Value> {
+    let video = &report["video"];
+    vec![
+        &report["rule_sets"],
+        &report["time_range"],
+        &report["interpretation_count"],
+        &video["duration"],
+        &video["frames"],
+        &video["frame_rate"],
+        &video["empty_frame_slots"],
+        &video["start_left_out"],
+    ]
+}
+
+/// The grey of the videos changes every 160 ms from 0.04 s to 1 s. FFmpeg moves the frames of most of
+/// the fragmented ones 40 or 80 ms later from 0.08, 0.12, 0.2 or 1 s on:
+/// `docs/adr/0736-the-shift-ffmpeg-adds-to-a-part-of-the-frame-times-is-taken-out.md`.
+#[test]
+fn a_fragmented_file_gets_the_verdicts_and_times_of_the_file_without_fragments() {
+    let ordinary = fixture("growing-offsets-without-fragments.mp4");
+    let ranges: [&[&str]; 6] = [
+        &[],
+        &["--to", "0.04"],
+        &["--from", "0.04", "--to", "1"],
+        &["--from", "0.12"],
+        &["--to", "1.04"],
+        &["--from", "1.04", "--to", "2"],
+    ];
+    let expected = ranges.map(|range| json_of(&ordinary, range));
+    let codes = expected.each_ref().map(|(code, _)| *code);
+    assert_eq!(
+        codes,
+        [Some(1), Some(0), Some(1), Some(1), Some(1), Some(0)]
+    );
+    assert_eq!(expected[0].1["video"]["duration"]["seconds"], 6);
+    assert_eq!(expected[0].1["video"]["empty_frame_slots"], Value::Null);
+    for name in [
+        "equal-offsets-with-an-index.mp4",
+        "growing-offsets-without-an-index.mp4",
+        "growing-offsets-with-an-index.mp4",
+        "growing-offsets-twice.mp4",
+        "growing-offsets-from-one-frame-to-two.mp4",
+        "growing-offsets-with-an-index-of-each-fragment.mp4",
+        "growing-offsets-after-a-sample-table.mp4",
+        "negative-offsets-in-a-sample-table-before-indexed-fragments.mp4",
+        "negative-offsets-in-a-sample-table-before-fragments.mp4",
+        "negative-offsets-in-a-sample-table-with-an-edit-list.mp4",
+        "negative-offsets-in-a-sample-table-with-an-edit-list-after-a-delay.mp4",
+    ] {
+        for (range, (code, report)) in ranges.iter().zip(&expected) {
+            let (own_code, own_report) = json_of(&fixture(name), range);
+            assert_eq!(own_code, *code, "{name} {range:?}");
+            assert_eq!(measured(&own_report), measured(report), "{name} {range:?}");
+        }
+    }
+}
+
+/// FFmpeg goes on behind such a fragment by the index and leaves out its pictures, which flash here.
+#[test]
+fn a_damaged_fragment_header_in_an_indexed_file_takes_the_verdict_from_a_time_range_too() {
+    let directory = scratch(
+        "a_damaged_fragment_header_in_an_indexed_file_takes_the_verdict_from_a_time_range_too",
+    );
+    let video = directory.join("damaged.mp4");
+    let mut bytes = std::fs::read(fixture("equal-offsets-with-an-index.mp4")).expect("the fixture");
+    let (second, _) = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, kind)| *kind == b"moof")
+        .nth(1)
+        .expect("a second fragment");
+    // The size of a box comes before its type, and its header alone needs 8 bytes.
+    bytes[second - 4..second].copy_from_slice(&4_u32.to_be_bytes());
+    std::fs::write(&video, bytes).expect("the damaged video is written");
+    for options in [&["--to", "5"][..], &[]] {
+        let mut arguments: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
+        arguments.push(video.as_os_str());
+        let refused = seizurecheck(arguments);
+        assert_refused(&refused);
+        assert!(
+            stderr(&refused).contains("states a size of 4 bytes"),
+            "{options:?}: {}",
+            stderr(&refused)
+        );
+    }
+}

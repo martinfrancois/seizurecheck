@@ -1318,6 +1318,8 @@ pub(crate) struct Source {
     tail: Tail,
     /// The edit list of an MP4 video track, which seizurecheck applies to the frames FFmpeg returns.
     edited: Option<EditedFrames<Picture>>,
+    /// The times to give the packets, where FFmpeg does not move all of them by one amount.
+    composition_times: Option<CompositionTimes>,
     /// Frames the edit list shows that wait to be handed out.
     shown: VecDeque<Picture>,
     /// A fault that waits until the frames the edit list held when it came are handed out.
@@ -1536,6 +1538,7 @@ impl Source {
             stated,
             edits,
             durations,
+            composition_times,
         ) = sink.within(|| {
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
@@ -1570,6 +1573,7 @@ impl Source {
             }
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
+            let composition_times = CompositionTimes::of(path, length, &stream, &facts, &stated)?;
             let colours = colours_beside_pictures(path, length, &stream, &facts, &stated)?;
             facts.icc_profile = colours.profile;
             facts.header_colours = tags_in_headers(&colours.tags_in_headers);
@@ -1599,6 +1603,7 @@ impl Source {
                 stated,
                 edits,
                 durations,
+                composition_times,
             ))
         })?;
         // Why: `docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
@@ -1676,6 +1681,7 @@ impl Source {
             container_clock,
             container_mpeg,
             edited: edits.map(EditedFrames::new),
+            composition_times,
             shown: VecDeque::new(),
             fault: None,
             start: match codec {
@@ -2926,6 +2932,7 @@ impl Source {
                         continue;
                     }
                     self.byte = u64::try_from(packet.position()).ok();
+                    self.take_out_the_shift(&mut packet)?;
                     self.reached.packet(packet.dts(), packet.pts());
                     if let Some(frames) = &mut self.asf_frames {
                         frames.packet(packet.data().unwrap_or_default());
@@ -3004,6 +3011,42 @@ impl Source {
                 Err(error) => return Err(self.failed(error)),
             }
         }
+    }
+
+    /// Takes out of the time of `packet` what FFmpeg moved it by more than others of the track. An
+    /// empty packet has no place of its own in the file, and no picture. Fails for a picture that
+    /// FFmpeg's decoder would leave out: with the corrected times nothing else would show that.
+    fn take_out_the_shift(&mut self, packet: &mut Packet) -> Result<(), Fault> {
+        let Some(CompositionTimes { file, times }) = &mut self.composition_times else {
+            return Ok(());
+        };
+        if packet.size() == 0 {
+            return Ok(());
+        }
+        // SAFETY: the packet is valid, and only its flags are read.
+        if unsafe { (*packet.as_ptr()).flags } & sys::AV_PKT_FLAG_DISCARD != 0 {
+            return Err(self.not_read(
+                "FFmpeg leaves out a picture of the video track, because it reads the fragments of the \
+                 file as if they overlap in time"
+                    .to_owned(),
+            ));
+        }
+        let corrected = match (self.byte, packet.pts()) {
+            (Some(start), Some(pts)) => times
+                .corrected(file, start, pts)
+                .map_err(|error| self.unread(&error))?,
+            _ => None,
+        };
+        if corrected.is_none() {
+            return Err(self.not_read(
+                "FFmpeg moves the times of the frames of the video track by amounts that differ, \
+                 because its fragments or its sample table have negative composition offsets, and \
+                 the boxes of the file do not tell by how much it moved this one"
+                    .to_owned(),
+            ));
+        }
+        packet.set_pts(corrected);
+        Ok(())
     }
 
     /// Fails where the index of an AVI file does not list the chunk of `packet` next, at its
@@ -4014,6 +4057,40 @@ fn edits_of(
     Ok(edits)
 }
 
+/// The composition times of the pictures of a fragmented MP4 file whose times FFmpeg does not move
+/// by one amount, with the file that holds them. Why:
+/// `docs/adr/0736-the-shift-ffmpeg-adds-to-a-part-of-the-frame-times-is-taken-out.md`.
+struct CompositionTimes {
+    file: BufReader<std::fs::File>,
+    times: mp4::FragmentTimes,
+}
+
+impl CompositionTimes {
+    /// `None` for another container, and where FFmpeg moves all times of the track by one amount.
+    fn of(
+        path: &Path,
+        length: u64,
+        stream: &format::stream::Stream,
+        facts: &StreamFacts,
+        stated: &Statement,
+    ) -> Result<Option<Self>, OpenFault> {
+        if facts.container.split(',').next() != Some("mov") {
+            return Ok(None);
+        }
+        // `edits_of` refuses a track without a number first.
+        let Ok(track) = u32::try_from(stream.id()) else {
+            return Ok(None);
+        };
+        let mut file = BufReader::new(std::fs::File::open(path).map_err(OpenFault::from)?);
+        let listed = |count| first_of_the_index(stream, count);
+        let times = read_mp4_boxes(
+            mp4::FragmentTimes::read(&mut file, length, track, listed),
+            stated,
+        )?;
+        Ok(times.map(|times| Self { file, times }))
+    }
+}
+
 /// Whether a stream of an MP4 or MOV file can be the picture of a still HEIF or AVIF image, which no
 /// track holds. FFmpeg gives that one index entry and a time base of 1 s (`heif_add_stream` in
 /// `libavformat/mov.c`). A track with one picture per second can look the same.
@@ -4937,6 +5014,19 @@ fn container_crop(parameters: &codec::Parameters) -> Option<Crop> {
         left,
         right,
     })
+}
+
+/// Where the first `count` samples of the stream's index start, in bytes, and their decoding times.
+fn first_of_the_index(stream: &format::stream::Stream, count: usize) -> Vec<(u64, i64)> {
+    // SAFETY: as in `packet_beyond`.
+    unsafe {
+        let raw = stream.as_ptr().cast_mut();
+        (0..sys::avformat_index_get_entries_count(raw))
+            .take(count)
+            .filter_map(|entry| sys::avformat_index_get_entry(raw, entry).as_ref())
+            .filter_map(|entry| Some((u64::try_from(entry.pos).ok()?, entry.timestamp)))
+            .collect()
+    }
 }
 
 /// The first entry of the stream's index that reaches past the end of the file, as its offset

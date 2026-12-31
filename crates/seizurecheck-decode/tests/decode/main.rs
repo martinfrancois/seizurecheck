@@ -29,6 +29,7 @@ mod every_run;
 mod facts;
 mod field_pictures;
 mod frame_slots;
+mod growing_offsets;
 mod h264_field_pictures;
 mod h264_order;
 mod hevc_order;

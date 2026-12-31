@@ -216,6 +216,16 @@ The script works in three steps.
    fragments and with its movie box first, cut before or in its last picture or in the sound after it.
    `damaged-cut-in-a-fragment-header-with-an-edit-list.mp4` is `edit-list-in-a-fragmented-file.mp4`
    cut in the `moof` box of its second fragment, before what the box holds on the video.
+   The files whose names hold `growing-offsets`, `equal-offsets` or `negative-offsets-in-a-sample-table`
+   show the same 150 frames at 25 frames per second, whose grey changes every 4 frames from frame 1 to
+   frame 25. They differ in where the key frames are, which decides the negative composition offsets
+   of each fragment, in the index of the fragments, and in whether the movie box holds the first
+   pictures itself. `negative-offsets-in-a-sample-table-with-an-edit-list.mp4` shows the whole video.
+   The files with a longer name that starts the same show it after 0.5 s, from inside frame 5, or
+   without 0.2 s in the middle. `growing-offsets-without-fragments.mp4` is the plain MP4 file.
+   `growing-offsets-with-the-mark-of-a-packager.mp4` has a `free` box with the mark of the Anevia packager,
+   after which FFmpeg reads its third fragment as overlapping the second and leaves out a picture.
+   `growing-offsets-beside-audio-and-a-second-video.mp4` adds sound and a video of 10 frames per second.
    The files whose names end in `with-a-late-edit-list.mp4` or
    `with-an-edit-list-stating-2-edits-and-holding-1.mp4` come from one video of 2 s that is grey but
    for 17 frames from 1 s on, which switch between white and black, and an edit list that starts at

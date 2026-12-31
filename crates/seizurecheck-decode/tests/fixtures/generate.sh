@@ -2084,6 +2084,84 @@ ff -i "$edit_source" -c copy \
 with_an_edit_list "$negative_fragments" \
   edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
 
+# --- Fragments whose negative composition offsets grow ----------------------------------------
+# The cases of docs/adr/0736-the-shift-ffmpeg-adds-to-a-part-of-the-frame-times-is-taken-out.md.
+# All hold the same 6 s, whose grey changes every 4 frames in the first second. A group of 2
+# pictures has no B pictures and no negative offset, one of 3 has offsets down to -1 frame, and a
+# longer one down to -2 frames. Arguments: name, times of the key frames, FFmpeg's flags for the
+# file, further options.
+growing_offsets() {
+  local name=$1 keys=$2 flags=$3
+  shift 3
+  log "$name"
+  ff -f lavfi -i "color=gray:s=64x64:r=25:d=6" "$@" -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -flags:a +bitexact -pix_fmt yuv420p \
+    -vf "geq=lum='if(mod(floor((min(N\,25)+3)/4)\,2)\,140\,110)':cb=128:cr=128" \
+    -c:v libx264 -preset medium -crf 15 -force_key_frames "$keys" -movflags "$flags" "$media/$name"
+}
+indexed=+cmaf+global_sidx+frag_keyframe
+growing_offsets growing-offsets-without-fragments.mp4 0,0.08 +faststart
+growing_offsets growing-offsets-without-an-index.mp4 0,0.08 +cmaf+frag_keyframe
+growing_offsets growing-offsets-with-an-index.mp4 0,0.08 "$indexed"
+growing_offsets growing-offsets-twice.mp4 0,0.08,0.2 "$indexed"
+growing_offsets growing-offsets-from-one-frame-to-two.mp4 0,0.12 "$indexed"
+growing_offsets equal-offsets-with-an-index.mp4 0,1,2,3,4,5 "$indexed"
+growing_offsets growing-offsets-beside-audio-and-a-second-video.mp4 0,0.08 "$indexed" \
+  -f lavfi -i "sine=f=440:r=48000:d=6" -f lavfi -i "color=gray:s=32x32:r=10:d=6" \
+  -map 0:v -map 1:a -map 2:v -c:a aac -b:a 32k
+# An index before each fragment. FFmpeg's reader takes the last one for complete, so it reads all
+# fragments but the last when it opens the file.
+growing_offsets growing-offsets-with-an-index-of-each-fragment.mp4 0,0.08 \
+  +dash+negative_cts_offsets+frag_keyframe
+# The sample table in the moov box holds the first pictures: 2 without negative offsets before a
+# fragment with them, and 25 with them, with an index and without one.
+growing_offsets growing-offsets-after-a-sample-table.mp4 0,0.08 \
+  +frag_keyframe+global_sidx+negative_cts_offsets+default_base_moof
+growing_offsets negative-offsets-in-a-sample-table-before-indexed-fragments.mp4 0,1 \
+  +frag_keyframe+global_sidx+negative_cts_offsets+default_base_moof
+growing_offsets negative-offsets-in-a-sample-table-before-fragments.mp4 0,1 \
+  +frag_keyframe+negative_cts_offsets
+# The same with an edit list, which FFmpeg writes where a fragment has no negative offset. The table holds
+# the first 12 pictures. The edit shows all of the media, all of it after 500 ms without a picture, or
+# the media from 220 ms, inside frame 5. The last file shows the first second and then the media from 1.2 s.
+tabled="negative-offsets-in-a-sample-table-with-an-edit-list"
+without_later_offsets='expr:eq(n,0)+gte(n,12)*not(mod(n,2))'
+growing_offsets "$tabled.mp4" "$without_later_offsets" \
+  +frag_keyframe+negative_cts_offsets -use_editlist 1
+growing_offsets "$tabled-after-a-delay.mp4" "$without_later_offsets" \
+  +frag_keyframe+negative_cts_offsets -use_editlist 1 -output_ts_offset 0.5
+log "$tabled-from-inside-a-frame.mp4"
+cp "$media/$tabled.mp4" "$media/$tabled-from-inside-a-frame.mp4"
+written_over "$tabled-from-inside-a-frame.mp4" \
+  $(($(offsets_of "$media/$tabled.mp4" "65 6c 73 74") + 16)) '\x00\x00\x0b\x00'
+log "$tabled-of-two-edits.mp4"
+cp "$media/$tabled-after-a-delay.mp4" "$media/$tabled-of-two-edits.mp4"
+# Each entry holds its length in milliseconds, its media time in ticks of 1/12800 s and its rate.
+written_over "$tabled-of-two-edits.mp4" \
+  $(($(offsets_of "$media/$tabled-after-a-delay.mp4" "65 6c 73 74") + 12)) \
+  '\x00\x00\x03\xe8\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x3c\x00'
+# A free box with the mark of the Anevia packager, 16 bytes long, makes FFmpeg take the times of the fragments
+# from the random access index at the end of the file (mfra). It takes its own shift out of them, so the
+# third fragment starts a frame too early and overlaps the second, and FFmpeg leaves a picture out. Each
+# entry of the index holds a time, the place of a fragment, which the mark moves, and 3 more bytes.
+marked=growing-offsets-with-the-mark-of-a-packager.mp4
+growing_offsets "$marked" 0,0.08,0.28 +frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets
+unmarked="$scratch/$marked"
+mv "$media/$marked" "$unmarked"
+file_type_ends=$(big_endian_number_at "$unmarked" 0)
+{
+  bytes_of "$unmarked" 0 "$file_type_ends"
+  bytes_of_hex_pairs "00 00 00 10 66 72 65 65 41 6e 65 76 69 61 1a 1a"
+  tail -c "+$((file_type_ends + 1))" "$unmarked"
+} >"$media/$marked"
+first_place=$(($(offsets_of "$media/$marked" "74 66 72 61") + 32))
+for place in 0 19 38; do
+  at=$((first_place + place))
+  moved=$(bytes_of_number $(($(big_endian_number_at "$media/$marked" "$at") + 16)))
+  moved=${moved% }
+  written_over "$marked" "$at" "\\x${moved// /\\x}"
+done
+
 # --- Bytes after the last box of an MP4 file, and cuts inside its mdat box --------------------
 # The cases of docs/adr/0734-bytes-after-the-last-box-of-an-mp4-file-are-left-alone.md. Four zero
 # bytes are too few for a box header, and the first four letters of a text state a size far past

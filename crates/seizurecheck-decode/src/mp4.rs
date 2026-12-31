@@ -10,6 +10,8 @@
 //! The edit list of the video track, which seizurecheck applies to the frames itself. Why:
 //! `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 //!
+//! The composition times of the pictures of a fragmented file, in [`fragment_times`].
+//!
 //! The ICC profiles of an MP4, MOV or AVIF file, of which FFmpeg hands on one kind and the last, and those in the
 //! header of a stream, which can come from a MOV file. Why:
 //! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`,
@@ -23,6 +25,10 @@ use crate::file_bytes::position_of;
 use crate::icc::MOST_BYTES;
 use crate::jpeg2000;
 use crate::stated_length::Statement;
+
+mod fragment_times;
+
+pub(crate) use fragment_times::FragmentTimes;
 
 pub(crate) fn statement<R: Read + Seek>(
     file: &mut R,
@@ -95,6 +101,7 @@ fn kind_of_misfit<R: Read + Seek>(file: &mut R, bytes: &Range<u64>) -> io::Resul
     Ok(Some(kind))
 }
 
+#[derive(Debug)]
 struct BoxHeader {
     kind: [u8; 4],
     start: u64,
@@ -438,16 +445,28 @@ fn after_two_times<R: Read + Seek>(file: &mut R, header: &BoxHeader) -> io::Resu
 /// the box, and then moves the times of the fragments' samples later by the largest negative
 /// offset it has read so far (`mov_read_trun` in `libavformat/mov.c`), with `ignore_editlist`
 /// too. Why: `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+pub(crate) fn negative_composition_offset<R: Read + Seek>(
+    file: &mut R,
+    length: u64,
+    track_id: u32,
+) -> io::Result<bool> {
+    visit_fragments(file, length, &mut |file, fragment| {
+        fragment_has_negative_offset(file, fragment, length, track_id)
+    })
+}
+
+/// Hands `visit` each `moof` box in the order of the file until it returns `true`, and gives
+/// whether it did.
 ///
 /// Top-level bytes that are no box end FFmpeg's search (`mov_read_default`). It can still read a
 /// fragment there, so every `moof` box after them counts too, and one that cannot be read is an
 /// error. FFmpeg reads no sample of a fragment without a `trex` box, so in a file without one the
 /// search ends there. [`statement`] tells whether the file is cut. Why:
 /// `docs/adr/0735-a-cut-file-with-boxes-seizurecheck-cannot-read-does-not-open.md`.
-pub(crate) fn negative_composition_offset<R: Read + Seek>(
+fn visit_fragments<R: Read + Seek>(
     file: &mut R,
     length: u64,
-    track_id: u32,
+    visit: &mut impl FnMut(&mut R, &BoxHeader) -> io::Result<bool>,
 ) -> io::Result<bool> {
     let mut top = 0..length;
     loop {
@@ -457,11 +476,11 @@ pub(crate) fn negative_composition_offset<R: Read + Seek>(
             Err(error) if error.kind() == ErrorKind::InvalidData => {
                 // `top` still starts at the box that does not fit.
                 return Ok(reads_fragments(file, &top, length)?
-                    && negative_offset_after_damage(file, top, length, track_id)?);
+                    && visit_fragments_after_damage(file, top, length, visit)?);
             }
             Err(error) => return Err(error),
         };
-        if fragment_has_negative_offset(file, &fragment, length, track_id)? {
+        if visit(file, &fragment)? {
             return Ok(true);
         }
     }
@@ -488,22 +507,21 @@ fn reads_fragments<R: Read + Seek>(
     Ok(position_of(file, misfit.clone(), *b"trex")?.is_some())
 }
 
-/// Whether a fragment in `bytes`, which start with a box that does not fit, gives a sample of the
-/// track a negative composition offset. FFmpeg reads the `trun` boxes before the cut in a cut
-/// `moof` box, and an index of the fragments (`sidx`) takes it to those behind a box with a wrong
-/// size.
-fn negative_offset_after_damage<R: Read + Seek>(
+/// Hands `visit` the fragments in `bytes`, which start with a box that does not fit. FFmpeg reads
+/// the `trun` boxes before the cut in a cut `moof` box, and an index of the fragments (`sidx`)
+/// takes it to those behind a box with a wrong size.
+fn visit_fragments_after_damage<R: Read + Seek>(
     file: &mut R,
     bytes: Range<u64>,
     length: u64,
-    track_id: u32,
+    visit: &mut impl FnMut(&mut R, &BoxHeader) -> io::Result<bool>,
 ) -> io::Result<bool> {
     // The size of a box comes before its type.
     let mut types = bytes.start + 4..bytes.end;
     while let Some(at) = position_of(file, types.clone(), *b"moof")? {
         types.start = at + 4;
         if let Some(fragment) = BoxHeader::next(file, &mut (at - 4..length), length)?
-            && fragment_has_negative_offset(file, &fragment, length, track_id)?
+            && visit(file, &fragment)?
         {
             return Ok(true);
         }
@@ -537,40 +555,75 @@ fn fragment_has_negative_offset<R: Read + Seek>(
 
 /// Whether a `trun` box gives a sample a negative composition offset.
 fn run_has_negative_offset<R: Read + Seek>(file: &mut R, run: &BoxHeader) -> io::Result<bool> {
-    let [_, _, flags_middle, flags_low] = read_at(file, run, 0)?;
-    // The composition offset of each sample is present (0x800).
-    if flags_middle & 0x08 == 0 {
+    let [_, _, present, _] = read_at(file, run, 0)?;
+    if present & RunHeader::OFFSETS == 0 {
         return Ok(false);
     }
-    let count = u64::from(u32::from_be_bytes(read_at(file, run, 4)?));
-    // A data offset (0x1) and the flags of the first sample (0x4) may follow the count.
-    let first_sample = 8 + 4 * u64::from(flags_low & 0x01) + 4 * u64::from((flags_low >> 2) & 0x01);
-    // Each sample stores its duration (0x100), size (0x200), flags (0x400) and composition
-    // offset in this order, each in 4 bytes, where present.
-    let fields = u64::from((flags_middle & 0x0f).count_ones());
-    let offset_at = 4 * u64::from((flags_middle & 0x07).count_ones());
-    let held = run.end - run.body;
-    if count
-        .checked_mul(4 * fields)
-        .and_then(|samples| samples.checked_add(first_sample))
-        .is_none_or(|needed| needed > held)
-    {
-        return Err(invalid(format!(
-            "an MP4 trun box states {count} samples and holds {held} bytes"
-        )));
-    }
-    file.seek(SeekFrom::Start(run.body + first_sample))?;
-    let mut sample = vec![0; usize::try_from(4 * fields).unwrap_or(16)];
-    for _ in 0..count {
+    let header = RunHeader::read(file, run)?;
+    file.seek(SeekFrom::Start(header.samples.start))?;
+    let mut sample = vec![0; usize::try_from(header.sample_bytes()).unwrap_or(16)];
+    for _ in 0..header.count {
         file.read_exact(&mut sample)?;
-        let at = usize::try_from(offset_at).unwrap_or(0);
-        let offset =
-            i32::from_be_bytes([sample[at], sample[at + 1], sample[at + 2], sample[at + 3]]);
-        if offset < 0 {
+        // The offset is the last field, and its highest bit the sign.
+        if sample[sample.len() - 4] & 0x80 != 0 {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// What a `trun` box states before its samples (ISO/IEC 14496-12, 8.8.8).
+#[derive(Debug)]
+struct RunHeader {
+    count: u64,
+    /// Where the samples start, counted from the base the track fragment states.
+    data_offset: i32,
+    /// Which fields each sample stores, each in 4 bytes and in this order: [`Self::DURATIONS`],
+    /// [`Self::SIZES`], [`Self::FLAGS`] and [`Self::OFFSETS`].
+    present: u8,
+    /// Where the file holds the fields of the samples.
+    samples: Range<u64>,
+}
+
+impl RunHeader {
+    const DURATIONS: u8 = 0x01;
+    const SIZES: u8 = 0x02;
+    const FLAGS: u8 = 0x04;
+    const OFFSETS: u8 = 0x08;
+
+    fn read<R: Read + Seek>(file: &mut R, run: &BoxHeader) -> io::Result<Self> {
+        let [_, _, present, flags] = read_at(file, run, 0)?;
+        let count = u64::from(u32::from_be_bytes(read_at(file, run, 4)?));
+        // A data offset (0x1) and the flags of the first sample (0x4) may follow the count.
+        let has_data_offset = flags & 0x01 != 0;
+        let first_sample = 8 + 4 * u64::from(has_data_offset) + 4 * u64::from((flags >> 2) & 0x01);
+        let mut header = Self {
+            count,
+            data_offset: 0,
+            present,
+            samples: 0..0,
+        };
+        let held = run.end - run.body;
+        let needed = count
+            .checked_mul(header.sample_bytes())
+            .and_then(|samples| samples.checked_add(first_sample))
+            .filter(|needed| *needed <= held)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "an MP4 trun box states {count} samples and holds {held} bytes"
+                ))
+            })?;
+        if has_data_offset {
+            header.data_offset = i32::from_be_bytes(read_at(file, run, 8)?);
+        }
+        header.samples = run.body + first_sample..run.body + needed;
+        Ok(header)
+    }
+
+    /// How many bytes the fields of one sample take.
+    fn sample_bytes(&self) -> u64 {
+        4 * u64::from((self.present & 0x0f).count_ones())
+    }
 }
 
 /// What the sample table of a track states about how long its samples last.
@@ -668,18 +721,7 @@ pub(crate) fn sample_durations<R: Read + Seek>(
         };
         let table =
             only_box(file, &samples, length, *b"stts")?.ok_or_else(|| missing_in_track("stts"))?;
-        let sizes = match (
-            only_box(file, &samples, length, *b"stsz")?,
-            only_box(file, &samples, length, *b"stz2")?,
-        ) {
-            (Some(sizes), None) | (None, Some(sizes)) => sizes,
-            (None, None) => return Err(missing_in_track("stsz")),
-            (Some(_), Some(_)) => {
-                return Err(invalid(
-                    "an MP4 stbl box holds both an stsz and an stz2 box".to_owned(),
-                ));
-            }
-        };
+        let sizes = sample_sizes(file, &samples, length)?;
         let stored = match stored_samples(file, &sizes)? {
             Ok(stored) => stored,
             Err(damage) => return Ok(SampleDurations::Damaged(damage)),
@@ -1097,6 +1139,24 @@ fn next_property<R: Read + Seek>(
             }
             found => return found,
         }
+    }
+}
+
+/// The box with the sizes of the samples in a sample table.
+fn sample_sizes<R: Read + Seek>(
+    file: &mut R,
+    samples: &BoxHeader,
+    length: u64,
+) -> io::Result<BoxHeader> {
+    match (
+        only_box(file, samples, length, *b"stsz")?,
+        only_box(file, samples, length, *b"stz2")?,
+    ) {
+        (Some(sizes), None) | (None, Some(sizes)) => Ok(sizes),
+        (None, None) => Err(missing_in_track("stsz")),
+        (Some(_), Some(_)) => Err(invalid(
+            "an MP4 stbl box holds both an stsz and an stz2 box".to_owned(),
+        )),
     }
 }
 
