@@ -20,6 +20,9 @@ To install the latest release without them, follow these steps.
    The digest must match the `SHA256` line for that filename, ignoring letter case. To check who
    built it, run [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
    on the archive with `--repo martinfrancois/seizurecheck`.
+   If Safari unpacked the download and left a `.tar` file or a folder, the digest can't be checked.
+   Turn off "Open 'safe' files after downloading" in Safari > Settings > General and download the
+   archive again, or use the install script.
 3. Extract the archive and open a terminal in the folder that holds the program. On macOS or
    Windows, if the system blocks the program, follow "Before the first run" in the `README.txt`
    beside it.
