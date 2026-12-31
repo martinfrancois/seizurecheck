@@ -1100,6 +1100,12 @@ and ADR 0125.
   on the frame of the seventh change
 - **THEN** the analysis on 1, 4 and 8 threads fails
 
+#### Scenario: Flat steps with few edges in a row
+
+- **WHEN** steps of two flat levels, with five or six edges in each row, move to and fro in 8-bit
+  SDR video
+- **THEN** the analysis on 1, 4 and 24 threads names the same interpretations
+
 #### Scenario: No number of threads
 
 - **WHEN** an analysis is set up without a number of threads

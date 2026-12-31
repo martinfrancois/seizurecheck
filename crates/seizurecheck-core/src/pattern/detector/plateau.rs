@@ -167,7 +167,7 @@ impl LineRuns {
 }
 
 /// Exact fast reject for [`LineScan::read_slice_into_raw`]: a raw plateau run
-/// requires strictly more than `2 * LEAST_PAIRS` (at least 11) transitions
+/// requires strictly more than `2 * LEAST_PAIRS` (at least 5) transitions
 /// alternating between the exact same two `u32` levels that reach `critical`.
 #[inline]
 #[expect(
