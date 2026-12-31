@@ -2089,6 +2089,25 @@ fn a_large_flash_within_the_area_limit_says_how_much_of_the_view_it_covers() {
 }
 
 #[test]
+fn crossing_the_start_of_the_relaxed_tier_does_not_mean_a_failure() {
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![nhk()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains("Highest count: 8 transitions in one second"));
+    assert!(html.contains("relaxed tier for luminance flashes above 6"));
+    assert!(!html.contains("The rule set fails above its limit line"));
+}
+
+#[test]
 fn draws_the_count_above_which_the_relaxed_tier_applies() {
     let html = html();
 
