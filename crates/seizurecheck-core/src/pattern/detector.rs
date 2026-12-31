@@ -7589,7 +7589,7 @@ mod tests {
         }
 
         // Case 2 (negative): Dark plateau on rows 16..48 cols 0..64 PLUS a genuine bright
-        // flat-stripe plateau (`180 <-> 230 cd/m^2`, >= 11 periodic transitions) on rows 16..48
+        // flat-stripe plateau (`180 <-> 230 cd/m^2`, 31 periodic transitions) on rows 16..48
         // cols 80..144. NHK/JBA detects this bright plateau while ITU-R does NOT -> MUST NOT share!
         let mut plane_diverging_plateau = vec![12 * unit; pixels];
         for y in 16..48_usize {

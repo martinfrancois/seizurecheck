@@ -1510,6 +1510,16 @@ impl HotLaneQ {
     }
 }
 
+/// The fewest transitions between the same two levels, one after the other, that can make a plateau
+/// on a line: more than twice [`LEAST_PAIRS`](super::scan::LEAST_PAIRS), as the exact check in
+/// `detector/plateau.rs` asks for. With a higher limit here, the quantized rows hide plateaus that
+/// the exact check finds.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "2 * LEAST_PAIRS + 1 = 5 fits in u8"
+)]
+pub(super) const MIN_PLAT_STREAK: u8 = (2 * super::scan::LEAST_PAIRS + 1) as u8;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct OddPlatState {
     last_q: i16,
@@ -1563,8 +1573,8 @@ pub(super) struct FastRowMajorQ {
     exact_index: Vec<(u8, u32, bool, u32)>,
     pub(super) row_lane: HotLaneQ,
     pub(super) row_peer_pool: Vec<PeerLaneQ>,
-    /// Per-odd-row 2-level flat-plateau streak tracker (`max_streak >= 11` or `255` = needs exact
-    /// check) populated directly from L1D-hot `tile_q` during the sampled pass.
+    /// Per-odd-row 2-level flat-plateau streak tracker ([`MIN_PLAT_STREAK`] or more, or `255` = needs
+    /// exact check) populated directly from L1D-hot `tile_q` during the sampled pass.
     pub(super) odd_row_plat: Vec<OddPlatState>,
     /// Validity metadata for `rm_q` reuse between `covered_union` and `compact_planes`.
     pub(super) valid_plane_ptr: usize,
@@ -6282,7 +6292,6 @@ fn scan_odd_plat_slice_q(
     c_m1: i16,
     dark_q: i16,
 ) {
-    const MIN_PLAT_STREAK: u8 = 11;
     if state.max_streak >= MIN_PLAT_STREAK || slice.is_empty() {
         return;
     }
@@ -6399,7 +6408,6 @@ fn step_quiet_odd_plat_block_q(
     c_m1: i16,
     dark_q: i16,
 ) -> bool {
-    const MIN_PLAT_STREAK: u8 = 11;
     let x0 = bx * BAND_ROWS;
     let x1 = (x0 + BAND_ROWS).min(row_q.len());
     let (c_lo, c_hi) = rb[bx];
@@ -6482,7 +6490,6 @@ pub(super) fn scan_odd_plat_row_q(
     c_m1: i16,
     dark_q: i16,
 ) -> bool {
-    const MIN_PLAT_STREAK: u8 = 11;
     let width = row_q.len();
     if width <= usize::from(MIN_PLAT_STREAK) {
         return false;
@@ -6542,7 +6549,6 @@ pub(super) fn scan_odd_plat_row_q(
 #[inline]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "exact quiet-block plateau streak propagation for 4 odd rows"
 )]
 fn accum_unquant_odd_plat(
@@ -6558,7 +6564,6 @@ fn accum_unquant_odd_plat(
     dark_q: i16,
     odd_row_plat: &mut [OddPlatState],
 ) {
-    const MIN_PLAT_STREAK: u8 = 11;
     let bx1 = bx1.min(rb.len());
     for bx in bx0..bx1 {
         if ((rb_hot[bx >> 6] >> (bx & 63)) & 1) != 0 {
@@ -7500,7 +7505,7 @@ fn scan_frame_q<const PAIR: bool, S: Pass>(
                 if q_start == 0 && cover_end == row_seg_len {
                     for t in (1..8).step_by(2) {
                         let ry = y + t;
-                        if odd_row_plat[ry].max_streak < 11 {
+                        if odd_row_plat[ry].max_streak < MIN_PLAT_STREAK {
                             let seg = &tile_q[t * TILE_STRIDE..t * TILE_STRIDE + row_seg_len];
                             let prev_q = if tx > 0 && odd_row_plat[ry].streak == 0 {
                                 view.get_q(ry * width + tx - 1)
@@ -7536,7 +7541,7 @@ fn scan_frame_q<const PAIR: bool, S: Pass>(
                     if q_start < cover_end {
                         for t in (1..8).step_by(2) {
                             let ry = y + t;
-                            if odd_row_plat[ry].max_streak < 11 {
+                            if odd_row_plat[ry].max_streak < MIN_PLAT_STREAK {
                                 let seg =
                                     &tile_q[t * TILE_STRIDE + q_start..t * TILE_STRIDE + cover_end];
                                 let prev_q = if tx + q_start > 0 && odd_row_plat[ry].streak == 0 {
@@ -9815,6 +9820,70 @@ mod tests {
         );
     }
 
+    /// The row scan on quantized levels, with and without block ranges, finds the same rows as the
+    /// exact check: five transitions between the same two levels are enough, four are not. The
+    /// stripes start and end at every place near a block border, and the narrowest row holds
+    /// nothing but them.
+    #[test]
+    fn a_row_with_five_transitions_between_two_levels_may_hold_a_plateau() {
+        use crate::pattern::detector::plateau::{
+            has_possible_plateau_run, has_possible_plateau_run_q,
+        };
+
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let cd = |level: u32| level * LUMINANCE_UNITS_PER_CD_M2;
+        let limits = FastLaneLimitsQ::try_new(
+            FastLaneLimits::new(cd(20), cd(160) - 1, u32::MAX),
+            512,
+            32,
+            true,
+        )
+        .expect("SDR limits");
+        let mut rm = FastRowMajorQ::default();
+        for transitions in 4_usize..=12 {
+            let expected = transitions >= 5;
+            for (pitch, start, after) in [1_usize, 2, 3, 7, 15, 16, 17, 40]
+                .into_iter()
+                .flat_map(|pitch| [0_usize, 1, 14, 15, 16, 17, 31].map(|start| (pitch, start)))
+                .flat_map(|(pitch, start)| [0_usize, 1, 9, 16].map(|after| (pitch, start, after)))
+            {
+                let stripes = (transitions + 1) * pitch;
+                let row: Vec<u32> = (0..start + stripes + after)
+                    .map(|x| match x.checked_sub(start) {
+                        Some(at) if at < stripes => cd([140, 10][at / pitch % 2]),
+                        _ => cd(60),
+                    })
+                    .collect();
+                let mut row_q = vec![0_i16; row.len()];
+                quantize_row(&row, &mut row_q);
+                let ranges: Vec<(u32, u32)> = row
+                    .chunks(BAND_ROWS)
+                    .map(|block| (*block.iter().min().unwrap(), *block.iter().max().unwrap()))
+                    .collect();
+                rm.prequant_band_plateau(&ranges, limits.change_q, limits.dark_q);
+                let blocks = Some(&rm.rb_q[..ranges.len()]);
+                let scan = |blocks| {
+                    let (change, dark) = (limits.change_m1_i16, limits.dark_q);
+                    scan_odd_plat_row_q(&row_q, blocks, &rm.rb_hot, change, dark)
+                };
+                let found = [
+                    has_possible_plateau_run(&row, critical),
+                    has_possible_plateau_run_q(&row_q, critical),
+                    scan(None),
+                    scan(blocks),
+                ];
+                assert_eq!(
+                    found, [expected; 4],
+                    "{transitions} transitions, stripes {pitch} wide from {start}, then {after}"
+                );
+            }
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -9847,7 +9916,7 @@ mod tests {
                 ql.change_m1_i16,
                 ql.dark_q,
             );
-            let expected = ref_state.max_streak >= 11;
+            let expected = ref_state.max_streak >= 5;
 
             let mut band_ranges = vec![(u32::MAX, 0_u32); block_cols];
             for (x, &v) in row_u32.iter().enumerate() {
@@ -9879,8 +9948,8 @@ mod tests {
         };
 
         // 1. Exact 16-pixel block-aligned alternating stripes (EVERY block quiet; jumps only on
-        //    16*bx boundaries!). Both 10 jumps (false) and 11 jumps (true).
-        for n_blocks in [11_usize, 12, 13] {
+        //    16*bx boundaries!). Both 4 jumps (false) and 5 or more jumps (true).
+        for n_blocks in 5_usize..=13 {
             let mut row = vec![lo_u; n_blocks * 16 + 3];
             for bx in 0..n_blocks {
                 let v = if (bx & 1) == 1 { hi_u } else { lo_u };
@@ -9890,13 +9959,14 @@ mod tests {
             check_row(&row, None, &format!("aligned_blocks_{n_blocks}"));
         }
 
-        // 2. Block-aligned stripes broken by a single interior pixel in quiet block 5.
-        let mut broken = vec![lo_u; 14 * 16];
-        for bx in 0..14 {
+        // 2. Block-aligned stripes broken by a single interior pixel in quiet block 4, which
+        //    leaves 4 jumps on either side.
+        let mut broken = vec![lo_u; 9 * 16];
+        for bx in 0..9 {
             let v = if (bx & 1) == 1 { hi_u } else { lo_u };
             broken[bx * 16..(bx + 1) * 16].fill(v);
         }
-        broken[5 * 16 + 7] = hi_u - 5 * LUMINANCE_UNITS_PER_CD_M2; // small dip inside quiet block
+        broken[4 * 16 + 7] = lo_u + 5 * LUMINANCE_UNITS_PER_CD_M2; // small bump inside quiet block
         check_row(&broken, None, "broken_interior_quiet");
 
         // 3. Hot blocks interleaved with quiet blocks, plus bright-only (> dark_q) jumps.
@@ -9909,11 +9979,9 @@ mod tests {
             };
             mixed[bx * 16..(bx + 1) * 16].fill(v);
         }
-        // Start a real 11-jump alternating streak spanning hot block 4, quiet blocks 5..10, hot 11
-        for (i, slot) in mixed[64..74].iter_mut().enumerate() {
-            *slot = if (i & 1) == 0 { lo_u } else { hi_u };
-        }
-        mixed[74..80].fill(lo_u);
+        // Two jumps in hot block 4, and the other three at the starts of quiet blocks 5 to 7.
+        mixed[64..80].fill(lo_u);
+        mixed[65] = hi_u;
         mixed[80..96].fill(hi_u);
         mixed[96..112].fill(lo_u);
         mixed[112..128].fill(hi_u);

@@ -525,6 +525,87 @@ pub fn light_rows_that_part() -> Clip {
     }
 }
 
+/// Steps of 16 pixels, dark and light in turn, that move to and fro by one pixel in the upper third
+/// of the picture. Their rows are flat, with five or six edges each. When the steps rest, a pattern
+/// without flat rows comes below them. Fine stripes in a corner, no two pairs of them alike, stay
+/// throughout.
+pub fn steps_that_move() -> Clip {
+    const WIDTH: usize = 960;
+    const HEIGHT: usize = 544;
+    const DARK: usize = 60;
+    const LIGHT: usize = 200;
+    // The greys before, the steps that move, the pattern below them and the greys after.
+    const PARTS: [usize; 4] = [22, 20, 29, 10];
+    let format = FrameFormat {
+        width: 960,
+        height: 544,
+        bit_depth: BitDepth::new(8).expect("a bit depth"),
+        colour: ColourDescription {
+            matrix: Matrix::Bt709,
+            range: Levels::Narrow,
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let time_base = TimeBase::new(1, 25).expect("a rate");
+    let code = |level: usize| u8::try_from(level).expect("a code value");
+    let step = |row: usize, column: usize| {
+        let light = (column / 16 * 2 + row / 16 * 9) / 18 % 2 == 1;
+        if light { LIGHT } else { DARK }
+    };
+    // No picture repeats the one before.
+    let grey = |number: usize| vec![code(DARK + number % 2); WIDTH * HEIGHT];
+    let picture = |number: usize, shift: usize, below: bool| -> Vec<u8> {
+        (0..WIDTH * HEIGHT)
+            .map(|at| (at / WIDTH, at % WIDTH))
+            .map(|(row, column)| match (row, column) {
+                (0..176, _) => step(row + shift, column + shift),
+                (176..272, _) if below => step(row, column) + (row * 7 + column / 5) % 5,
+                (543, _) if column == number * 4 => DARK + 3,
+                (496..543, 0..120) => 30 + 40 * (1 - column / 8 % 2) + column / 16 * 9,
+                _ => DARK,
+            })
+            .map(code)
+            .collect()
+    };
+    let mut lumas: Vec<Vec<u8>> = (0..PARTS[0]).map(grey).collect();
+    lumas.extend((0..PARTS[1]).map(|number| {
+        let shift = usize::from(!(3..6).contains(&(number % 8)));
+        picture(number, shift, false)
+    }));
+    lumas.extend((0..PARTS[2]).map(|number| picture(number, 0, true)));
+    lumas.extend((0..PARTS[3]).map(grey));
+    // One corner has a colour, as a picture in grey alone takes another way.
+    let cb: Vec<u8> = (0..WIDTH * HEIGHT / 4)
+        .map(|at| (at / (WIDTH / 2), at % (WIDTH / 2)))
+        .map(|(row, column)| {
+            if row >= 256 && column >= 464 {
+                150
+            } else {
+                128
+            }
+        })
+        .collect();
+    let frames: Vec<Frame> = (0..)
+        .zip(lumas)
+        .map(|(pts, y)| {
+            let pixels = Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs420,
+                y,
+                cb: cb.clone(),
+                cr: vec![128; cb.len()],
+            };
+            Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+        })
+        .collect();
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name: "steps that move".to_owned(),
+    }
+}
+
 /// Still stripes wider than a tile over 26% to 39% of the picture, dark ones that stay and light
 /// ones that change every few frames, mostly between levels above 160 cd/m². The dark stripes learn
 /// that the pattern pulses only from the tiles beside them.

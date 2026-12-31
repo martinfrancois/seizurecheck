@@ -211,6 +211,16 @@ fn every_way_fails_light_rows_that_part_under_itu_r_only() {
     }
 }
 
+/// The steps turn back in flat rows of five or six edges, which decides that they change. The
+/// command once took such rows for ones without a plateau, and its report for Ofcom alone left out
+/// the interpretation `bounded-flat-stripe-turns`.
+#[test]
+fn every_way_sees_the_turns_of_flat_rows_with_few_edges() {
+    let clip = stripes::steps_that_move();
+    let compared = ways::compare(&clip.frames, &clip.ranges);
+    assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+}
+
 #[test]
 fn every_way_gives_the_same_results_on_wide_stripes_that_pulse() {
     check(1..61, 4, stripes::wide_pulsing);

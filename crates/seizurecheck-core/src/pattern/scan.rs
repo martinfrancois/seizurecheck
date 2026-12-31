@@ -8688,17 +8688,13 @@ pub(super) fn covered_union<const N: usize>(
                         }
                     }
                     if di == 0 {
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            reason = "2 * LEAST_PAIRS + 1 = 11 fits in u8"
-                        )]
-                        const MIN_PLAT_JUMPS: u8 = (2 * LEAST_PAIRS + 1) as u8;
                         let all_odd_clean = any_active_col_plat
                             && view.plane_q.is_none()
                             && !band_even_had_plat[gi]
                             && grp.iter().enumerate().all(|(i, &ln)| {
                                 (i & 1) == 0
-                                    || rm_q.odd_row_plat[ln.row].max_streak < MIN_PLAT_JUMPS
+                                    || rm_q.odd_row_plat[ln.row].max_streak
+                                        < super::scan_q::MIN_PLAT_STREAK
                             });
                         if ub_rows_val[gi] <= 2 * LEAST_PAIRS || all_odd_clean {
                             for co in clean_out.iter_mut().flatten() {
@@ -8725,11 +8721,6 @@ pub(super) fn covered_union<const N: usize>(
                  clean_out: &mut [Option<StageCleanGroups>; N],
                  line_buf: &mut Vec<u32>,
                  rgb_buf: &mut Vec<[u8; 3]>| {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        reason = "2 * LEAST_PAIRS + 1 = 11 fits in u8"
-                    )]
-                    const MIN_PLAT_JUMPS: u8 = (2 * LEAST_PAIRS + 1) as u8;
                     if !any_active_col_plat || results[j].any_row_plateau || wide_plat_clean {
                         return;
                     }
@@ -8763,7 +8754,8 @@ pub(super) fn covered_union<const N: usize>(
                                     continue;
                                 }
                                 if view.plane_q.is_none()
-                                    && rm_q.odd_row_plat[ln.row].max_streak < MIN_PLAT_JUMPS
+                                    && rm_q.odd_row_plat[ln.row].max_streak
+                                        < super::scan_q::MIN_PLAT_STREAK
                                 {
                                     continue;
                                 }
@@ -18012,7 +18004,7 @@ pub(crate) mod tests {
                 }
             }
             // Localized vertical stripe column on x in 176..184 (32 rows tall, alternating every
-            // 2 rows -> 15 vertical edges > 2 * LEAST_PAIRS = 10 -> `any_active_col_plat == true`).
+            // 2 rows -> 15 vertical edges > 2 * LEAST_PAIRS = 4 -> `any_active_col_plat == true`).
             for y in 48..80 {
                 let v = if (y / 2) & 1 == 0 { cd(140) } else { cd(10) };
                 for x in 176..184 {
@@ -18138,6 +18130,96 @@ pub(crate) mod tests {
                             "{name} wide falsely set no_row_plateau[0] (sampled={allow_sampled}, plane_q={with_plane_q})"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// A row with five or more transitions between the same two levels may hold a plateau, and its
+    /// group must not be noted as free of them, whether the scan reads quantized levels or only
+    /// the exact ones. Row 5 lies between the rows that the first pass reads, row 14 is one of them.
+    #[test]
+    fn rows_with_five_transitions_are_found_on_quantized_and_on_exact_levels() {
+        use super::{EdgeCache, covered_union};
+        use crate::pattern::Band;
+        use crate::pattern::scan_q::{ExactLuminance, PlaneView, quantize_row};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::viewing_condition::ViewingCondition;
+
+        let rule = |darker_state_below_cd_m2| CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2,
+            bright_state_contrast: None,
+        };
+        let (width, height) = (272_usize, 96_usize);
+        let band = Band::new(ViewingCondition::Default, 272, 96);
+        let half = (width * height / 2) as u64;
+        // One small spot in each block of 16 by 16 keeps the first bound above the limit, so that
+        // the rows are read. Short level bars give some columns equal levels in turn, without
+        // which rows are not checked for them.
+        let ground = |row: usize, column: usize| {
+            let spot = column / 16 % 8 * 2;
+            match (row, column) {
+                (48..80, 176..184) => [140, 10][row / 2 % 2],
+                _ if row % 16 == spot && column % 16 == 1 => 140,
+                _ if row % 16 == spot && column % 16 == 2 => 10,
+                _ => 40,
+            }
+        };
+        for transitions in 4_usize..=12 {
+            for (striped, pitch, start) in [5, 14].into_iter().flat_map(|row| {
+                [(1, 3), (2, 0), (2, 15), (3, 47), (16, 0), (16, 16), (17, 1)]
+                    .map(|(pitch, start)| (row, pitch, start))
+            }) {
+                let plane: Vec<u32> = (0..width * height)
+                    .map(|at| match (at / width, (at % width).checked_sub(start)) {
+                        (row, Some(at)) if row == striped && at / pitch <= transitions => {
+                            [140, 10][at / pitch % 2]
+                        }
+                        (row, _) if row == striped => 40,
+                        (row, _) => ground(row, at % width),
+                    })
+                    .map(|level| level * LUMINANCE_UNITS_PER_CD_M2)
+                    .collect();
+                let mut quantized = vec![0_i16; plane.len()];
+                quantize_row(&plane, &mut quantized);
+                let ranges = compute_block_ranges(&plane, width, height);
+                for (plane_q, allow_sampled) in [None, Some(quantized.as_slice())]
+                    .into_iter()
+                    .flat_map(|plane_q| [true, false].map(|sampled| (plane_q, sampled)))
+                {
+                    let (results, clean) = covered_union(
+                        PlaneView {
+                            oracle: ExactLuminance::Plane(&plane),
+                            plane_q,
+                        },
+                        width,
+                        [rule(Some(160)), rule(None)],
+                        None,
+                        &band,
+                        5,
+                        Some(&ranges),
+                        false,
+                        allow_sampled,
+                        None,
+                        &mut None,
+                        &mut [Vec::new(), Vec::new()],
+                        &mut [EdgeCache::default(), EdgeCache::default()],
+                        &|pixels| pixels > half,
+                    );
+                    let found = results.map(|(result, _)| result.any_row_plateau);
+                    let clean = clean.map(|clean| clean.unwrap().no_row_plateau.as_words()[0] & 1);
+                    let (expected, noted) = if transitions >= 5 {
+                        (true, 0)
+                    } else {
+                        (false, 1)
+                    };
+                    assert_eq!(
+                        (found, clean),
+                        ([expected; 2], [noted; 2]),
+                        "{transitions} transitions in row {striped}, stripes {pitch} wide from {start}, quantized: {}, a part of the lines: {allow_sampled}",
+                        plane_q.is_some()
+                    );
                 }
             }
         }
