@@ -889,7 +889,7 @@ nothing.
 - Where the halves of a neighbourhood move opposite ways, their edges cancel, and the edges of
   the tile alone are tested.
 - A pixel reads the tiles that hold the ends of its stripe, so a tile in the middle of a wide
-  stripe turns with the edges of that stripe. A pixel that the frame map gives no end, more
+  stripe turns with the edges of that stripe. A pixel that the frame map gives no end,
   65,535 samples or more from both, is changing, because nothing can show it still.
 - A tile flows only when its pixels read edges that went one way. The flips that noise causes at
   soft edges can all have one side, and no edge moves with them. The flips are counted over the

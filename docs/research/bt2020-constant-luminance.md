@@ -30,7 +30,7 @@ bit-depth, range, transfer and primaries fields. [FFV1 RFC 9043][ffv1], sections
 reproducible lossless test fixtures; a tag alone does not prove sample preservation. They
 also do not justify an FFV1, Matroska or 4:4:4-only acceptance rule.
 
-Seizurecheck accepts matrix 10 on every otherwise supported planar carrier and chroma layout,
+seizurecheck accepts matrix 10 on every otherwise supported planar carrier and chroma layout,
 with equal component depths from 8 through 16 and either range. Existing layout checks,
 chroma repetition and effective-metadata consistency rules still apply. Supported stated
 primaries retain their meaning. Missing primaries use the existing BT.2020 fallback and are
