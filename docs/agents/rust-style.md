@@ -90,10 +90,20 @@ Write a plain loop first and let the compiler find the instructions. Where it do
 measurement of the whole program shows the gain, name them with the crate `wide`
 ([ADR 0681](../adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)):
 
-- Compile that way for x86-64 only and use nothing beyond SSE2. Keep the plain loop for other
-  processors and for the tests.
+- Compile that way for x86-64 only and use nothing beyond SSE2 with `wide`. Keep the plain loop for
+  other processors and for the tests.
 - Compare both ways bit for bit in a test, on random values and on the ends of the range.
 - Read the disassembly. A load or a store through an array has to become one instruction.
+
+A hot loop may have one more form for processors with AVX2, in `fearless_simd::kernel!`. `simd::avx2()` asks
+the processor and returns the value such a function needs
+([ADR 0739](../adr/0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md)):
+
+- Write it without a branch or a loop for each pixel: compute all pixels of a block, and blend. Compiling the SSE2
+  form for AVX2 brings nothing.
+- Keep the first form, for other processors and as the reference of the test.
+- Call `simd::avx2()` once for each band, not for each block.
+- Use no fused multiply-add.
 
 ## Lints and warnings
 

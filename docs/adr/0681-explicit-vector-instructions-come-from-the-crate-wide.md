@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Explicit vector instructions come from the crate wide
 
+Narrowed by [ADR 0739](0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md): a hot
+loop may have a second form with the instructions of AVX2, which `fearless_simd` chooses while the program
+runs.
+
 ## Context and Problem Statement
 
 Most of the analysis is written as plain loops that the compiler turns into SSE2 instructions, which

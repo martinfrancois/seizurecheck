@@ -840,7 +840,9 @@ Platform, language and decoding:
   not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md): explicit vector
-  instructions come from the crate `wide`, on x86-64 only, next to the plain loop
+  instructions come from the crate `wide`, on x86-64 only, next to the plain loop; narrowed by ADR 0739
+- [ADR 0739](adr/0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md): hot loops
+  may have a second form for AVX2 through the crate `fearless_simd`, chosen while the program runs
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a
