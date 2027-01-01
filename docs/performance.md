@@ -3858,6 +3858,15 @@ future work does not repeat dead ends unless the listed assumptions change.
     seconds of the replay, and is used
     ([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)).
 
+* **Copying a decoded plane with one call when its rows have no gaps.**
+  * *Tried:* On 2027-01-01 `Plan::plane_u8` copied a whole plane at once where FFmpeg's rows follow each other, into a
+    buffer that was not cleared before.
+  * *Measured outcome:* 123.5 µs instead of 119.1 µs for a 1080p picture in 4:2:0. With gaps between the rows there
+    was no difference.
+  * *Root cause:* Copying row by row already runs at the speed of the memory, about 52 GB/s, and clearing a vector
+    costs nothing.
+  * *Revisit criteria:* Only without any copy, when a frame can keep FFmpeg's own buffer.
+
 ### Y'CbCr conversion and photometry
 
 * **Fused Y'CbCr 4:2:0 to RGB, change/single-channel masks, and dual photometry kernels.**
@@ -3955,6 +3964,32 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Not proven. The conversion is about 2% of the processor time on the film, so even the gain of
     the small program would be about 0.3%, no more than two builds can differ by.
   * *Revisit criteria:* Only together with a change that takes work out of the steps around the conversion.
+
+* **32 pixels at a time in the conversion to RGB, with AVX2.**
+  * *Tried:* On 2027-01-01 the inner loop of `rgb_soa_and_masks_band_8_ycbcr_diff_inner` and `rgb_band_into_8_soa`
+    took 32 pixels instead of 16, in a trial build that chose AVX2 while it ran.
+  * *Measured outcome:* The pan of `film_speed` took 5.2% longer and the first pass of Ofcom 4.3% longer. With 16
+    pixels the same two took 2.5% and 1.1% less time than before.
+  * *Root cause:* The loop skips pixels that did not change, and a step of 32 skips less often. Three channels of 32
+    pixels also need more than the 16 vector registers.
+  * *Revisit criteria:* With AVX-512, or when the chroma tables are replaced by arithmetic.
+
+* **Quick ways out of the luminance measurement: a red test first, and single pixels where few changed.**
+  * *Tried:* On 2027-01-01, two trial builds. One asked whether any of 16 pixels has enough red before it looked for
+    candidates of the red check. The other measured single pixels where 4 or fewer of 16 had changed.
+  * *Measured outcome:* The red test made the first pass of Ofcom 4.3% slower. The single pixels cost 0.1 to 2.5% more
+    processor time on three one-minute passages of the 1080p *Dominion* and 4.0% on a 180-second one.
+  * *Root cause:* About 90% of the lit pixels that are not red have enough red for the first test. Whether few pixels
+    changed alternates irregularly in real video, so the branch is often guessed wrong.
+  * *Revisit criteria:* Only for whole blocks of 64 pixels, or for recordings of a screen.
+
+* **The minimum and maximum of a strip in a pass of its own.**
+  * *Tried:* On 2027-01-01 `measure_strip_own_8_with_blocks` was split into one pass for the luminance and one or two
+    for the lowest and highest value of each block, each with AVX2.
+  * *Measured outcome:* 33% more time in this function on a one-minute passage of the 1080p *Dominion* (1.34 s instead
+    of 1.01 s).
+  * *Root cause:* The strip goes through the registers two or three times instead of once.
+  * *Revisit criteria:* Only as one pass that does everything.
 
 ### Flash detection and bit-sliced counting
 
@@ -4267,6 +4302,53 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* When the commit holds more serial work that can move along with it. Time the whole
     check first.
 
+* **Turning points with AVX2 masks around the loops for single pixels.**
+  * *Tried:* On 2027-01-01 a trial build gave `flash/detection.rs` masks of 16 pixels with AVX2 and kept a loop over
+    the set bits for the rest. Five variants went further: vector code for the continuing turns in chunks of 8 pixels,
+    the same only for blocks with 12 or more of them, a fourth mask for pixels whose 16-bit difference is zero, the
+    undecided pixels resolved inside of the joint detector, and the rare cases moved out into functions of their own.
+  * *Measured outcome:* The masks alone made this part 10 to 11% faster, which is about 1% of the whole check. The
+    five variants cost 4 to 15% in these functions or 1.3 to 2.3% of the whole check on one-minute passages of the
+    1080p *Dominion*.
+  * *Root cause:* Each variant added a branch for each chunk or block, and the function grew beyond the 32 KiB of the
+    first instruction cache and beyond 16 live registers. A call to a function without AVX2 inside the loop also costs
+    a `vzeroupper` and the saving of all registers.
+  * *Revisit criteria:* Only as one short function that computes every pixel of a block without a branch.
+
+* **A narrower state of the turning points.**
+  * *Tried:* On 2027-01-01 the state took 6.4 bytes per pixel instead of 12: the 16-bit value, three planes of single
+    bits, and a range for each block of 64 pixels in which nothing can turn.
+  * *Measured outcome:* 34 MiB less memory, but 18.1 core-s more on three one-minute passages of the 1080p *Dominion*.
+    The range alone cost 5.1 s.
+  * *Root cause:* Six arrays and three bit planes take more instructions to read and write than the narrower state
+    saves in the caches. The range is empty as soon as two pixels of a block differ by more than 20 cd/m2.
+  * *Revisit criteria:* With a layout in one piece that needs no unpacking, or when the memory matters more than the
+    time.
+
+* **Cheaper bookkeeping of the counters.**
+  * *Tried:* On 2027-01-01, three changes in trial builds: `RunTally` follows only blocks that changed, a ring of 48
+    places instead of 64 for the starts of runs, and one counter for the same rule under both photometric models.
+  * *Measured outcome:* The first cost 2.0 core-s on three one-minute passages of the 1080p *Dominion*. The second
+    failed `a_run_that_grows_strong_has_the_start_a_search_of_the_ring_finds`. The third cost 7.7 to 12.9 core-s on
+    one passage and saved no memory.
+  * *Root cause:* Following the changes costs more than the short scan it avoids. The strength of a run looks back up
+    to 63 frames, so 48 places lose starts. One pixel that differs between the two models makes the second counter
+    allocate everything, and the pair that was shared before no longer is.
+  * *Revisit criteria:* The third when a counter allocates single tiles and the present pairs stay as they are.
+
+* **Dispatch to AVX2 for functions that work on single bits.**
+  * *Tried:* On 2027-01-01 whole functions of the counters, the tiers, the maps and the red check were compiled a
+    second time for AVX2 and chosen while the program ran, without a new inner loop.
+  * *Measured outcome:* With the choice at the level of a band, `film_speed` with all six rule sets took 6 to 9% less
+    time. On the whole 1080p *Dominion* the processor time fell by only 3 to 5%, together with about 40 other changes,
+    and the check did not get shorter. Where the choice was made for each block, or a closure was not inlined,
+    functions got 3 to 28% slower.
+  * *Root cause:* The gain is that of `popcnt` and `tzcnt`. A closure or a helper that is not inlined loses the
+    instruction set, and each call across that border costs a `vzeroupper` and saved registers. Dense blocks lose with
+    one step per set bit.
+  * *Revisit criteria:* None for code without wide instructions. Choose once for each band, and mark each helper with
+    the same `#[target_feature]`.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
@@ -4442,6 +4524,27 @@ future work does not repeat dead ends unless the listed assumptions change.
     2024 proposal follows none. The check of single channels already reads both photometric models at
     once.
   * *Revisit criteria:* When Ofcom's and ISO's red share has to be followed on every frame too.
+
+* **Vector code around the tables of the red share.**
+  * *Tried:* On 2027-01-01, six variants in trial builds: a wide product of 16-bit values through an array, a second
+    loop for dark blocks, the limit and the byte of a colour in one table of 32 bits, the tables read before the byte
+    tests, the last pair of colours kept, and the steps for a block in functions of their own.
+  * *Measured outcome:* `filter_uv_one_soa` got 9 to 19% slower with the first two, `detect_sampled_fifth_8_soa` 28%
+    slower with the tables first. The others cost 0.6 to 2.6% of the whole check on one-minute passages of the 1080p
+    *Dominion*.
+  * *Root cause:* Single table entries have to be put together into a vector, which costs more than the arithmetic
+    saves, and every variant needed more than 16 registers. The wider table takes 3 instead of 2 KiB of the first data
+    cache.
+  * *Revisit criteria:* When the values come from arithmetic instead of tables, and the product is one instruction.
+
+* **The red share under WCAG and NHK only where a flash could fail.**
+  * *Tried:* The lazy measurement of the whole-frame red share was examined for the two rule sets that count in
+    windows, with the figures of an earlier run of the whole 1080p *Dominion*.
+  * *Measured outcome:* 65,480 frames, 36% of the film, would be candidates, about 3,000 core-s instead of 1,609, and
+    some 85 frames would need another reading of the file of 310 s. Not built.
+  * *Root cause:* The window of WCAG reacts to too many red frames, and one pixel with a slow red change is enough for
+    the relaxed tier.
+  * *Revisit criteria:* With a cheap proof for whole windows that rules out 90% of these frames.
 
 ### Pattern scanning, probing and compaction
 
@@ -4644,6 +4747,40 @@ future work does not repeat dead ends unless the listed assumptions change.
   copy of the present one for rule sets without a bright limit, are described with their figures under
   [The edges of eight lines are found without a branch](#the-edges-of-eight-lines-are-found-without-a-branch).
   * *Revisit criteria:* The copy, when a compiler builds it with vector instructions.
+
+* **Other forms of a recorded edge.**
+  * *Tried:* On 2027-01-01, four forms in trial builds instead of the 8 bytes with position and the values before and
+    after: 8 bytes with the positions of the neighbouring extremes, 8 bytes with four 8-bit values, 10 bytes with two
+    more values, and lists for each direction whose edges get their refined place written back in an extra pass.
+  * *Measured outcome:* 5.5 to 7.2% more user time on three passages of the 1080p *Dominion* with the first, 10.1%
+    more in the first pass of three others with the second. The third gained 1.4 to 1.7% on two passages and lost 0.7
+    to 1.3% on two others with 40 MiB more. The fourth cost 37 core-s on a 180-second passage.
+  * *Root cause:* The values before and after settle most midpoints without reading the picture, so losing their
+    precision costs reads from memory. More state for each lane costs every strip, also in frames that are never
+    probed. 10 bytes need more memory and an extra step to compute an address.
+  * *Revisit criteria:* Only forms that keep the two 16-bit values, stay at 8 bytes and add nothing to the scan.
+
+* **Edge lists in chunks of 7, 8 or 15 from one slab, and lists that start empty.**
+  * *Tried:* On 2027-01-01 several forms of one memory slab for the edge lists of all lanes, in place of a vector for
+    each, and vectors that allocate nothing before the first edge.
+  * *Measured outcome:* Chunks of 64 bytes used 39 to 44 MiB more than chunks of 128 bytes and were 2.4 to 2.9% slower
+    in `pattern_speed`. A copy of all lists in one piece cost 9 to 18% in it. Empty vectors raised the peak of
+    `film_speed` by 117 MB. Chunks of 128 bytes that are read in place saved 114 to 360 MiB on three passages of the
+    1080p *Dominion* and were not slower.
+  * *Root cause:* Short chunks spend more on links, and a second copy of the lists writes everything twice. A vector
+    that starts empty grows more often.
+  * *Revisit criteria:* Look at this form first when the edge lists need less memory.
+
+* **Four directions in parallel, or a larger program for the scan.**
+  * *Tried:* On 2027-01-01 a frame's four directions were scanned on four threads. In other builds the scan was copied
+    for frames without dark stripes, a test of 32 pixels stood before the one for 16, and a range kept in registers
+    skipped quiet chunks.
+  * *Measured outcome:* Four threads for a frame used 138 to 715 MiB more and 14 s more system time on passages of the
+    1080p *Dominion*. The copies made text-like patterns 5.9% slower. The two tests gained nothing or cost up to 0.9%.
+  * *Root cause:* The strip of 8 rows is in the first cache for all four directions at once, and four passes read it
+    from memory four times. Code above 32 KiB leaves the first instruction cache. Film grain passes nearly every quick
+    test.
+  * *Revisit criteria:* Parallel work by strips of rows, not by direction, and only while threads are idle.
 
 #### Probing, bucketing and upper-bound tightening
 
@@ -4862,6 +4999,33 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Only revisit `1.5×` diagonal tightening with a zero-sort O(1) bitset, active
     masking only when `< 35%` of tiles are active, and `adaptive_full` only on `>= 2` consecutive
     actual sampled busts.
+
+* **An early end of a probe at its middle.**
+  * *Tried:* On 2027-01-01 a probe looked at the middle of a wide step before it walked along it, always or only for
+    gaps of 16 pixels and more. Another build refined the wider side first and stopped when the middle ruled the edge
+    out.
+  * *Measured outcome:* 14.6% more time in the walks on a 180-second passage of the 1080p *Dominion*, and 3.4 s more
+    in two functions with the other build.
+  * *Root cause:* The value in the middle is another read from memory that no prefetch sees coming. An edge that was
+    not refined has to be refined by a later step.
+  * *Revisit criteria:* When the columns and diagonals lie in tiles that fit the first cache.
+
+* **The bounds of one photometric model rule out the other, line by line.**
+  * *Tried:* On 2027-01-01 the scan for BT.1886 kept for each line what the one for Ofcom's table could still find. To
+    do so it read the unsampled odd rows too.
+  * *Measured outcome:* 8.7% more user time on one one-minute passage of the 1080p *Dominion*, 46 to 57 MiB more on
+    two others, and no gain elsewhere.
+  * *Root cause:* Reading the odd rows doubles the traffic of the sampled pass. In film more than half of the blocks
+    have enough contrast, so few frames are ruled out.
+  * *Revisit criteria:* When it costs the first scan nothing.
+
+* **Skipping whole lines that changed little since the last frame.**
+  * *Tried:* On 2027-01-01 the largest change of each block of 16 by 16 pixels was measured over 250 frames each of
+    three passages of the 1080p *Dominion*.
+  * *Measured outcome:* 41 to 68% of the blocks changed by 8 steps or less, but only 0.1 to 13.2% of the groups of
+    lines did. Not built.
+  * *Root cause:* A row crosses 120 blocks, and one that moves is enough.
+  * *Revisit criteria:* For parts of a line, or for recordings of a screen.
 
 #### Compaction and detailed frame-map construction
 
@@ -5161,6 +5325,25 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* A count inside the program, not from the stack, that shows how long a batch waits
     for a search. Compare the elapsed time and the instructions. Core-seconds also rise when the clock
     falls.
+
+* **Helpers of the motion step as functions of their own, and wide instructions for it.**
+  * *Tried:* On 2027-01-01 three helpers of `pattern/motion.rs` were no longer inlined. In another build `count_band`,
+    `read_completed` and the stillness of a tile were compiled for AVX2.
+  * *Measured outcome:* 1.5 s more in the motion step on a 180-second passage of the 1080p *Dominion*. The AVX2 build
+    made `carried_from` 15% and the stillness 21% slower. Compiled for SSE4.2 instead, the motion step got 22% and the
+    stillness 19% faster in `film_speed`.
+  * *Root cause:* The helpers run for each pixel. Tiles of 16 pixels don't fill a register of AVX2, and each call out
+    of such code costs a `vzeroupper`. The gain comes from `popcnt`.
+  * *Revisit criteria:* AVX2 when one step covers 32 pixels without a call.
+
+* **Four workers in the replay from 16 threads on, and a cheaper order for weak tiles.**
+  * *Tried:* On 2027-01-01 a build with 4 instead of 2 workers, and one that read the columns of weakly striped tiles
+    only where the rows left something open.
+  * *Measured outcome:* 249 MiB more and no less time with 4 workers, 4.0% more time with the new order, both on a
+    180-second passage of the 1080p *Dominion*.
+  * *Root cause:* Four decoders and four sets of buffers share 16 processors. The new order lets one thread wait where
+    two worked.
+  * *Revisit criteria:* When a worker needs less than 150 MiB.
 
 ### Batching, memory and cache architecture
 
@@ -5523,6 +5706,35 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Not proven. The three loops were estimated beforehand at no more than about 0.6% of the processor
     time of the film, so there was little to gain.
   * *Revisit criteria:* Only together with a change that makes a copy or a loop unnecessary.
+
+* **Less memory in the first pass through smaller batches and fewer waiting frames.**
+  * *Tried:* On 2027-01-01 batches of 12 frames in place of 20, at most 28 frames waiting for the pattern check, and 4
+    instead of 8 extra threads for it, each in trial builds with many other changes.
+  * *Measured outcome:* The film's peak fell from 3.97 to 2.45 GiB with all changes together, but fewer processors
+    were busy, 17.5 instead of 19.3, and the whole 1080p *Dominion* took 16m01s and, beside other work, 17m24s. Going
+    back to the larger numbers cost 253 to 348 MiB and gained 1.1% of time on five passages.
+  * *Root cause:* With few frames waiting, the threads of the pattern check run dry or are woken too late, and the
+    flash check waits for them.
+  * *Revisit criteria:* When the analysis of a batch and the next batch overlap.
+
+* **Leaving out the second photometric model's luminance until a pattern scan needs it.**
+  * *Tried:* On 2027-01-01 the first pass kept only the 16-bit luminance under BT.1886, and the pattern check computed
+    the one of Ofcom's table from the decoded frame when it scanned. On 2027-01-02 both planes were left out in
+    another trial build.
+  * *Measured outcome:* About 112 MiB less, and by estimate 400 to 500 core-s more on the whole 1080p *Dominion*.
+    Without both planes the peak fell by 329 and 372 MiB, and two one-minute passages took 3.5 and 9.7% more processor
+    time.
+  * *Root cause:* Nearly every frame of a film is scanned, so the conversion runs a second time for nearly every
+    frame.
+  * *Revisit criteria:* When converting a whole frame costs less than about 1 ms.
+
+* **Giving buffers back to the system after every frame.**
+  * *Tried:* On 2027-01-01 the planes of the detailed map shrank on every return, the edge lists were dropped after 4
+    frames instead of 16, and limits for what a thread keeps were lowered.
+  * *Measured outcome:* Up to 190 MiB less, but 3.6 to 4.3 million more page faults and 4 to 6 s more system time on
+    passages of the 1080p *Dominion*. Shrinking only after 8 quiet frames kept the gain without the faults.
+  * *Root cause:* The next frame needs the same memory again, and the system clears every page it hands out.
+  * *Revisit criteria:* None. Wait for several quiet frames before giving memory back.
 
 ### Compiler, target codegen and SIMD dispatch
 
