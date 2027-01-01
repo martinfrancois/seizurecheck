@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0738](0738-contributors-can-claim-any-number-of-issues.md)
 date: 2026-12-13
 decision-makers: [martinfrancois]
 consulted: []
@@ -7,6 +7,8 @@ informed: [Maintainers and contributors]
 ---
 
 # Count only issues without an open pull request
+
+Superseded by [ADR 0738](0738-contributors-can-claim-any-number-of-issues.md).
 
 ## Context and Problem Statement
 

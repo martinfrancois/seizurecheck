@@ -1,6 +1,6 @@
 name: Claim reminders
 
-# Every hour: reminds a contributor who holds an issue without a pull request after 14 days, and
+# Once a day: reminds a contributor who holds an issue without a pull request after 14 days, and
 # unassigns them 7 days after that reminder if neither a reply nor a pull request came; see
 # "Solve an issue" in CONTRIBUTING.md. The logic lives in the shared workflows in
 # martinfrancois/.github. The reasons are in
@@ -8,7 +8,7 @@ name: Claim reminders
 
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "23 7 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -22,10 +22,7 @@ jobs:
     permissions:
       issues: write
       pull-requests: read
-    uses: martinfrancois/.github/.github/workflows/claim-reminders.yml@d42479be5ffdb53c63013c5be70ce7750522f274 # v1.9.0
+    uses: martinfrancois/.github/.github/workflows/claim-reminders.yml@f6af14c5fb91141207a78d2318c85f39c8235c6d # v2.0.0
     with:
       nudge-after-days: 14
       unassign-after-days: 7
-      # Same values as in claim-issue.yml.
-      claim-labels: help wanted
-      blocking-labels: blocked,needs triage

@@ -198,10 +198,8 @@ Decide whether the proposed change serves the project's users and fits its scope
 3. Check the bug report's **Implementation** box and comments for offers to work on the issue.
    For an approved feature, check the linked Ideas discussion too. A clear offer counts
    without `/take`. Check assignees and competing pull requests. Preserve active claims.
-   Count only assigned open issues without an open pull request by the volunteer here.
-   A closing link or a reference in the title, description or a commit message counts.
-   A volunteer at the limit of three can still take an issue their open pull request covers.
-   See [ADR 0400](../adr/0400-count-only-issues-without-an-open-pr.md).
+   There is no limit on how many open issues a volunteer can hold at a time.
+   See [ADR 0738](../adr/0738-contributors-can-claim-any-number-of-issues.md).
 4. Remove `needs triage` last. In the same edit, add `help wanted` only when the issue
    is ready and an outside contributor can complete it. Only for that work, assign the
    first eligible volunteer before or in that edit so a later `/take` cannot claim it first.
