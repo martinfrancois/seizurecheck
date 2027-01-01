@@ -1,5 +1,5 @@
 # The image ClusterFuzzLite builds the decoder's fuzz target in, with build.sh.
-FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:51f55e3806c7f4d44e012d9bf054662428f58e68cfbf83c8d819cdef57fe08bd
+FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:7fdc970718a07947e79c44590bd26503ed46eb7c691fbef0214f7a9278c1d089
 
 # What a build against the FFmpeg libraries needs: bindgen loads libclang to read the C headers,
 # and pkg-config finds the libraries.

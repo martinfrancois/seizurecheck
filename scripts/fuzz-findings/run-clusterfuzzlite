@@ -7,7 +7,7 @@
 # The environment holds the inputs of Google's action under the names that its action.yml gives them.
 set -euo pipefail
 
-image=gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:ed80eb36f9bd83883399aa3f01f3a88cecb536339ee5a98a8c3171850c667c08
+image=gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:48e2e28237f838fd04a54712feaf50c782b64f58703a5d1cc34ae333ef41328e
 log="${1:?Usage: run-clusterfuzzlite LOG_FILE}"
 runtime="${CONTAINER_RUNTIME:-docker}"
 
