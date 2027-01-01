@@ -1347,8 +1347,9 @@ How the work is run:
 - [ADR 0730](adr/0730-from-1-0-0-on-a-fix-is-breaking-only-if-it-changes-the-reports-contract.md): from 1.0.0 on a fix is
   breaking only if it changes the report's contract, and a list says which other changes need a new major version
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
-  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
-- [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.
+  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399, ADR 0400 and ADR 0738
+- [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explained which issues counted toward the claim limit (superseded by ADR 0738).
+- [ADR 0738](adr/0738-contributors-can-claim-any-number-of-issues.md) removes the per-contributor issue claim limit.
 - [ADR 0399](adr/0399-volunteering-during-triage.md) records when a maintainer assigns a volunteer during triage.
 - [ADR 0415](adr/0415-a-review-that-needs-the-contributor-to-act-requests-changes.md) records that a review needing the contributor to act requests changes.
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
