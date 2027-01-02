@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-cli"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anstream",
  "anstyle",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-decode"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "ffmpeg-next",
  "ffmpeg-sys-next",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-report"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "askama",
  "base64",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "seizurecheck-testgen"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "csv",
  "libm",
@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "flate2",
  "png",

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.3](https://github.com/martinfrancois/seizurecheck/compare/v1.0.2...v1.0.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **core:** find no stripe edge between levels less than 20 cd/m2 apart ([#1399](https://github.com/martinfrancois/seizurecheck/issues/1399)) ([6fd7c88](https://github.com/martinfrancois/seizurecheck/commit/6fd7c8881aa2756cb025be1c9f5ff2aef95196c8))
+
+
+### Performance Improvements
+
+* check a feature film 7% faster with AVX2 forms of the hot loops ([#1397](https://github.com/martinfrancois/seizurecheck/issues/1397)) ([d518b6b](https://github.com/martinfrancois/seizurecheck/commit/d518b6b24d95b7872c17a4f30f89de0f4323c9a1))
+
 ## [1.0.2](https://github.com/martinfrancois/seizurecheck/compare/v1.0.1...v1.0.2) (2026-12-31)
 
 
