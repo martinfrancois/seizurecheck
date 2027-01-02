@@ -17,12 +17,12 @@ use crate::photometry::CodeSteps;
 /// Bits after the point of a stored step.
 const STEP_BITS: u32 = 13;
 /// `(m, n)` of the chords `(m * larger + n * smaller) / 128` over the norm of green and blue.
-const CHORDS: [(u16, u16); 3] = [(128, 11), (119, 41), (99, 72)];
+pub(super) const CHORDS: [(u16, u16); 3] = [(128, 11), (119, 41), (99, 72)];
 /// Bits after the point of a red code when it is compared.
-const COMPARED_BITS: u32 = 5;
+pub(super) const COMPARED_BITS: u32 = 5;
 /// What the compared red must be above the bound, in 1/32 of a code. Without it, rounding in the
 /// light table lets some dark colours pass that lie at the stored share.
-const MARGIN: u16 = 1;
+pub(super) const MARGIN: u16 = 1;
 
 impl CodeSteps {
     /// Whether the red share of `[r, g, b]` is surely above the one stored as `step`.
