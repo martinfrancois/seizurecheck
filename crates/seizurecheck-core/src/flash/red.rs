@@ -333,24 +333,51 @@ pub(crate) fn detect<C: CodeValues>(
             transitions[pixel] = Some(found.direction);
         }
     };
-    let (blocks, tail) = now.saturated_red.as_chunks::<8>();
+    let from = 0;
+    #[cfg(target_arch = "x86_64")]
+    let from = if let Some(token) = crate::simd::avx2() {
+        let full = now.saturated_red.len() / 64 * 64;
+        for from in (from..full).step_by(BLOCKS_AT_ONCE * 64) {
+            let pixels = from..full.min(from + BLOCKS_AT_ONCE * 64);
+            let mut switched = [0_u64; BLOCKS_AT_ONCE];
+            for plane in earlier {
+                let [now, then] = [now.saturated_red, plane.saturated_red];
+                avx2::mark_switched(
+                    token,
+                    &now[pixels.clone()],
+                    &then[pixels.clone()],
+                    &mut switched,
+                );
+            }
+            for (block, mut candidates) in switched.into_iter().enumerate() {
+                while candidates != 0 {
+                    visit(from + block * 64 + candidates.trailing_zeros() as usize);
+                    candidates &= candidates - 1;
+                }
+            }
+        }
+        full
+    } else {
+        from
+    };
+    let (blocks, tail) = now.saturated_red[from..].as_chunks::<8>();
     // A byte is nonzero only if the pixel changed sides of the red test.
     // At 25 frames per second the lookback fits two earlier frames.
     let word = |flags: &[bool; 8]| u64::from_le_bytes(flags.map(u8::from));
-    let first = before.saturated_red.as_chunks::<8>().0;
+    let first = before.saturated_red[from..].as_chunks::<8>().0;
     for (i, (current, previous)) in blocks.iter().zip(first).enumerate() {
         let red = word(current);
         let mut candidates = red ^ word(previous);
         for plane in rest {
-            candidates |= red ^ word(&plane.saturated_red.as_chunks::<8>().0[i]);
+            candidates |= red ^ word(&plane.saturated_red[from..].as_chunks::<8>().0[i]);
         }
         while candidates != 0 {
-            visit(i * 8 + candidates.trailing_zeros() as usize / 8);
+            visit(from + i * 8 + candidates.trailing_zeros() as usize / 8);
             candidates &= candidates - 1;
         }
     }
     for i in 0..tail.len() {
-        visit(blocks.len() * 8 + i);
+        visit(from + blocks.len() * 8 + i);
     }
     detected
 }
@@ -2046,6 +2073,21 @@ fn detect_single_channel_8(
     let min_light = u64::from(table[0]);
     let max_light = u64::from(table[255]);
     let class_clamp = class_clamp_8(classes);
+    // How many channels each pixel of the full blocks changes, where the processor tells it quickly.
+    #[cfg(target_arch = "x86_64")]
+    let channels = match (crate::simd::avx2(), class_clamp, changed_mask) {
+        (Some(token), Some((low, high)), Some(masks)) => {
+            let mut found = vec![avx2::Channels::default(); now_codes.len() / BLOCK];
+            SEPARATE_COLOURS.with_borrow_mut(|[before, now]| {
+                before.take_changed_blocks(before_codes, changed_mask);
+                now.take_changed_blocks(now_codes, changed_mask);
+                let (before, now) = (before.channels(), now.channels());
+                avx2::count_channels(token, [low, high], before, now, masks, &mut found);
+            });
+            found
+        }
+        _ => Vec::new(),
+    };
     let mut added = false;
     for (block_idx, (before_blk, now_blk)) in before_codes
         .chunks(BLOCK)
@@ -2063,7 +2105,21 @@ fn detect_single_channel_8(
         let sparse_mask = pre_mask.filter(|&m| m.count_ones() <= 8);
         let mut word_changed = false;
         let base = block_idx * BLOCK;
-        let mut cand_mask = if let Some(mask) = sparse_mask {
+        #[cfg(target_arch = "x86_64")]
+        let counted = channels.get(block_idx).map(|channels| {
+            if active_word & channels.more != 0 {
+                active_word &= !channels.more;
+                word_changed = true;
+            }
+            if own_test && no_red_either {
+                channels.one & (active_word | channels.toward_red)
+            } else {
+                channels.one
+            }
+        });
+        #[cfg(not(target_arch = "x86_64"))]
+        let counted = None;
+        let mut cand_mask = if let Some(mask) = counted.or(sparse_mask) {
             mask
         } else if let Some((low, high)) = class_clamp {
             let mut flags = [0_u8; BLOCK];
@@ -5489,12 +5545,21 @@ impl SeparateColours {
         self.values.resize(3 * colours.len(), 0);
         let (red, others) = self.values.split_at_mut(colours.len());
         let (green, blue) = others.split_at_mut(colours.len());
+        let first = 0;
+        #[cfg(target_arch = "x86_64")]
+        let first = if let (Some(token), Some(masks)) = (crate::simd::avx2(), changed_mask) {
+            avx2::separate(token, colours, masks, [&mut *red, &mut *green, &mut *blue]);
+            colours.len() / 64
+        } else {
+            first
+        };
         for (block, (((of_block, red), green), blue)) in colours
             .chunks(64)
             .zip(red.chunks_mut(64))
             .zip(green.chunks_mut(64))
             .zip(blue.chunks_mut(64))
             .enumerate()
+            .skip(first)
         {
             if changed_mask.is_some_and(|masks| masks[block] == 0) {
                 continue;
@@ -9110,7 +9175,6 @@ pub(crate) fn share_single_with_tables_soa(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "8-bit share history and frame inputs"
 )]
 pub(crate) fn detect_share_extrema_8_own(
@@ -9151,6 +9215,34 @@ pub(crate) fn detect_share_extrema_8_own(
         fall: None,
         restarts,
     };
+    let (before, now) = (before.code_values, now.code_values);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(token) = crate::simd::avx2()
+        && let Some(found) =
+            single::share_colours(token, number, before, now, changed_mask, &mut band)
+    {
+        // The pixels after the last full block are left.
+        let rest = now.len() / 64;
+        return found | share_one_by_one(number, before, now, changed_mask, rest, &mut band);
+    }
+    share_one_by_one(number, before, now, changed_mask, 0, &mut band)
+}
+
+/// [`detect_share_extrema_8_own`] from block `first` on, one pixel after the other.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the quick tests of a pixel and the state machine behind them"
+)]
+fn share_one_by_one(
+    number: FrameNumber,
+    before: &[[u8; 3]],
+    now: &[[u8; 3]],
+    changed_mask: Option<&[u64]>,
+    first: usize,
+    band: &mut ShareBand<'_>,
+) -> bool {
+    let (table, photometer, distance) = (band.table, band.photometer, band.distance);
+    let no_red_now = band.no_red_now;
     let min_nonzero = table.iter().position(|&v| v > 0).unwrap_or(256);
     let strict_inc = strict_increasing_from_8(table);
     let uvd = photometer.uvd_matrix();
@@ -9160,10 +9252,10 @@ pub(crate) fn detect_share_extrema_8_own(
     let mut beyond_cache = BeyondCache::new();
     let mut added = false;
     for (block, (shown, seen)) in before
-        .code_values
         .chunks(64)
-        .zip(now.code_values.chunks(64))
+        .zip(now.chunks(64))
         .enumerate()
+        .skip(first)
     {
         let mut mask = if let Some(masks) = changed_mask {
             masks[block]
@@ -10570,6 +10662,11 @@ mod tests {
                     let mut ref_cold = vec![ColdShare8::default(); pixels];
                     let mut ref_mr = vec![SHARE_DARK; pixels];
 
+                    let mut own_hot = vec![HotShare8::default(); pixels];
+                    let mut own_orig = vec![0_u32; pixels];
+                    let mut own_cold = vec![ColdShare8::default(); pixels];
+                    let mut own_mr = vec![SHARE_DARK; pixels];
+
                     let mut soa_hot = vec![HotShare8::default(); pixels];
                     let mut soa_orig = vec![0_u32; pixels];
                     let mut soa_cold = vec![ColdShare8::default(); pixels];
@@ -10608,12 +10705,45 @@ mod tests {
 
                         let [mut ref_again, mut soa_again] = [Vec::new(), Vec::new()];
                         let mut ref_tr = vec![None; pixels];
-                        let ref_any = detect_share_extrema_8_own(
+                        let ref_any = share_one_by_one(
                             number,
-                            &mut ref_hot,
-                            &mut ref_orig,
-                            &mut ref_cold,
-                            &mut ref_mr,
+                            prev,
+                            curr,
+                            Some(&changed),
+                            0,
+                            &mut ShareBand {
+                                hot: &mut ref_hot,
+                                origins: &mut ref_orig,
+                                cold: &mut ref_cold,
+                                min_ratio: &mut ref_mr,
+                                block_max_ratio: None,
+                                block_dark_mask: None,
+                                block_uv_mask: None,
+                                table,
+                                flags: &now_red.0,
+                                prev_flags: &prev_red.0,
+                                flags_bits: None,
+                                prev_flags_bits: None,
+                                no_red_now: !now_red.2,
+                                no_red_prev: false,
+                                photometer: &photo,
+                                distance,
+                                transitions: &mut ref_tr,
+                                rise: None,
+                                fall: None,
+                                restarts: into(&mut ref_again),
+                            },
+                        );
+
+                        // The same frame as a strip of colours that are not split yet.
+                        let mut own_again = Vec::new();
+                        let mut own_tr = vec![None; pixels];
+                        let own_any = detect_share_extrema_8_own(
+                            number,
+                            &mut own_hot,
+                            &mut own_orig,
+                            &mut own_cold,
+                            &mut own_mr,
                             RedPlanes {
                                 saturated_red: &prev_red.0,
                                 code_values: prev,
@@ -10626,10 +10756,27 @@ mod tests {
                             !now_red.2,
                             &photo,
                             distance,
-                            Some(&changed),
-                            &mut ref_tr,
-                            into(&mut ref_again),
+                            use_meta.then_some(&changed[..]),
+                            &mut own_tr,
+                            into(&mut own_again),
                         );
+                        assert_eq!(own_any, ref_any, "{model:?} {distance:?} {number}");
+                        assert_eq!(own_tr, ref_tr, "{model:?} {distance:?} {number}");
+                        assert_eq!(
+                            by_pixel(own_again),
+                            by_pixel(ref_again.clone()),
+                            "{model:?} {distance:?} {number}"
+                        );
+                        for i in 0..pixels {
+                            assert_bound_holds(own_hot[i], own_cold[i], own_mr[i], table);
+                            let of_own = Broken::of_8(own_hot[i], own_orig[i], own_cold[i]);
+                            let of_ref = Broken::of_8(ref_hot[i], ref_orig[i], ref_cold[i]);
+                            assert_eq!(
+                                (of_own.stands, of_own.origin_frame),
+                                (of_ref.stands, of_ref.origin_frame),
+                                "{model:?} {distance:?} {number} {i}"
+                            );
+                        }
 
                         let prev_r: Vec<u8> = prev.iter().map(|c| c[0]).collect();
                         let prev_g: Vec<u8> = prev.iter().map(|c| c[1]).collect();

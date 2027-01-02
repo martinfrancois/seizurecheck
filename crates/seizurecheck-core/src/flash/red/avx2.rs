@@ -1,18 +1,19 @@
 //! The red check's loops for processors with AVX2.
 
 use core::arch::x86_64::{
-    __m256i, _mm256_add_epi8, _mm256_add_epi16, _mm256_and_si256, _mm256_blendv_epi8,
-    _mm256_cmpeq_epi8, _mm256_cmpeq_epi16, _mm256_cmpgt_epi16, _mm256_maddubs_epi16,
-    _mm256_max_epi16, _mm256_max_epu8, _mm256_max_epu16, _mm256_min_epu8, _mm256_movemask_epi8,
-    _mm256_mulhi_epu16, _mm256_mullo_epi16, _mm256_or_si256, _mm256_packs_epi16,
-    _mm256_packus_epi16, _mm256_permute2x128_si256, _mm256_set1_epi8, _mm256_set1_epi16,
-    _mm256_setr_epi64x, _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_slli_epi16,
-    _mm256_srai_epi16, _mm256_srli_epi16, _mm256_subs_epu8, _mm256_subs_epu16, _mm256_testz_si256,
+    __m128i, __m256i, _mm256_add_epi8, _mm256_add_epi16, _mm256_and_si256, _mm256_blendv_epi8,
+    _mm256_castsi128_si256, _mm256_cmpeq_epi8, _mm256_cmpeq_epi16, _mm256_cmpgt_epi16,
+    _mm256_inserti128_si256, _mm256_maddubs_epi16, _mm256_max_epi16, _mm256_max_epu8,
+    _mm256_max_epu16, _mm256_min_epu8, _mm256_movemask_epi8, _mm256_mulhi_epu16,
+    _mm256_mullo_epi16, _mm256_or_si256, _mm256_packs_epi16, _mm256_packus_epi16,
+    _mm256_permute2x128_si256, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi64x,
+    _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_slli_epi16, _mm256_srai_epi16,
+    _mm256_srli_epi16, _mm256_subs_epu8, _mm256_subs_epu16, _mm256_testz_si256,
     _mm256_unpackhi_epi8, _mm256_unpacklo_epi8, _mm256_xor_si256,
 };
 
 use fearless_simd::prelude::*;
-use fearless_simd::{u8x32, u16x16};
+use fearless_simd::{Avx2, u8x16, u8x32, u16x16};
 
 use super::near::{LIMITS, UNIT};
 use super::packed::{AFTER_RED, CELL, COARSE, NO_LOWEST, STEPS};
@@ -139,6 +140,35 @@ fn both_halves(bytes: [i8; 16]) -> __m256i {
     _mm256_setr_epi64x(low, high, low, high)
 }
 
+/// The bytes of 32 pixels of three bytes each, in groups of 16: the first vector has the first group
+/// of each half, and so on.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn groups_of_16(avx2: Avx2, pixels: &[u8; 96]) -> [__m256i; 3] {
+    [0, 16, 32].map(|at| {
+        let [low, high] = [at, at + 48]
+            .map(|at| -> __m128i { u8x16::from_slice(avx2, &pixels[at..at + 16]).into() });
+        _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(low), high)
+    })
+}
+
+/// Where the bytes of a channel lie in each of the three groups of [`groups_of_16`], for
+/// `_mm256_shuffle_epi8`: -1 in the places that another group fills.
+const PLACES: [[[i8; 16]; 3]; 3] = {
+    let mut places = [[[-1; 16]; 3]; 3];
+    let mut group = 0;
+    while group < 3 {
+        let mut place = 0_i8;
+        while place < 16 {
+            let at = 16 * group + place.cast_unsigned() as usize;
+            places[at % 3][group][at / 3] = place;
+            place += 1;
+        }
+        group += 1;
+    }
+    places
+};
+
 /// The planes of a band and what each of its blocks needs looked at.
 #[derive(Clone, Copy)]
 pub(super) struct Planes<'a> {
@@ -254,6 +284,131 @@ fearless_simd::kernel! {
     }
 }
 
+fearless_simd::kernel! {
+    /// Splits the colours of the full blocks of 64 pixels that `changed` marks into their channels. The
+    /// other pixels of `planes` stay as they are.
+    pub(super) fn separate(
+        avx2: Avx2,
+        colours: &[[u8; 3]],
+        changed: &[u64],
+        planes: [&mut [u8]; 3],
+    ) {
+        let [red, green, blue] = planes;
+        let blocks = colours.as_chunks::<64>().0.iter()
+            .zip(red.as_chunks_mut::<64>().0)
+            .zip(green.as_chunks_mut::<64>().0)
+            .zip(blue.as_chunks_mut::<64>().0)
+            .zip(changed);
+        for ((((colours, red), green), blue), &changed) in blocks {
+            if changed == 0 {
+                continue;
+            }
+            let halves = colours.as_flattened().as_chunks::<96>().0.iter()
+                .zip(red.as_chunks_mut::<32>().0)
+                .zip(green.as_chunks_mut::<32>().0)
+                .zip(blue.as_chunks_mut::<32>().0);
+            for (((colours, red), green), blue) in halves {
+                let groups = groups_of_16(avx2, colours);
+                for (places, plane) in PLACES.iter().zip([red, green, blue]) {
+                    let [first, second, third] = [0, 1, 2].map(|group| {
+                        _mm256_shuffle_epi8(groups[group], both_halves(places[group]))
+                    });
+                    let channel = _mm256_or_si256(_mm256_or_si256(first, second), third);
+                    u8x32::simd_from(avx2, channel).store_slice(plane);
+                }
+            }
+        }
+    }
+}
+
+/// The pixels of a block by how many of their channels change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Channels {
+    /// The pixels that change one channel.
+    pub(super) one: u64,
+    /// The pixels that change two or three.
+    pub(super) more: u64,
+    /// The pixels with more red, less green or less blue.
+    pub(super) toward_red: u64,
+}
+
+fearless_simd::kernel! {
+    /// Counts the channels that change in the full blocks of 64 pixels that `changed` marks. Codes
+    /// up to the first of `ends` are one code, and those from the second on are another.
+    pub(super) fn count_channels(
+        avx2: Avx2,
+        ends: [u8; 2],
+        before: [&[u8]; 3],
+        now: [&[u8]; 3],
+        changed: &[u64],
+        found: &mut [Channels],
+    ) {
+        let [low, high] = ends.map(|code| _mm256_set1_epi8(code.cast_signed()));
+        let one = _mm256_set1_epi8(-1);
+        let zero = _mm256_setzero_si256();
+        let [before_r, before_g, before_b] = before.map(|plane| plane.as_chunks::<64>().0);
+        let [now_r, now_g, now_b] = now.map(|plane| plane.as_chunks::<64>().0);
+        let blocks = before_r.iter().zip(before_g).zip(before_b)
+            .zip(now_r.iter().zip(now_g).zip(now_b))
+            .zip(changed)
+            .zip(found);
+        for (((((r0, g0), b0), ((r1, g1), b1)), &changed), found) in blocks {
+            *found = Channels::default();
+            if changed == 0 {
+                continue;
+            }
+            for at in [0, 32] {
+                let load = |plane: &[u8; 64]| -> __m256i {
+                    let codes: __m256i = u8x32::from_slice(avx2, &plane[at..at + 32]).into();
+                    _mm256_min_epu8(_mm256_max_epu8(codes, low), high)
+                };
+                let [r0, g0, b0, r1, g1, b1] = [r0, g0, b0, r1, g1, b1].map(load);
+                let same = _mm256_add_epi8(
+                    _mm256_add_epi8(_mm256_cmpeq_epi8(r0, r1), _mm256_cmpeq_epi8(g0, g1)),
+                    _mm256_cmpeq_epi8(b0, b1),
+                );
+                // -3 where no channel changes, -2 where one does.
+                let one_changes = _mm256_cmpeq_epi8(same, _mm256_add_epi8(one, one));
+                let more_change = _mm256_or_si256(
+                    _mm256_cmpeq_epi8(same, one),
+                    _mm256_cmpeq_epi8(same, zero),
+                );
+                let not_toward = _mm256_and_si256(
+                    _mm256_and_si256(
+                        _mm256_cmpeq_epi8(_mm256_max_epu8(r0, r1), r0),
+                        _mm256_cmpeq_epi8(_mm256_max_epu8(g0, g1), g1),
+                    ),
+                    _mm256_cmpeq_epi8(_mm256_max_epu8(b0, b1), b1),
+                );
+                let bits = |mask: __m256i| {
+                    u64::from(_mm256_movemask_epi8(mask).cast_unsigned()) << at
+                };
+                found.one |= bits(one_changes);
+                found.more |= bits(more_change);
+                found.toward_red |= bits(_mm256_xor_si256(not_toward, one));
+            }
+        }
+    }
+}
+
+fearless_simd::kernel! {
+    /// Marks the pixels of each full block of 64 whose flag in `now` differs from that in `then`.
+    pub(super) fn mark_switched(avx2: Avx2, now: &[bool], then: &[bool], switched: &mut [u64]) {
+        let blocks = bytemuck::cast_slice::<bool, u8>(now).as_chunks::<64>().0.iter()
+            .zip(bytemuck::cast_slice::<bool, u8>(then).as_chunks::<64>().0)
+            .zip(switched);
+        for ((now, then), switched) in blocks {
+            let [low, high] = [0, 32].map(|at| {
+                let [now, then] = [now, then].map(|flags| -> __m256i {
+                    u8x32::from_slice(avx2, &flags[at..at + 32]).into()
+                });
+                u64::from(!_mm256_movemask_epi8(_mm256_cmpeq_epi8(now, then)).cast_unsigned())
+            });
+            *switched |= low | (high << 32);
+        }
+    }
+}
+
 const _: () = assert!(AFTER_RED == 0x4000);
 
 #[cfg(test)]
@@ -264,6 +419,122 @@ mod tests {
     use crate::flash::red::packed::{lowest_of, step_of};
     use crate::frame::BitDepth;
     use crate::photometry::{Photometer, PhotometricModel};
+
+    #[test]
+    fn the_channels_of_a_block_are_counted_as_its_pixels_are() {
+        const BLOCKS: usize = 2_000;
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()
+        };
+        for [low, high] in [[16, 235], [0, 255], [16, 255]] {
+            let before = planes(BLOCKS, &mut next);
+            // Few steps, so that no, one, two and three channels change often.
+            let now = before.each_ref().map(|plane| -> Vec<u8> {
+                let step = |random: u8| [0, 0, 0, 1, 255, 9][usize::from(random) % 6];
+                plane
+                    .iter()
+                    .map(|code| code.wrapping_add(step(next()[2])))
+                    .collect()
+            });
+            let changed: Vec<u64> = (0..BLOCKS).map(|block| u64::from(block % 9 != 4)).collect();
+            let mut found = vec![Channels::default(); BLOCKS];
+            let [old, new] =
+                [&before, &now].map(|planes| planes.each_ref().map(|plane| &plane[..]));
+            count_channels(avx2, [low, high], old, new, &changed, &mut found);
+            let mut counts = [0; 4];
+            for pixel in 0..BLOCKS * 64 {
+                let [old, new] = [&before, &now]
+                    .map(|planes| planes.each_ref().map(|plane| plane[pixel].clamp(low, high)));
+                let count = (0..3)
+                    .filter(|&channel| old[channel] != new[channel])
+                    .count();
+                let toward = new[0] > old[0] || new[1] < old[1] || new[2] < old[2];
+                let tested = changed[pixel / 64] != 0;
+                let bit = |mask: u64| mask >> (pixel % 64) & 1 == 1;
+                let Channels {
+                    one,
+                    more,
+                    toward_red,
+                } = found[pixel / 64];
+                let of_pixel = [bit(one), bit(more), bit(toward_red)];
+                let expected = [count == 1, count > 1, toward].map(|is| is && tested);
+                assert_eq!(of_pixel, expected, "{old:?} {new:?}");
+                counts[count] += 1;
+            }
+            assert!(counts.iter().all(|&count| count > 1_000), "{counts:?}");
+        }
+    }
+
+    #[test]
+    fn a_pixel_is_marked_where_its_flag_differs() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let flags = |pixels: usize, step: usize| -> Vec<bool> {
+            (0..pixels).map(|pixel| pixel * step % 11 < 4).collect()
+        };
+        for pixels in [0, 63, 64, 191, 192, 4_096] {
+            let (now, then) = (flags(pixels, 3), flags(pixels, 7));
+            let mut switched = vec![1; pixels / 64 + 1];
+            mark_switched(avx2, &now, &then, &mut switched);
+            for (block, mask) in switched.iter().enumerate() {
+                for bit in 0..64 {
+                    let pixel = block * 64 + bit;
+                    let differs = block < pixels / 64 && now[pixel] != then[pixel];
+                    assert_eq!(
+                        mask >> bit & 1 == 1,
+                        differs || bit == 0,
+                        "{pixel} of {pixels}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn separate_colours_are_those_of_the_changed_blocks() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        for pixels in [0, 1, 63, 64, 65, 127, 128, 200, 640] {
+            let colours: Vec<[u8; 3]> = (0..pixels)
+                .map(|pixel| {
+                    [0, 1, 2].map(|channel| {
+                        u8::try_from((3 * pixel + channel) * 167 % 251).expect("below 251")
+                    })
+                })
+                .collect();
+            let changed: Vec<u64> = (0..=pixels / 64)
+                .map(|block| {
+                    if block % 3 == 1 {
+                        0
+                    } else {
+                        1 << (block * 7 % 64)
+                    }
+                })
+                .collect();
+            let mut planes = [(); 3].map(|()| vec![255; pixels]);
+            separate(
+                avx2,
+                &colours,
+                &changed,
+                planes.each_mut().map(|plane| &mut plane[..]),
+            );
+            for (pixel, colour) in colours.iter().enumerate() {
+                let split = pixel / 64 < pixels / 64 && changed[pixel / 64] != 0;
+                let expected = if split { *colour } else { [255; 3] };
+                let found = planes.each_ref().map(|plane| plane[pixel]);
+                assert_eq!(found, expected, "{pixel} of {pixels}");
+            }
+        }
+    }
 
     /// Random codes near one colour per block, so that both answers of each test are common, with
     /// the ends of the range among them.

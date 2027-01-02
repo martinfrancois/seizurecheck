@@ -3,14 +3,17 @@
 //! pixels, and the rest are looked at one by one.
 
 use super::packed::{CELL, NO_LOWEST, after_red, lowest_from_ratio};
+use std::sync::OnceLock;
+
 use super::{
     BLOCKS_AT_ONCE, BeyondCache, BlockMeta, ColdShare8, HotShare8, PHASE_AFTER_FALLING,
     PHASE_AFTER_FALLING_COUNTERED, PHASE_AFTER_RISING, PHASE_AFTER_RISING_COUNTERED,
     PHASE_BEFORE_ZERO_RED, PHASE_FOLDED_FALL_BIT, PHASE_TURNING_SAFE_RED_BIT, PHASE_VALUE_MASK,
-    SHARE_BMR_UNINIT, SHARE_DARK, SHARE_RATIO_SENTINEL, SHARE_WAS_TURNING_BIT, ShareBand,
-    SharePairTables, avx2, bt709_fifth_fast_pair, bt709_safe_16, light_8, ratio_upper_bound_4096,
-    share_pair_red_one_soa, share_pair_todo_nonred_soa,
+    SEPARATE_COLOURS, SHARE_BMR_UNINIT, SHARE_DARK, SHARE_RATIO_SENTINEL, SHARE_WAS_TURNING_BIT,
+    ShareBand, SharePairTables, avx2, bt709_fifth_fast_pair, bt709_safe_16, light_8, pack_flags_64,
+    ratio_upper_bound_4096, share_pair_red_one_soa, share_pair_todo_nonred_soa,
 };
+use crate::colour::Primaries;
 use crate::flash::clock::FrameNumber;
 use crate::flash::detection::Direction;
 use crate::photometry::CodeSteps;
@@ -448,4 +451,72 @@ pub(super) fn share_blocks(
         }
     }
     any
+}
+
+/// The tables of a detector that [`share_colours`] serves, for the narrow and for the full range of
+/// codes: they depend on nothing else. They take long to work out.
+static TABLES: [OnceLock<Box<SharePairTables>>; 2] = [const { OnceLock::new() }; 2];
+
+/// [`detect_share_extrema_8_own`](super::detect_share_extrema_8_own) for the full blocks of a strip,
+/// whose colours it splits first. None where [`share_blocks`] does not serve the video or the distance. `band` has its red pixels as flags, not as bits.
+pub(super) fn share_colours(
+    token: Avx2,
+    number: FrameNumber,
+    before: &[[u8; 3]],
+    now: &[[u8; 3]],
+    changed: Option<&[u64]>,
+    band: &mut ShareBand<'_>,
+) -> Option<bool> {
+    let (photometer, distance) = (band.photometer, band.distance);
+    let steps = photometer.code_steps()?;
+    let fifth = distance.numerator == 1 && distance.denominator == 5;
+    if !fifth || photometer.primaries() != Primaries::Bt709 {
+        return None;
+    }
+    debug_assert_eq!(
+        &band.table[..],
+        photometer.table(),
+        "the light of the photometer"
+    );
+    let tables = TABLES[usize::from(steps.black == 0)].get_or_init(|| {
+        let table = band.table;
+        Box::new(SharePairTables::new(
+            table, table, photometer, photometer, distance, distance, true,
+        ))
+    });
+    if !(tables.fast_16 && tables.min_ok && tables.min_a_u8 == steps.black + 1) {
+        return None;
+    }
+    let found: Vec<u64>;
+    let changed = if let Some(masks) = changed {
+        masks
+    } else {
+        found = before
+            .chunks(64)
+            .zip(now.chunks(64))
+            .map(|(before, now)| {
+                let mut flags = [0_u8; 64];
+                for ((flag, before), now) in flags.iter_mut().zip(before).zip(now) {
+                    *flag = u8::from(before != now);
+                }
+                pack_flags_64(&flags, now.len())
+            })
+            .collect();
+        &found
+    };
+    Some(SEPARATE_COLOURS.with_borrow_mut(|[of_before, of_now]| {
+        of_before.take_changed_blocks(before, Some(changed));
+        of_now.take_changed_blocks(now, Some(changed));
+        share_blocks(
+            token,
+            number,
+            of_before.channels(),
+            of_now.channels(),
+            changed,
+            band,
+            tables,
+            steps,
+            &mut BeyondCache::new(),
+        )
+    }))
 }
