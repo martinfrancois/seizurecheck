@@ -780,6 +780,38 @@ has a check of the whole film under all six rule sets with the memory that a com
 [the program of the ProRes checks](#one-hour-of-hd-prores), which has the first of the three later changes, in a group
 of processes with a memory limit and not on a real computer with 8 GB.
 
+#### Full Dominion with forms for AVX2
+
+The hot loops that got a [second form for AVX2](adr/0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md)
+after version 1.0.2 are the turning points of the luminance, the
+[red shares](adr/0740-a-colour-near-the-last-red-is-told-from-the-code-values.md), the conversion, the code steps, the
+luminance, and the counts of edges and of held pixels in the detailed replay. The stripe scan also keeps more lines on its
+eight-lane path, without new instructions.
+
+One run each on 2027-01-02, one after the other, with `--threads 24 --memory 32GB`, all six rule sets and both reports, on
+the Core Ultra 9 285 of the runs above. Both programs were made with `cargo xtask dist`. Counts are those of user code:
+
+| | Version 1.0.2 | With the forms for AVX2 | Change |
+| --- | ---: | ---: | ---: |
+| Elapsed through report writing | 16m13.10s (973.10 s) | 15m00.03s (900.03 s) | -7.5% |
+| Frames/s | 185.0 | 200.0 | +8.1% |
+| CPU time | 18,379 core-s | 16,850 core-s | -8.3% |
+| Instructions | 138,838 G | 115,407 G | -16.9% |
+| Cycles | 54,802 G | 51,232 G | -6.5% |
+| Reads that missed the last cache | 398 G | 396 G | -0.5% |
+| Mispredicted branches | 465 G | 379 G | -18.5% |
+| Peak RSS | 3.97 GiB | 4.01 GiB | +1.0% |
+| Other work beside it | 0.73 processors | 0.94 processors | |
+| Exit code | 1 | 1 | |
+
+Both programs wrote the same JSON and HTML reports byte for byte. They ran at about the same clock, 3.1 GHz on both kinds of
+cores, because the processor's power limit sets it. The change doesn't touch what is held in memory, so the difference in the
+peak is that between two runs.
+
+The instructions fell by more than twice as much as the cycles, and the reads from memory hardly at all. A wider loop
+saves work on pixels that are in a cache already. So a larger part of the time that is left than before goes into waiting,
+for memory or for a step that has to end first.
+
 ### Reproducing the full Dominion measurements
 
 These steps time a check of the whole film on a Linux machine and compare the reports. They serve two
