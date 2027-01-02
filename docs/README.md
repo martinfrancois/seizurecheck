@@ -492,6 +492,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0609](adr/0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md): the red check leaves out the quick proof where the exact measurement reads at most four times as many frames
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
 - [ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md): the red check tells a rising red share of 8-bit BT.1886 video from the code values, without the light of the pixel.
+- [ADR 0740](adr/0740-a-colour-near-the-last-red-is-told-from-the-code-values.md): the red check tells from the code values that a pixel is still near its last saturated red, in one pass over a block with AVX2
 - [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials, narrowed by ADR 0678, ADR 0685 and ADR 0710.
 - [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0684, ADR 0685, ADR 0701 and ADR 0710
 - [ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md): three replay workers that measure batches for two photometric models get equal pools on 24 to 30 threads, because smaller ones measure the models one after the other; narrows ADR 0404
@@ -840,7 +841,9 @@ Platform, language and decoding:
   not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md): explicit vector
-  instructions come from the crate `wide`, on x86-64 only, next to the plain loop
+  instructions come from the crate `wide`, on x86-64 only, next to the plain loop; narrowed by ADR 0739
+- [ADR 0739](adr/0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md): hot loops
+  may have a second form for AVX2 through the crate `fearless_simd`, chosen while the program runs
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a

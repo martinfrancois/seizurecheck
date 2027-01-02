@@ -18,6 +18,8 @@ pub(crate) mod concurrent;
 pub(crate) mod counting;
 pub(crate) mod counting_bs;
 pub(crate) mod detection;
+#[cfg(target_arch = "x86_64")]
+mod detection_avx2;
 pub(crate) mod extended;
 mod fine_strip;
 pub(crate) mod history;

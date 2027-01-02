@@ -23,6 +23,9 @@ rayon = { version = "=1.12.0", default-features = false }
 # See docs/adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 bytemuck = { version = "=1.25.2", default-features = false }
+# Instructions newer than SSE2, chosen while the program runs. See
+# docs/adr/0739-hot-loops-have-a-second-form-for-avx2-chosen-while-the-program-runs.md
+fearless_simd = { version = "=1.4.0", default-features = false, features = ["std"] }
 wide = { version = "=1.8.0", default-features = false }
 
 [dev-dependencies]

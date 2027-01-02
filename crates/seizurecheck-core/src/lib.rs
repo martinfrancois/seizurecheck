@@ -58,5 +58,7 @@ pub mod pattern;
 pub mod photometry;
 pub mod presentation;
 pub mod rule_set;
+#[cfg(target_arch = "x86_64")]
+mod simd;
 pub mod time_range;
 pub mod viewing_condition;

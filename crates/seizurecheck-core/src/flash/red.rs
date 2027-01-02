@@ -16,6 +16,19 @@ use crate::photometry::{
 };
 use crate::rule_set::ChromaticityDistance;
 
+use packed::{
+    CELL, NO_CELL, NO_LOWEST, after_red, cell_middle, cell_of, lowest_from_ratio, lowest_of,
+};
+
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+#[cfg(target_arch = "x86_64")]
+mod doomed;
+#[cfg(target_arch = "x86_64")]
+mod near;
+mod packed;
+#[cfg(target_arch = "x86_64")]
+mod single;
 mod unbroken;
 
 pub(crate) use unbroken::{
@@ -1202,6 +1215,9 @@ pub(crate) struct SingleChannelLut {
     pub(crate) sorted: bool,
     pub(crate) max_other_for_red: [i16; 256],
     pub(crate) max_other_for_gb: [i16; 256],
+    /// Lines over the two tables, where the processor can use them.
+    #[cfg(target_arch = "x86_64")]
+    lines: Option<doomed::Lines>,
 }
 
 impl SingleChannelLut {
@@ -1247,6 +1263,10 @@ impl SingleChannelLut {
             sorted,
             max_other_for_red,
             max_other_for_gb,
+            #[cfg(target_arch = "x86_64")]
+            lines: crate::simd::avx2()
+                .filter(|_| sorted)
+                .and_then(|_| doomed::Lines::new(&max_other_for_red, &max_other_for_gb)),
         }
     }
 
@@ -1591,20 +1611,71 @@ pub(crate) fn detect_single_channel_pair_8_soa(
     let mut added_a = false;
     let mut added_b = false;
     let num_blocks = now_r.len().div_ceil(BLOCK);
+    // The pixels to look at in the next blocks.
+    let mut open = [0_u64; BLOCKS_AT_ONCE];
     for block_idx in 0..num_blocks {
+        if block_idx % BLOCKS_AT_ONCE == 0 {
+            let blocks = block_idx..num_blocks.min(block_idx + BLOCKS_AT_ONCE);
+            let count = blocks.len();
+            // A leg ends where two channels change.
+            let multi = &multi_masks[blocks.clone()];
+            for active in [&mut *active_a, &mut *active_b] {
+                for (active, multi) in active[blocks.clone()].iter_mut().zip(multi) {
+                    *active &= !multi;
+                }
+            }
+            // The pixels that one of the detectors looks at whichever way they change.
+            let mut kept = [if own_a && own_b { 0 } else { !0_u64 }; BLOCKS_AT_ONCE];
+            let mut keep = |masks: &[u64]| {
+                for (kept, mask) in kept.iter_mut().zip(&masks[blocks.clone()]) {
+                    *kept |= mask;
+                }
+            };
+            keep(active_a);
+            keep(active_b);
+            if !no_red_either_a {
+                keep(before_red_a);
+                keep(now_red_a);
+            }
+            if !no_red_either_b {
+                keep(before_red_b);
+                keep(now_red_b);
+            }
+            let singles = &single_masks[blocks.clone()];
+            let towards = &toward_masks[blocks.clone()];
+            #[cfg(target_arch = "x86_64")]
+            if fast_cover && let (Some(token), Some(lines)) = (crate::simd::avx2(), &sc_lut_a.lines)
+            {
+                // The lines over the tables of the first detector tell most of the others.
+                let full = count.min(now_r.len() / BLOCK - block_idx);
+                for of in 0..count {
+                    open[of] = singles[of] & towards[of] & !kept[of];
+                }
+                let from = block_idx * BLOCK..;
+                let before = [before_r, before_g].map(|plane| &plane[from.clone()]);
+                let now = [now_r, now_g, now_b].map(|plane| &plane[from.clone()]);
+                doomed::drop_doomed(token, lines, clamp_low, before, now, &mut open[..full]);
+                for of in 0..count {
+                    open[of] |= singles[of] & kept[of];
+                }
+            } else {
+                for of in 0..count {
+                    open[of] = singles[of] & (towards[of] | kept[of]);
+                }
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            for of in 0..count {
+                open[of] = singles[of] & (towards[of] | kept[of]);
+            }
+        }
+        let mut cand_u = open[block_idx % BLOCKS_AT_ONCE];
+        if cand_u == 0 {
+            continue;
+        }
         let mut act_a = active_a[block_idx];
         let mut act_b = active_b[block_idx];
         let mut ch_a = false;
         let mut ch_b = false;
-        let multi = multi_masks[block_idx];
-        if act_a & multi != 0 {
-            act_a &= !multi;
-            ch_a = true;
-        }
-        if act_b & multi != 0 {
-            act_b &= !multi;
-            ch_b = true;
-        }
         let single = single_masks[block_idx];
         let (b_red_a, n_red_a) = if no_red_either_a {
             (0_u64, 0_u64)
@@ -1627,17 +1698,56 @@ pub(crate) fn detect_single_channel_pair_8_soa(
         } else {
             single
         };
-        let mut cand_u = cand_a | cand_b;
-        if cand_u == 0 {
-            if ch_a {
-                active_a[block_idx] = act_a;
-            }
-            if ch_b {
-                active_b[block_idx] = act_b;
-            }
-            continue;
-        }
         let base = block_idx * BLOCK;
+        if fast_cover {
+            // Most of the pixels start a leg that neither comes from a red nor ends at one.
+            let started = act_a | act_b | b_red_a | n_red_a | b_red_b | n_red_b;
+            let mut fresh = cand_u & !started;
+            cand_u &= started;
+            let mut new_a = 0_u64;
+            let mut new_b = 0_u64;
+            while fresh != 0 {
+                let offset = fresh.trailing_zeros() as usize;
+                fresh &= fresh - 1;
+                let i = base + offset;
+                let shown = [before_r[i], before_g[i], before_b[i]];
+                let seen = [now_r[i], now_g[i], now_b[i]];
+                let [red, green] =
+                    [0, 1].map(|c: usize| shown[c].max(clamp_low) != seen[c].max(clamp_low));
+                let channel = match (red, green) {
+                    (true, _) => Channel::Red,
+                    (false, true) => Channel::Green,
+                    (false, false) => Channel::Blue,
+                };
+                debug_assert_eq!(seen[channel as usize] > shown[channel as usize], red);
+                let third = i16::from(if red | green { seen[2] } else { seen[1] });
+                let [most_a, most_b] = if red {
+                    [mor_a[usize::from(seen[1])], mor_b[usize::from(seen[1])]]
+                } else {
+                    [mog_a[usize::from(seen[0])], mog_b[usize::from(seen[0])]]
+                };
+                if third > most_a {
+                    continue;
+                }
+                let leg = ChannelLeg {
+                    origin: u16::from(shown[channel as usize]),
+                    origin_frame: number - 1,
+                    continuous_from: number,
+                    channel: Some(channel),
+                    marks: 0,
+                };
+                new_a |= 1_u64 << offset;
+                legs_a[i] = leg;
+                if third <= most_b {
+                    new_b |= 1_u64 << offset;
+                    legs_b[i] = leg;
+                }
+            }
+            act_a |= new_a;
+            act_b |= new_b;
+            ch_a = new_a != 0;
+            ch_b = new_b != 0;
+        }
         let mut rise_a = 0_u64;
         let mut fall_a = 0_u64;
         let mut rise_b = 0_u64;
@@ -2512,6 +2622,9 @@ impl ShareExtrema {
     }
 }
 
+/// How many blocks go through the vector tests before the pixels they leave open are looked at.
+const BLOCKS_AT_ONCE: usize = 64;
+
 const PHASE_DARK: u8 = 0;
 const PHASE_BEFORE_NOT_RED: u8 = 1;
 const PHASE_BEFORE_ZERO_RED: u8 = 2;
@@ -2642,9 +2755,9 @@ impl ShareExtrema {
 const SHARE_RATIO_SCALE: u64 = 4_096;
 /// The ratio of grey light, red over green and blue, in steps of 1/4,096.
 const GREY_RATIO: u16 = 2_048;
-const SHARE_EXTREME_UV_BIT: u16 = 0x4000;
-/// Uninitialized `block_max_ratio` sentinel (unreachable by `encode_min_ratio`, since `uq <= 30`
-/// caps valid packed UV values at `0x7FEF`).
+const SHARE_EXTREME_UV_BIT: u16 = packed::AFTER_RED;
+/// Uninitialized `block_max_ratio` sentinel. [`cell_of`] leaves out the cells of this word and the
+/// two above it.
 pub(crate) const SHARE_BMR_UNINIT: u16 = 0x7FFD;
 /// Dedicated `PHASE_DARK` sentinel excluded from `block_max_ratio` (tracked in `block_dark_mask`)
 /// so dark pixels never poison lit pixels in the same 64-pixel block.
@@ -2783,45 +2896,39 @@ fn reduce_chroma8(table: &[u32; 256], uvd: &[[u64; 3]; 3], [r, g, b]: [u8; 3]) -
 }
 
 /// Pure-integer proof that `seen` lies strictly within chromaticity distance `1/5` of the
-/// quantized saturated red extreme stored in `packed_uv` (`(q5:5, uq:5, vq:4)` with `tag = 1`).
+/// quantized saturated red extreme whose cell `packed_uv` holds.
 ///
-/// The centre of a `1/128` cell is at most `sqrt(2)/256` from the reduced extreme.
+/// The middle of a cell is less than 0.00563 from the reduced extreme.
 /// When `reduce_chroma8` shifts, the 14-bit denominator is at least `8192`. Truncating
 /// numerator and denominator changes each coordinate in `[0, 1]` by less than `1/8192`,
 /// so each colour moves by less than `sqrt(2)/8192` (about `0.000173`). Both `seen` and the
-/// extreme are reduced, so the sum is less than `0.005870`. That leaves over `0.00077`
-/// between `198/1024 + 0.005870` and `1/5`.
+/// extreme are reduced, so the sum is less than `0.005980`. That leaves over `0.00066`
+/// between `396/2048 + 0.005980` and `1/5`.
 #[inline]
 fn within_fifth_of_quantized_uv([us, vs, ds]: [u64; 3], packed_uv: u16) -> bool {
-    let uq = u64::from((packed_uv >> 4) & 0x1F);
-    let vq = u64::from(packed_uv & 0x0F);
-    let u_mid = 260 + 8 * uq;
-    let v_mid = 444 + 8 * vq;
-    let du = (us << 10).abs_diff(u_mid * ds);
-    let dv = (vs << 10).abs_diff(v_mid * ds);
-    let lim = 198 * ds;
+    let [u_mid, v_mid] = cell_middle(packed_uv);
+    let du = (us << 11).abs_diff(u_mid * ds);
+    let dv = (vs << 11).abs_diff(v_mid * ds);
+    let lim = 396 * ds;
     du * du + dv * dv < lim * lim
 }
 
-/// Conservative two-sided quantized-UV check: `Some(true)` guarantees `< 1/5` (`lim_lo = 198`),
-/// `Some(false)` guarantees `> 1/5` (`lim_hi = 211`, when `ds > 0`), `None` needs exact check.
+/// Conservative two-sided quantized-UV check: `Some(true)` guarantees `< 1/5` (396/2,048),
+/// `Some(false)` guarantees `> 1/5` (424/2,048, when `ds > 0`), `None` needs exact check.
 #[inline]
 fn classify_fifth_of_quantized_uv([us, vs, ds]: [u64; 3], packed_uv: u16) -> Option<bool> {
     if ds == 0 {
         return None;
     }
-    let uq = u64::from((packed_uv >> 4) & 0x1F);
-    let vq = u64::from(packed_uv & 0x0F);
-    let u_mid = 260 + 8 * uq;
-    let v_mid = 444 + 8 * vq;
-    let du = (us << 10).abs_diff(u_mid * ds);
-    let dv = (vs << 10).abs_diff(v_mid * ds);
+    let [u_mid, v_mid] = cell_middle(packed_uv);
+    let du = (us << 11).abs_diff(u_mid * ds);
+    let dv = (vs << 11).abs_diff(v_mid * ds);
     let dist2 = du * du + dv * dv;
-    let lim_lo = 198 * ds;
+    let lim_lo = 396 * ds;
     if dist2 < lim_lo * lim_lo {
         Some(true)
     } else {
-        let lim_hi = 211 * ds;
+        let lim_hi = 424 * ds;
         if dist2 >= lim_hi * lim_hi {
             Some(false)
         } else {
@@ -2862,129 +2969,44 @@ fn bt709_fifth_fast_pair(table: &[u32; 256], p1: [u8; 3], p2: [u8; 3]) -> Option
     bt709_fifth_fast_pair_with(bt709_uvd32(table, p1), table, p2)
 }
 
-/// Non-linear 32-entry upper-bound thresholds (scaled by 64) for post-red `q5` turning-ratio
-/// pruning: `1/32` resolution across `[0.0, 0.75]` (`q5 = 1..=24`, covering grey `32/64 = 0.5`)
-/// plus coarse steps up to `4.0` (`q5 = 25..=30`); `q5 = 31` disables pruning (stored as `0`
-/// so branchless `u32` multiply cannot overflow when `q5 == 31`).
-const Q5_THRESH: [u16; 32] = [
-    0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48,
-    64, 80, 96, 128, 192, 256, 0,
-];
-
-#[cold]
-#[inline(never)]
-fn encode_q5_div_cold(tr: u64, to: u64) -> u64 {
-    (tr << 6).div_ceil(to)
-}
-
-/// Computes the 5-bit non-linear upper-bound index `q5` into [`Q5_THRESH`] for a non-red RGB
-/// sample (`31` when denominator is zero or ratio > `4.0`).
+/// The bound of the red share of `rgb` that [`after_red`] stores.
 #[inline]
-fn encode_q5_rgb(rgb: [u8; 3], table: &[u32; 256]) -> u16 {
-    let tr = u64::from(table[usize::from(rgb[0])]);
-    if tr == 0 {
+fn lowest_share_of(rgb: [u8; 3], table: &[u32; 256]) -> u16 {
+    let [r, g, b] = light_8(table, rgb);
+    if r == 0 {
         return 0;
     }
-    let to = u64::from(table[usize::from(rgb[1])]) + u64::from(table[usize::from(rgb[2])]);
-    if to == 0 {
-        return 31;
-    }
-    let c64 = if let Ok(to32) = u32::try_from(to) {
-        let lz = to32.leading_zeros();
-        let idx = (((to32 << lz) >> 24) as usize) - 128;
-        ((tr * u64::from(RECIP_HI[idx])) >> (38 - lz)) + 1
-    } else {
-        encode_q5_div_cold(tr, to)
-    };
-    if c64 <= 48 {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "c64.div_ceil(2) <= 24 fits u16"
-        )]
-        {
-            c64.div_ceil(2) as u16
-        }
-    } else if c64 <= 64 {
-        25
-    } else if c64 <= 80 {
-        26
-    } else if c64 <= 96 {
-        27
-    } else if c64 <= 128 {
-        28
-    } else if c64 <= 192 {
-        29
-    } else if c64 <= 256 {
-        30
-    } else {
-        31
-    }
+    lowest_from_ratio(ratio_upper_bound_4096(r, g + b))
 }
 
-/// Computes the 5-bit non-linear upper-bound index `q5` into [`Q5_THRESH`] for post-red
-/// inline turning-ratio pruning (`31` when `PHASE_AFTER_RISING` or ratio > `4.0`).
+/// The bound of the lowest red share of a pixel since its red, for [`after_red`].
 #[inline]
-fn encode_q5(h: HotShare8, table: &[u32; 256]) -> u16 {
+fn lowest_share(h: HotShare8, table: &[u32; 256]) -> u16 {
     if (h.phase & PHASE_VALUE_MASK) == PHASE_AFTER_RISING {
-        return 31;
+        return NO_LOWEST;
     }
-    encode_q5_rgb(h.turning, table)
+    lowest_share_of(h.turning, table)
 }
 
-/// Division-free BT.709 quantized extreme UV encoder using [`bt709_uvd32`] and [`RECIP_HI`]
-/// with 1 exact compare-and-adjust (zero hardware `div` instructions), preventing `0x7FFF`
-/// `block_max_ratio` poisoning on all non-clamped BT.709 saturated reds.
+/// The cell of `extreme` in the chromaticity of BT.709, or [`NO_CELL`] where it is dark.
 #[inline]
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::similar_names,
-    reason = "u128 and v128 are range-checked to fit 5-bit and 4-bit fields"
-)]
 fn encode_extreme_uv_bt709_fast(extreme: [u8; 3], table: &[u32; 256]) -> u16 {
-    let [u, v, d] = bt709_uvd32(table, extreme);
-    if d < 128 {
-        return u16::MAX;
+    let uvd = bt709_uvd32(table, extreme);
+    if uvd[2] < 128 {
+        return NO_CELL;
     }
-    let shift = 24 - d.leading_zeros();
-    let idx = ((d >> shift) as usize) - 128;
-    let recip = u64::from(RECIP_HI[idx]);
-    let mut u128 = ((u64::from(u) * recip) >> (shift + 13)) as u32;
-    let u_num = u << 7;
-    if u128 * d > u_num {
-        u128 -= 1;
-    }
-    let mut v128 = ((u64::from(v) * recip) >> (shift + 13)) as u32;
-    let v_num = v << 7;
-    if v128 * d > v_num {
-        v128 -= 1;
-    }
-    if (32..63).contains(&u128) && (55..=70).contains(&v128) {
-        return (((u128 - 32) as u16) << 4) | ((v128 - 55) as u16);
-    }
-    u16::MAX
+    cell_of(uvd)
 }
 
-/// Computes the packed 9-bit `(uq:5, vq:4)` quantized chromaticity bucket for `extreme`,
-/// or `u16::MAX` when dark or outside the saturated-red bucket range.
+/// The cell of `extreme` in the chromaticity of `uvd`, or [`NO_CELL`] where it is dark or no
+/// cell holds it.
 #[inline]
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::similar_names,
-    reason = "u128 and v128 are range-checked to fit 5-bit and 4-bit fields"
+    reason = "`reduce_chroma8` leaves at most 14 bits"
 )]
 fn encode_extreme_uv_bits(extreme: [u8; 3], table: &[u32; 256], uvd: &[[u64; 3]; 3]) -> u16 {
-    let [us, vs, ds] = reduce_chroma8(table, uvd, extreme);
-    if ds > 0 {
-        let d32 = ds as u32;
-        let u128 = ((us as u32) << 7) / d32;
-        let v128 = ((vs as u32) << 7) / d32;
-        if (32..63).contains(&u128) && (55..=70).contains(&v128) {
-            let uq = (u128 - 32) as u16;
-            let vq = (v128 - 55) as u16;
-            return (uq << 4) | vq;
-        }
-    }
-    u16::MAX
+    cell_of(reduce_chroma8(table, uvd, extreme).map(|part| part as u32))
 }
 
 /// First 8-bit code value `c` from which `table[k] > table[k - 1]` holds for all `k >= c`, or 256
@@ -3000,8 +3022,8 @@ fn strict_increasing_from_8(table: &[u32; 256]) -> u16 {
 /// Encodes per-pixel fast-path state into `u16`:
 /// - `0x0000..0x4000` (with bit 15 = `seen == h.turning`): [`stored_ratio`] of the turning point
 ///   for idle non-red phases (`PHASE_BEFORE_ZERO_RED`, `PHASE_BEFORE_NOT_RED`, folded `PHASE_AFTER_FALLING`).
-/// - `0x4000..0x7FFF` (with bit 15 = `q5 < 31 && seen == h.turning`): packed `(q5:5, uq:5, vq:4)`
-///   combining turning-ratio bound `q5` and quantized `(u'_e, v'_e)` of `cold.extreme` for
+/// - `0x4000..0x7FFF` (with bit 15 = `lowest < NO_LOWEST && seen == h.turning`): [`after_red`]
+///   with the bound of the turning point's share and the cell of `cold.extreme` for
 ///   `PHASE_BEFORE_RED`, `PHASE_AFTER_RISING`, and `PHASE_AFTER_RISING_COUNTERED` when `distance == 1/5`.
 /// - `0x7FFF`: sentinel forcing the exact `ShareBand::advance` path.
 #[inline]
@@ -3047,10 +3069,10 @@ fn encode_min_ratio(
         )
     {
         let uv_bits = encode_extreme_uv_bits(extreme, table, uvd);
-        if uv_bits != u16::MAX {
-            let q5 = encode_q5(h, table);
-            let mut packed = SHARE_EXTREME_UV_BIT | (q5 << 9) | uv_bits;
-            if q5 < 31 && seen == h.turning {
+        if uv_bits != NO_CELL {
+            let lowest = lowest_share(h, table);
+            let mut packed = after_red(lowest, uv_bits);
+            if lowest < NO_LOWEST && seen == h.turning {
                 packed |= SHARE_WAS_TURNING_BIT;
             }
             return packed;
@@ -3061,9 +3083,9 @@ fn encode_min_ratio(
         let [tr, tg, tb] = light_8(table, h.turning);
         if tr > 0 && tr >= ((tg + tb) << 2) {
             let uv_bits = encode_extreme_uv_bits(h.turning, table, uvd);
-            if uv_bits != u16::MAX {
-                let q5 = encode_q5_rgb(extreme, table);
-                return SHARE_EXTREME_UV_BIT | (q5 << 9) | uv_bits;
+            if uv_bits != NO_CELL {
+                let lowest = lowest_share_of(extreme, table);
+                return after_red(lowest, uv_bits);
             }
         }
     }
@@ -4104,28 +4126,28 @@ fn share_pair_slow_one(
                 } else if fifth && bt709 && band.table[255] < (1_u32 << 24) {
                     encode_extreme_uv_bt709_fast(new_ext, band.table)
                 } else {
-                    u16::MAX
+                    NO_CELL
                 };
-                if uv == u16::MAX {
+                if uv == NO_CELL {
                     band.min_ratio[i] = SHARE_RATIO_SENTINEL;
                 } else {
-                    let q5 = encode_q5(band.hot[i], band.table);
-                    let wt = if q5 < 31 && current == band.hot[i].turning {
+                    let lowest = lowest_share(band.hot[i], band.table);
+                    let wt = if lowest < NO_LOWEST && current == band.hot[i].turning {
                         SHARE_WAS_TURNING_BIT
                     } else {
                         0
                     };
-                    band.min_ratio[i] = SHARE_EXTREME_UV_BIT | (q5 << 9) | uv | wt;
+                    band.min_ratio[i] = after_red(lowest, uv) | wt;
                 }
             } else if (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&q) {
                 if band.hot[i] != first || current == band.hot[i].turning {
-                    let q5 = encode_q5(band.hot[i], band.table);
-                    let wt = if q5 < 31 && current == band.hot[i].turning {
+                    let lowest = lowest_share(band.hot[i], band.table);
+                    let wt = if lowest < NO_LOWEST && current == band.hot[i].turning {
                         SHARE_WAS_TURNING_BIT
                     } else {
                         0
                     };
-                    band.min_ratio[i] = SHARE_EXTREME_UV_BIT | (q5 << 9) | (q & 0x01FF) | wt;
+                    band.min_ratio[i] = after_red(lowest, q & CELL) | wt;
                 } else if r_raw != q {
                     band.min_ratio[i] = q;
                 }
@@ -4201,7 +4223,7 @@ fn try_red_jitter_fast(
         } else if fast_bt709 {
             encode_extreme_uv_bt709_fast(rgb, table)
         } else {
-            u16::MAX
+            NO_CELL
         }
     };
     let ra = *min_ratio;
@@ -4229,8 +4251,8 @@ fn try_red_jitter_fast(
                 cold.extreme_frame = number;
                 hot.phase = PHASE_AFTER_RISING;
                 let cur_uv = uv_of(current);
-                let new_r = if cur_uv != u16::MAX {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                let new_r = if cur_uv != NO_CELL {
+                    after_red(NO_LOWEST, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 };
@@ -4249,11 +4271,11 @@ fn try_red_jitter_fast(
                 *origin = number;
                 hot.phase = PHASE_AFTER_FALLING_COUNTERED;
                 let cur_uv = uv_of(current);
-                let new_r = if cur_uv == u16::MAX {
+                let new_r = if cur_uv == NO_CELL {
                     SHARE_RATIO_SENTINEL
                 } else {
-                    let q5 = encode_q5_rgb(ext, table);
-                    SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+                    let lowest = lowest_share_of(ext, table);
+                    after_red(lowest, cur_uv)
                 };
                 let dirty = ra != new_r;
                 if dirty {
@@ -4268,9 +4290,9 @@ fn try_red_jitter_fast(
             cold.extreme_frame = number;
             hot.phase = PHASE_BEFORE_RED;
             let cur_uv = uv_of(current);
-            let new_r = if cur_uv != u16::MAX {
-                let q5 = encode_q5(*hot, table);
-                SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+            let new_r = if cur_uv != NO_CELL {
+                let lowest = lowest_share(*hot, table);
+                after_red(lowest, cur_uv)
             } else {
                 SHARE_RATIO_SENTINEL
             };
@@ -4293,8 +4315,8 @@ fn try_red_jitter_fast(
             cold.extreme_frame = number;
             cold.continuous_from = number - 1;
             let cur_uv = uv_of(current);
-            let new_r = if cur_uv != u16::MAX {
-                SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+            let new_r = if cur_uv != NO_CELL {
+                after_red(NO_LOWEST, cur_uv)
             } else {
                 SHARE_RATIO_SENTINEL
             };
@@ -4319,8 +4341,8 @@ fn try_red_jitter_fast(
                 cold.extreme_frame = number;
                 hot.phase = PHASE_AFTER_RISING;
                 let cur_uv = uv_of(current);
-                let new_r = if cur_uv != u16::MAX {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                let new_r = if cur_uv != NO_CELL {
+                    after_red(NO_LOWEST, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 };
@@ -4334,11 +4356,11 @@ fn try_red_jitter_fast(
             *origin = number;
             hot.phase = PHASE_AFTER_FALLING_COUNTERED;
             let cur_uv = uv_of(current);
-            let new_r = if cur_uv == u16::MAX {
+            let new_r = if cur_uv == NO_CELL {
                 SHARE_RATIO_SENTINEL
             } else {
-                let q5 = encode_q5_rgb(ext, table);
-                SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+                let lowest = lowest_share_of(ext, table);
+                after_red(lowest, cur_uv)
             };
             let dirty = ra != new_r;
             if dirty {
@@ -4364,8 +4386,8 @@ fn try_red_jitter_fast(
                 cold.extreme_frame = number;
                 hot.phase = PHASE_AFTER_RISING;
                 let cur_uv = uv_of(current);
-                let new_r = if cur_uv != u16::MAX {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                let new_r = if cur_uv != NO_CELL {
+                    after_red(NO_LOWEST, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 };
@@ -4390,15 +4412,15 @@ fn try_red_jitter_fast(
                 qa
             } else {
                 let cur_uv = uv_of(hot.turning);
-                if cur_uv == u16::MAX {
+                if cur_uv == NO_CELL {
                     SHARE_RATIO_SENTINEL
                 } else {
-                    let q5 = if has_uv {
-                        (qa >> 9) & 0x1F
+                    let lowest = if has_uv {
+                        lowest_of(qa)
                     } else {
-                        encode_q5_rgb(ext, table)
+                        lowest_share_of(ext, table)
                     };
-                    SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+                    after_red(lowest, cur_uv)
                 }
             };
             let dirty = ra != new_r;
@@ -4422,8 +4444,8 @@ fn try_red_jitter_fast(
             cold.extreme = current;
             cold.extreme_frame = number;
             let cur_uv = uv_of(current);
-            let new_r = if cur_uv != u16::MAX {
-                SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+            let new_r = if cur_uv != NO_CELL {
+                after_red(NO_LOWEST, cur_uv)
             } else {
                 SHARE_RATIO_SENTINEL
             };
@@ -4440,7 +4462,7 @@ fn try_red_jitter_fast(
         *origin = number;
         hot.phase = PHASE_AFTER_RISING_COUNTERED | PHASE_TURNING_SAFE_RED_BIT;
         let new_r = if (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&qa) {
-            SHARE_EXTREME_UV_BIT | (31 << 9) | (qa & 0x01FF)
+            after_red(NO_LOWEST, qa & CELL)
         } else {
             SHARE_RATIO_SENTINEL
         };
@@ -4478,11 +4500,11 @@ fn try_red_jitter_fast(
             if !first {
                 hot.phase = PHASE_AFTER_RISING;
                 let new_r = if !ext_changed && has_uv {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | (qa & 0x01FF)
+                    after_red(NO_LOWEST, qa & CELL)
                 } else {
                     let cur_uv = uv_of(current);
-                    if cur_uv != u16::MAX {
-                        SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                    if cur_uv != NO_CELL {
+                        after_red(NO_LOWEST, cur_uv)
                     } else {
                         SHARE_RATIO_SENTINEL
                     }
@@ -4503,21 +4525,21 @@ fn try_red_jitter_fast(
         }
         let new_r = if ext_changed {
             let cur_uv = uv_of(current);
-            if cur_uv != u16::MAX {
-                let q5 = if low {
-                    31
+            if cur_uv != NO_CELL {
+                let lowest = if low {
+                    NO_LOWEST
                 } else if has_uv {
-                    (qa >> 9) & 0x1F
+                    lowest_of(qa)
                 } else {
-                    encode_q5(*hot, table)
+                    lowest_share(*hot, table)
                 };
-                SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+                after_red(lowest, cur_uv)
             } else {
                 SHARE_RATIO_SENTINEL
             }
         } else if low {
             if has_uv {
-                SHARE_EXTREME_UV_BIT | (31 << 9) | (qa & 0x01FF)
+                after_red(NO_LOWEST, qa & CELL)
             } else {
                 SHARE_RATIO_SENTINEL
             }
@@ -4554,11 +4576,11 @@ fn try_red_jitter_fast(
             hot.phase = PHASE_AFTER_RISING;
             let has_uv = (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&qa);
             let new_r = if !ext_changed && has_uv {
-                SHARE_EXTREME_UV_BIT | (31 << 9) | (qa & 0x01FF)
+                after_red(NO_LOWEST, qa & CELL)
             } else {
                 let cur_uv = uv_of(current);
-                if cur_uv != u16::MAX {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                if cur_uv != NO_CELL {
+                    after_red(NO_LOWEST, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 }
@@ -4589,8 +4611,8 @@ fn try_red_jitter_fast(
                 cold.extreme_frame = number;
                 hot.phase = PHASE_AFTER_RISING;
                 let cur_uv = uv_of(current);
-                let new_r = if cur_uv != u16::MAX {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | cur_uv
+                let new_r = if cur_uv != NO_CELL {
+                    after_red(NO_LOWEST, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 };
@@ -4623,21 +4645,21 @@ fn try_red_jitter_fast(
             }
             let new_r = if ext_changed {
                 let cur_uv = uv_of(current);
-                if cur_uv != u16::MAX {
-                    let q5 = if low {
-                        31
+                if cur_uv != NO_CELL {
+                    let lowest = if low {
+                        NO_LOWEST
                     } else if has_uv {
-                        (qa >> 9) & 0x1F
+                        lowest_of(qa)
                     } else {
-                        encode_q5(*hot, table)
+                        lowest_share(*hot, table)
                     };
-                    SHARE_EXTREME_UV_BIT | (q5 << 9) | cur_uv
+                    after_red(lowest, cur_uv)
                 } else {
                     SHARE_RATIO_SENTINEL
                 }
             } else if low {
                 if has_uv {
-                    SHARE_EXTREME_UV_BIT | (31 << 9) | (qa & 0x01FF)
+                    after_red(NO_LOWEST, qa & CELL)
                 } else {
                     SHARE_RATIO_SENTINEL
                 }
@@ -4685,13 +4707,30 @@ fn q_bucket(max_q: u16) -> usize {
     lo.min(15)
 }
 
-/// Compact 1 KiB per-tier scaled 16-bit light LUT for 8-wide baseline-SSE2 `pmulhuw` UV/q5 filtering.
+/// Compact 1 KiB per-tier scaled 16-bit light LUT for 8-wide baseline-SSE2 `pmulhuw` filtering after a red.
 struct UvLightTier {
     /// `floor(table[c] / 2^shift)` in `0..=65534`.
     lo16: [u16; 256],
     /// `ceil(table[c] / 2^(shift + 1))` in `0..=32767` (`hi16[g] + hi16[b] <= 65534`).
     hi16: [u16; 256],
 }
+
+/// The first bound above as much red light as green and blue together.
+const EQUAL_LIGHT: u16 = 47;
+const _: () = assert!(packed::HIGHEST_RATIO[46] < 4_096 && packed::HIGHEST_RATIO[47] >= 4_096);
+
+/// What half the light of green and blue is multiplied by, over 65,536, to compare it with the red
+/// light of a pixel whose lowest share has each bound: with half of it below [`EQUAL_LIGHT`], else
+/// with a sixteenth.
+const UV_FACTORS: [u16; 64] = {
+    let mut factors = [0_u16; 64];
+    let mut k = 0;
+    while k < 64 {
+        factors[k] = packed::HIGHEST_RATIO[k] * if k < EQUAL_LIGHT as usize { 16 } else { 2 };
+        k += 1;
+    }
+    factors
+};
 
 /// 16-bit scaled CIE 1976 `(u, v, d)` matrix for 8-wide baseline-SSE2 `pmulhuw` projection.
 #[derive(Clone, Copy)]
@@ -4758,7 +4797,7 @@ fn compute_clamped_red_tables(
 ) -> (u8, [u16; 256], [u16; 256]) {
     let flat_low =
         u8::try_from(table.iter().take_while(|&&v| v == table[0]).count()).unwrap_or(255);
-    let mut clamped_uv = [u16::MAX; 256];
+    let mut clamped_uv = [NO_CELL; 256];
     let mut q_far_excl = [0_u16; 256];
     if !(distance.numerator == 1 && distance.denominator == 5) {
         return (flat_low, clamped_uv, q_far_excl);
@@ -5198,9 +5237,9 @@ fn bt709_safe_16(s16: u32, g16: u32, b16: u32, cur_gt_gb: bool) -> bool {
 }
 
 /// Fast branchless packed-21-bit `(u, v, d)` BT.709 CIE 1976 distance check against the
-/// 5+4-bit extreme stored in `q` (`0x4000..0x7FFF`), replacing 9 multiplies with 3 table adds.
-/// Worst-case combined error when `d >= 1024` is `<= 0.0102`; `193/1024 = 0.1885`,
-/// `216/1024 = 0.2109`.
+/// cell stored in `q` (`0x4000..0x7FFF`), replacing 9 multiplies with 3 table adds.
+/// Worst-case combined error when `d >= 1024` is `<= 0.0103`; `386/2048 = 0.1885`,
+/// `432/2048 = 0.2109`.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
@@ -5226,16 +5265,15 @@ fn fast_uv_packed_bt709_check(
         }
         (u64::from(u32_), u64::from(v32_), u64::from(d32_))
     };
-    let u_mid = 260 + 8 * u64::from((q >> 4) & 0x1F);
-    let v_mid = 444 + 8 * u64::from(q & 0x0F);
-    let du = (u << 10).abs_diff(u_mid * d);
-    let dv = (v << 10).abs_diff(v_mid * d);
+    let [u_mid, v_mid] = cell_middle(q);
+    let du = (u << 11).abs_diff(u_mid * d);
+    let dv = (v << 11).abs_diff(v_mid * d);
     let dist2 = du * du + dv * dv;
-    let lim_lo = 193 * d;
+    let lim_lo = 386 * d;
     if dist2 < lim_lo * lim_lo {
         Some(true)
     } else {
-        let lim_hi = 216 * d;
+        let lim_hi = 432 * d;
         if dist2 >= lim_hi * lim_hi {
             Some(false)
         } else {
@@ -5272,26 +5310,26 @@ fn share_pair_extreme_uv_update_turning(
     } else {
         0
     };
-    let uv_bits = q_ratio & 0x01FF;
+    let uv_bits = q_ratio & CELL;
     if base_p == PHASE_AFTER_RISING {
         band.hot[i].turning = current;
         band.origins[i] = number;
         band.hot[i].phase = PHASE_AFTER_RISING_COUNTERED | safe_bit;
-        let new_q5 = encode_q5(band.hot[i], band.table);
-        let wt = if new_q5 < 31 {
+        let lowest = lowest_share(band.hot[i], band.table);
+        let wt = if lowest < NO_LOWEST {
             SHARE_WAS_TURNING_BIT
         } else {
             0
         };
-        let new_r = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+        let new_r = after_red(lowest, uv_bits) | wt;
         band.min_ratio[i] = new_r;
         return new_r != raw_ratio;
     }
     if current == h.turning {
         band.hot[i].phase = base_p | safe_bit;
         band.origins[i] = number;
-        let q5 = (q_ratio >> 9) & 0x1F;
-        if q5 < 31 && raw_ratio == q_ratio {
+        let lowest = lowest_of(q_ratio);
+        if lowest < NO_LOWEST && raw_ratio == q_ratio {
             band.min_ratio[i] = q_ratio | SHARE_WAS_TURNING_BIT;
             return true;
         }
@@ -5306,13 +5344,13 @@ fn share_pair_extreme_uv_update_turning(
         band.hot[i].turning = current;
         band.hot[i].phase = base_p | safe_bit;
         band.origins[i] = number;
-        let new_q5 = encode_q5(band.hot[i], band.table);
-        let wt = if new_q5 < 31 {
+        let lowest = lowest_share(band.hot[i], band.table);
+        let wt = if lowest < NO_LOWEST {
             SHARE_WAS_TURNING_BIT
         } else {
             0
         };
-        let new_r = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+        let new_r = after_red(lowest, uv_bits) | wt;
         band.min_ratio[i] = new_r;
         new_r != raw_ratio
     } else {
@@ -5789,7 +5827,7 @@ fn share_pair_slow_tables(
             {
                 let first = a.hot[i];
                 let base_p = first.phase & PHASE_VALUE_MASK;
-                let uv_bits = qa & 0x01FF;
+                let uv_bits = qa & CELL;
                 if base_p == PHASE_AFTER_FALLING_COUNTERED {
                     let [er, eg, eb] = light_8(a.table, a.cold[i].extreme);
                     if sra * (eg + eb) <= er * oa {
@@ -5802,13 +5840,13 @@ fn share_pair_slow_tables(
                     a.hot[i].turning = current;
                     a.origins[i] = number;
                     a.hot[i].phase = PHASE_AFTER_RISING_COUNTERED;
-                    let new_q5 = encode_q5(a.hot[i], a.table);
-                    let wt = if new_q5 < 31 {
+                    let lowest = lowest_share(a.hot[i], a.table);
+                    let wt = if lowest < NO_LOWEST {
                         SHARE_WAS_TURNING_BIT
                     } else {
                         0
                     };
-                    a.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                    a.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                 } else {
                     let [ar, ag, ab] = light_8(a.table, first.turning);
                     let better_a = sra * (ag + ab) <= ar * oa;
@@ -5816,13 +5854,13 @@ fn share_pair_slow_tables(
                         a.hot[i].turning = current;
                         a.hot[i].phase = base_p;
                         a.origins[i] = number;
-                        let new_q5 = encode_q5(a.hot[i], a.table);
-                        let wt = if new_q5 < 31 {
+                        let lowest = lowest_share(a.hot[i], a.table);
+                        let wt = if lowest < NO_LOWEST {
                             SHARE_WAS_TURNING_BIT
                         } else {
                             0
                         };
-                        a.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                        a.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                     } else {
                         if prior == first.turning {
                             a.origins[i] = number - 1;
@@ -5844,7 +5882,7 @@ fn share_pair_slow_tables(
             {
                 let second = b.hot[i];
                 let base_p = second.phase & PHASE_VALUE_MASK;
-                let uv_bits = qb & 0x01FF;
+                let uv_bits = qb & CELL;
                 if base_p == PHASE_AFTER_FALLING_COUNTERED {
                     let [er, eg, eb] = light_8(b.table, b.cold[i].extreme);
                     if srb * (eg + eb) <= er * ob {
@@ -5857,13 +5895,13 @@ fn share_pair_slow_tables(
                     b.hot[i].turning = current;
                     b.origins[i] = number;
                     b.hot[i].phase = PHASE_AFTER_RISING_COUNTERED;
-                    let new_q5 = encode_q5(b.hot[i], b.table);
-                    let wt = if new_q5 < 31 {
+                    let lowest = lowest_share(b.hot[i], b.table);
+                    let wt = if lowest < NO_LOWEST {
                         SHARE_WAS_TURNING_BIT
                     } else {
                         0
                     };
-                    b.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                    b.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                 } else {
                     let [br, bg, bb] = light_8(b.table, second.turning);
                     let better_b = srb * (bg + bb) <= br * ob;
@@ -5871,13 +5909,13 @@ fn share_pair_slow_tables(
                         b.hot[i].turning = current;
                         b.hot[i].phase = base_p;
                         b.origins[i] = number;
-                        let new_q5 = encode_q5(b.hot[i], b.table);
-                        let wt = if new_q5 < 31 {
+                        let lowest = lowest_share(b.hot[i], b.table);
+                        let wt = if lowest < NO_LOWEST {
                             SHARE_WAS_TURNING_BIT
                         } else {
                             0
                         };
-                        b.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                        b.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                     } else {
                         if prior == second.turning {
                             b.origins[i] = number - 1;
@@ -6913,7 +6951,7 @@ fn share_pair_todo_dark_wake_soa(
 #[expect(
     clippy::inline_always,
     clippy::too_many_arguments,
-    reason = "inline single-pixel UV/q5 check shared by sparse blocks and single-bit chunks"
+    reason = "inline single-pixel check after a red shared by sparse blocks and single-bit chunks"
 )]
 fn eval_uv_scalar_one(
     r: u8,
@@ -6925,7 +6963,7 @@ fn eval_uv_scalar_one(
     tier: &UvLightTier,
     safe_uv_gb: &[u8; 256],
 ) -> (bool, bool) {
-    let q5 = (qa >> 9) & 0x1F;
+    let lowest = lowest_of(qa);
     let gb = g.max(bl);
     let safe_ok = gb < safe_uv_gb[usize::from(r)];
     let rl = tier.lo16[usize::from(r)];
@@ -6945,10 +6983,10 @@ fn eval_uv_scalar_one(
         let d_val = (((u32::from(rl) * u32::from(mat.d[0])) >> 16) as u16)
             + (((u32::from(gl) * u32::from(mat.d[1])) >> 16) as u16)
             + (((u32::from(bl2) * u32::from(mat.d[2])) >> 16) as u16);
-        let uq = (qa >> 4) & 0x1F;
+        let uq = (qa >> 4) & 0x0F;
         let vq = qa & 0x0F;
-        let u_est = ((u32::from(d_val) * u32::from(16640_u16 + (uq << 9))) >> 16) as u16;
-        let v_est = ((u32::from(d_val) * u32::from(28416_u16 + (vq << 9))) >> 16) as u16;
+        let u_est = ((u32::from(d_val) * u32::from(20_256_u16 + 608 * uq)) >> 16) as u16;
+        let v_est = ((u32::from(d_val) * u32::from(29_184_u16 + 416 * vq)) >> 16) as u16;
         let du = u_val.abs_diff(u_est);
         let dv = v_val.abs_diff(v_est);
         let mx = du.max(dv);
@@ -6956,44 +6994,35 @@ fn eval_uv_scalar_one(
         let l1 = mx.saturating_add(mn >> 2);
         let l2 = (mx - (mx >> 3)).saturating_add((mn >> 1) + (mn >> 4));
         let dist_ub = l1.max(l2);
-        let lim = ((u32::from(d_val) * 12700_u32) >> 16) as u16;
+        let lim = ((u32::from(d_val) * 12_690_u32) >> 16) as u16;
         (d_val > 0) & (dist_ub.saturating_add(8) < lim)
     };
-    if !uv_ok || r < min_u8 || q5 == 31 {
+    if !uv_ok || r < min_u8 || lowest == NO_LOWEST {
         return (false, uv_ok);
     }
-    let q5_ok = if q5 == 0 {
-        true
+    let ohi = gh + bh;
+    let factor = UV_FACTORS[usize::from(lowest)];
+    let r_cmp = if lowest < EQUAL_LIGHT {
+        rl >> 1
     } else {
-        let ohi = gh + bh;
-        let s24 = q5.saturating_sub(24);
-        let s27 = q5.saturating_sub(27);
-        let s28 = q5.saturating_sub(28);
-        let q_half = q5 + (s24 << 3) - s24 + (s27 << 3) + (s28 << 4);
-        let (q_mul, r_cmp) = if q5 <= 24 {
-            (q5 << 11, rl >> 1)
-        } else {
-            (q_half << 8, rl >> 4)
-        };
-        let rhs = (((u32::from(ohi) * u32::from(q_mul)) >> 16) as u16).saturating_add(1);
-        r_cmp >= rhs
+        rl >> 4
     };
-    (q5_ok, true)
+    let above = r_cmp >= (((u32::from(ohi) * u32::from(factor)) >> 16) as u16).saturating_add(1);
+    (above, true)
 }
 
 /// 8-wide chunked baseline-SSE2 `pmulhuw` matrix + 2-tier scale + `safe_uv_gb`
 /// fast-skip filter for `EXTREME_UV` and `PHASE_AFTER_FALLING_COUNTERED` pixels.
 ///
 /// Uses the 1 KiB `UvLightTier` (`lo16`/`hi16`) tables with 8-wide SSE2 `pmulhuw` matrix
-/// multiply, 2-secant octagon distance bound (`<= 4%` overestimate), and zero-gather
-/// piecewise-linear `Q5_THRESH` check.
+/// multiply, a 2-secant octagon distance bound (`<= 4%` overestimate), and [`UV_FACTORS`].
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::needless_bitwise_bool,
     clippy::cast_possible_wrap,
-    reason = "chunked 8-wide baseline-SSE2 2-tier pmulhuw UV/q5 fast-skip filter"
+    reason = "chunked 8-wide baseline-SSE2 2-tier pmulhuw fast-skip filter after a red"
 )]
 fn filter_uv_one_soa(
     band: &mut ShareBand<'_>,
@@ -7115,12 +7144,14 @@ fn filter_uv_one_soa(
         let mut gh_arr = [0_u16; 8];
         let mut bh_arr = [0_u16; 8];
         let mut sgb_arr = [0_u8; 8];
+        let mut factor_arr = [0_u16; 8];
         for k in 0..8 {
             let rk = usize::from(r8[k]);
             rl_arr[k] = tier.lo16[rk];
             gh_arr[k] = tier.hi16[usize::from(g8[k])];
             bh_arr[k] = tier.hi16[usize::from(b8[k])];
             sgb_arr[k] = safe_uv_gb[rk];
+            factor_arr[k] = UV_FACTORS[usize::from(lowest_of(mr8[k]))];
         }
         let mut noop_b = [0_u8; 8];
         let mut uv_b = [0_u8; 8];
@@ -7143,11 +7174,11 @@ fn filter_uv_one_soa(
 
             let ra = mr8[k];
             let qa = ra & 0x7FFF;
-            let q5 = (qa >> 9) & 0x1F;
-            let uq = (qa >> 4) & 0x1F;
+            let lowest = lowest_of(qa);
+            let uq = (qa >> 4) & 0x0F;
             let vq = qa & 0x0F;
-            let u_mid = 16640_u16 + (uq << 9);
-            let v_mid = 28416_u16 + (vq << 9);
+            let u_mid = 20_256_u16 + 608 * uq;
+            let v_mid = 29_184_u16 + 416 * vq;
             let u_est = ((u32::from(d) * u32::from(u_mid)) >> 16) as u16;
             let v_est = ((u32::from(d) * u32::from(v_mid)) >> 16) as u16;
             let du = u.abs_diff(u_est) as i16;
@@ -7157,24 +7188,24 @@ fn filter_uv_one_soa(
             let l1 = mx + (mn >> 2);
             let l2 = mx - (mx >> 3) + (mn >> 1) + (mn >> 4);
             let dist_ub = l1.max(l2);
-            let lim = ((u32::from(d) * 12700_u32) >> 16) as i16;
+            let lim = ((u32::from(d) * 12_690_u32) >> 16) as i16;
             let rk_u8 = r8[k];
             let gb = g8[k].max(b8[k]);
             let safe_ok = gb < sgb_arr[k];
             let uv_ok = safe_ok | ((d > 0) & ((dist_ub + 8) < lim));
 
             let ohi = gh + bh;
-            let s24 = q5.saturating_sub(24);
-            let s27 = q5.saturating_sub(27);
-            let s28 = q5.saturating_sub(28);
-            let q_half = q5 + (s24 << 3) - s24 + (s27 << 3) + (s28 << 4);
-            let q_mul = if q5 <= 24 { q5 << 11 } else { q_half << 8 };
-            let r_cmp = if q5 <= 24 { rl >> 1 } else { rl >> 4 };
-            let rhs = (((u32::from(ohi) * u32::from(q_mul)) >> 16) as u16).saturating_add(1);
-            let q5_ok = (q5 < 31) & ((q5 == 0) | (r_cmp >= rhs));
+            let factor = factor_arr[k];
+            let r_cmp = if lowest < EQUAL_LIGHT {
+                rl >> 1
+            } else {
+                rl >> 4
+            };
+            let rhs = (((u32::from(ohi) * u32::from(factor)) >> 16) as u16).saturating_add(1);
+            let above = (lowest < NO_LOWEST) & (r_cmp >= rhs);
             let r_ok = rk_u8 >= min_u8;
 
-            let pass = u8::from(uv_ok & q5_ok & r_ok);
+            let pass = u8::from(uv_ok & above & r_ok);
             noop_b[k] = pass;
             uv_b[k] = u8::from(uv_ok);
             wt_b[k] = pass & u8::from((ra as i16) < 0);
@@ -7257,7 +7288,7 @@ fn share_pair_todo_uv_soa(
         if (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&qa) {
             if bt709 {
                 let was_red = ((red_prev_mask >> offset) & 1) != 0;
-                let uv_bits = qa & 0x01FF;
+                let uv_bits = qa & CELL;
                 let (mut uv_res, mut safe_opt) = if ((proven_within_mask >> offset) & 1) != 0 {
                     (Some(true), None)
                 } else {
@@ -7300,18 +7331,17 @@ fn share_pair_todo_uv_soa(
                 }
                 match uv_res {
                     Some(true) => {
-                        let q5 = usize::from((qa >> 9) & 0x1F);
+                        let lowest = lowest_of(qa);
                         #[expect(
                             clippy::needless_bitwise_bool,
                             reason = "collapse 4 short-circuit branches in EXTREME_UV fast-skip into 1 branch"
                         )]
                         let fast_noop = (r >= min_u8)
                             & !was_red
-                            & (q5 < 31)
-                            & ((q5 == 0)
-                                | ((lo32[usize::from(r)] << 6)
-                                    > u32::from(Q5_THRESH[q5])
-                                        * (hi32[usize::from(g)] + hi32[usize::from(bl)])));
+                            & (lowest < NO_LOWEST)
+                            & ((lo32[usize::from(r)] << 12)
+                                > u32::from(packed::HIGHEST_RATIO[usize::from(lowest)])
+                                    * (hi32[usize::from(g)] + hi32[usize::from(bl)]));
                         if fast_noop {
                             if ra != qa {
                                 orig_blk[offset] = number - 1;
@@ -7359,17 +7389,17 @@ fn share_pair_todo_uv_soa(
                             orig_blk[offset] = number;
                             hot_blk[offset].phase =
                                 PHASE_AFTER_RISING_COUNTERED | compute_safe_bit();
-                            let new_q5 = encode_q5(hot_blk[offset], table);
-                            let wt = if new_q5 < 31 {
+                            let lowest = lowest_share(hot_blk[offset], table);
+                            let wt = if lowest < NO_LOWEST {
                                 SHARE_WAS_TURNING_BIT
                             } else {
                                 0
                             };
-                            mr_blk[offset] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                            mr_blk[offset] = after_red(lowest, uv_bits) | wt;
                         } else if current == h.turning {
                             hot_blk[offset].phase = base_p | compute_safe_bit();
                             orig_blk[offset] = number;
-                            if q5 < 31 && ra == qa {
+                            if lowest < NO_LOWEST && ra == qa {
                                 mr_blk[offset] = qa | SHARE_WAS_TURNING_BIT;
                             }
                         } else {
@@ -7381,14 +7411,13 @@ fn share_pair_todo_uv_soa(
                                 hot_blk[offset].turning = current;
                                 hot_blk[offset].phase = base_p | compute_safe_bit();
                                 orig_blk[offset] = number;
-                                let new_q5 = encode_q5(hot_blk[offset], table);
-                                let wt = if new_q5 < 31 {
+                                let lowest = lowest_share(hot_blk[offset], table);
+                                let wt = if lowest < NO_LOWEST {
                                     SHARE_WAS_TURNING_BIT
                                 } else {
                                     0
                                 };
-                                mr_blk[offset] =
-                                    SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                                mr_blk[offset] = after_red(lowest, uv_bits) | wt;
                             } else {
                                 if prior == h.turning {
                                     orig_blk[offset] = number - 1;
@@ -8810,8 +8839,26 @@ pub(crate) fn share_single_with_tables_soa(
     let mut any = false;
     let pixels = now_r.len();
     let num_blocks = pixels.div_ceil(64);
+    #[cfg(not(target_arch = "x86_64"))]
+    let first = 0;
+    #[cfg(target_arch = "x86_64")]
+    let first = if let (Some(token), Some(steps), Some(changed)) =
+        (crate::simd::avx2(), steps, changed_mask)
+        && fast_ok
+        && bt709
+        && min_u8 == steps.black + 1
+    {
+        let before = [before_r, before_g, before_b];
+        let now = [now_r, now_g, now_b];
+        any = single::share_blocks(
+            token, number, before, now, changed, band, tables, steps, cache,
+        );
+        pixels / 64
+    } else {
+        0
+    };
 
-    for block in 0..num_blocks {
+    for block in first..num_blocks {
         let base = block * 64;
         let len = (pixels - base).min(64);
         let mask = if let Some(masks) = changed_mask {
@@ -9165,7 +9212,7 @@ pub(crate) fn detect_share_extrema_8_own(
                 {
                     let h = band.hot[i];
                     let base_p = h.phase & PHASE_VALUE_MASK;
-                    let uv_bits = q & 0x01FF;
+                    let uv_bits = q & CELL;
                     if base_p == PHASE_AFTER_FALLING_COUNTERED {
                         let [sr, sg, sb] = light_8(table, current);
                         let [er, eg, eb] = light_8(table, band.cold[i].extreme);
@@ -9179,13 +9226,13 @@ pub(crate) fn detect_share_extrema_8_own(
                         band.hot[i].turning = current;
                         band.origins[i] = number;
                         band.hot[i].phase = PHASE_AFTER_RISING_COUNTERED;
-                        let new_q5 = encode_q5(band.hot[i], table);
-                        let wt = if new_q5 < 31 {
+                        let lowest = lowest_share(band.hot[i], table);
+                        let wt = if lowest < NO_LOWEST {
                             SHARE_WAS_TURNING_BIT
                         } else {
                             0
                         };
-                        band.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                        band.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                     } else {
                         let [sr, sg, sb] = light_8(table, current);
                         let [tr, tg, tb] = light_8(table, h.turning);
@@ -9194,13 +9241,13 @@ pub(crate) fn detect_share_extrema_8_own(
                             band.hot[i].turning = current;
                             band.hot[i].phase = base_p;
                             band.origins[i] = number;
-                            let new_q5 = encode_q5(band.hot[i], table);
-                            let wt = if new_q5 < 31 {
+                            let lowest = lowest_share(band.hot[i], table);
+                            let wt = if lowest < NO_LOWEST {
                                 SHARE_WAS_TURNING_BIT
                             } else {
                                 0
                             };
-                            band.min_ratio[i] = SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
+                            band.min_ratio[i] = after_red(lowest, uv_bits) | wt;
                         } else {
                             if shown[offset] == h.turning {
                                 band.origins[i] = number - 1;
@@ -9213,7 +9260,7 @@ pub(crate) fn detect_share_extrema_8_own(
                     continue;
                 }
             } else if min_nonzero < 256 {
-                static NO_UV: [u16; 256] = [u16::MAX; 256];
+                static NO_UV: [u16; 256] = [NO_CELL; 256];
                 static NO_FAR: [u16; 256] = [0; 256];
                 let (handled, _, em) = try_red_jitter_fast(
                     &mut band.hot[i],
@@ -10450,6 +10497,22 @@ mod tests {
         }
     }
 
+    /// A word after a red never says that the lowest share since is lower than it is.
+    fn assert_bound_holds(hot: HotShare8, cold: ColdShare8, word: u16, table: &[u32; 256]) {
+        let word = word & !SHARE_WAS_TURNING_BIT;
+        if !(packed::AFTER_RED..SHARE_BMR_UNINIT).contains(&word) || lowest_of(word) == NO_LOWEST {
+            return;
+        }
+        let falls = hot.phase & PHASE_VALUE_MASK == PHASE_AFTER_FALLING_COUNTERED;
+        let lowest = if falls { cold.extreme } else { hot.turning };
+        let [red, green, blue] = light_8(table, lowest);
+        let bound = u64::from(packed::HIGHEST_RATIO[usize::from(lowest_of(word))]);
+        assert!(
+            red << 12 <= bound * (green + blue),
+            "{word:x} {lowest:?} {hot:?}"
+        );
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -10621,6 +10684,10 @@ mod tests {
                             by_pixel(ref_again),
                             "restarts model={model:?} dist={distance:?} frame={number} px={pixels} meta={use_meta}"
                         );
+                        for i in 0..pixels {
+                            assert_bound_holds(soa_hot[i], soa_cold[i], soa_mr[i], table);
+                            assert_bound_holds(ref_hot[i], ref_cold[i], ref_mr[i], table);
+                        }
                         for (i, &tr) in ref_tr.iter().enumerate() {
                             let bit = 1_u64 << (i & 63);
                             let got_tr = if (soa_rise[i >> 6] & bit) != 0 {

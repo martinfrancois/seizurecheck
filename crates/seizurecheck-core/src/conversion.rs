@@ -7,6 +7,8 @@
 // A converted code value picks the lookup table entry that decides a verdict.
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 mod constant_luminance;
 
 use crate::colour::{
@@ -98,6 +100,13 @@ const BT2020_FULL: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &FULL)
 /// Precomputed chroma offsets for 8-bit weighted Y'CbCr conversion, exact against
 /// [`Converter::chroma_offsets`] for every 8-bit `(cb, cr)` pair.
 struct Table8 {
+    /// What the entries are built from. The form for AVX2 multiplies by these instead of reading
+    /// the entries.
+    #[cfg_attr(
+        not(target_arch = "x86_64"),
+        expect(dead_code, reason = "read by the form for AVX2 only")
+    )]
+    coefficients: Coefficients,
     cr_to_red: [i16; 256],
     blue_to_green: [i64; 256],
     red_to_green: [i64; 256],
@@ -126,6 +135,7 @@ impl Table8 {
             i += 1;
         }
         Self {
+            coefficients,
             cr_to_red,
             blue_to_green,
             red_to_green,
@@ -821,13 +831,82 @@ pub(crate) fn rgb_pixels(frame: &Frame, places: &[(usize, usize)]) -> Vec<[u16; 
 ///
 /// When `out.len()` is not a multiple of the frame's width or the band extends
 /// past the frame's height.
+#[inline]
+pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2()
+        && rgb_band_into_8_with_avx2(avx2, frame, first_row, out)
+    {
+        return;
+    }
+    rgb_band_into_8_plain(frame, first_row, out);
+}
+
+/// Converts the band as [`rgb_band_into_8`] does and returns `true`, when the frame is 8-bit 4:2:0
+/// with a weighted matrix, its width a multiple of 32 and the band made of pairs of rows that share
+/// their chroma. Leaves `out` as it is and returns `false` otherwise, also for a band that the plain
+/// form panics on.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+fn rgb_band_into_8_with_avx2(
+    avx2: crate::simd::Avx2,
+    frame: &Frame,
+    first_row: usize,
+    out: &mut [[u8; 3]],
+) -> bool {
+    let width = frame.width();
+    let format = frame.format();
+    let Pixels::PlanarYCbCr8 {
+        subsampling,
+        y,
+        cb,
+        cr,
+    } = frame.pixels()
+    else {
+        return false;
+    };
+    if format.bit_depth.bits() != 8
+        || subsampling.horizontal_shift() != 1
+        || subsampling.vertical_shift() != 1
+        || width == 0
+        || !width.is_multiple_of(32)
+        || !first_row.is_multiple_of(2)
+        || !out.len().is_multiple_of(2 * width)
+    {
+        return false;
+    }
+    let rows = out.len() / width;
+    let Some(table) = table8(format.colour.matrix, format.colour.range) else {
+        return false;
+    };
+    let end_row = first_row + rows;
+    if end_row > frame.height() {
+        return false;
+    }
+    let chroma_width = width / 2;
+    let luma = &y[first_row * width..][..rows * width];
+    let chroma = (first_row / 2) * chroma_width..(end_row / 2) * chroma_width;
+    let digits = avx2::Digits::new(&table.coefficients);
+    avx2::interleaved(
+        avx2,
+        &digits,
+        width,
+        luma,
+        &cb[chroma.clone()],
+        &cr[chroma],
+        out,
+    );
+    true
+}
+
+/// The form of [`rgb_band_into_8`] that runs on every processor.
 #[inline(never)]
 #[expect(
     clippy::too_many_lines,
     clippy::similar_names,
     reason = "specialized 2x2 4:2:0 band converters for PlanarYCbCr8 and PlanarYCbCr share the same band entry point"
 )]
-pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
+fn rgb_band_into_8_plain(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
     let width = frame.width();
     assert!(
         out.len().is_multiple_of(width),
@@ -1568,7 +1647,8 @@ fn rgb_soa_and_masks_band_8_ycbcr_diff_inner<const HAS_SC: bool>(
 /// to 16-wide baseline SSE2.
 #[expect(
     clippy::too_many_arguments,
-    reason = "fused 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask classification kernel"
+    clippy::too_many_lines,
+    reason = "fused 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask classification kernel, in two forms"
 )]
 pub(crate) fn rgb_soa_and_masks_band_8_ycbcr_diff(
     frame: &Frame,
@@ -1631,6 +1711,31 @@ pub(crate) fn rgb_soa_and_masks_band_8_ycbcr_diff(
         return None;
     }
     let (chroma_width, _) = subsampling.chroma_size(width, height);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        let digits = avx2::Digits::new(&table.coefficients);
+        let band = avx2::Band {
+            width,
+            rows,
+            first_row,
+            chroma_width,
+            now: [y, cb, cr],
+            before: [py, pcb, pcr],
+            colours_before: [prev_r, prev_g, prev_b],
+        };
+        let colours = [now_r, now_g, now_b];
+        let masks = [
+            changed_masks,
+            light_changed_masks,
+            sc_single_masks,
+            sc_multi_masks,
+            sc_toward_masks,
+        ];
+        return Some(match sc_clamp_low {
+            Some(low) => avx2::band::<true>(avx2, &digits, &band, low, colours, masks),
+            None => avx2::band::<false>(avx2, &digits, &band, 0, colours, masks),
+        });
+    }
     Some(if let Some(low) = sc_clamp_low {
         rgb_soa_and_masks_band_8_ycbcr_diff_inner::<true>(
             table,

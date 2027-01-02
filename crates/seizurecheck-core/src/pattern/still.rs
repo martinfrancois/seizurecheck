@@ -11,6 +11,11 @@
 //! reference frame. The motion stage asks it which tiles to believe, see
 //! `docs/adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md`.
 
+#[cfg(target_arch = "x86_64")]
+mod edges;
+#[cfg(target_arch = "x86_64")]
+mod hold;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -685,6 +690,24 @@ struct Read<'a, C = u16> {
     reference: &'a [C],
 }
 
+/// A code value as the planes hold it.
+trait Code: Copy + Default + PartialEq + Into<i64> + Into<u16> + Send + Sync + 'static {
+    /// The planes, if they hold bytes.
+    fn bytes(read: Read<'_, Self>) -> Option<Read<'_, u8>>;
+}
+
+impl Code for u8 {
+    fn bytes(read: Read<'_, Self>) -> Option<Read<'_, u8>> {
+        Some(read)
+    }
+}
+
+impl Code for u16 {
+    fn bytes(_: Read<'_, Self>) -> Option<Read<'_, u8>> {
+        None
+    }
+}
+
 impl<C: Copy + Into<i64>> Read<'_, C> {
     /// Calls `add` for every pixel in the window of an edge of `line` with the pixel, whether
     /// the edge rises, how far the pixel says the edge moved times the contrast, its share of
@@ -1025,6 +1048,7 @@ impl ColVertMask {
 }
 
 /// Per-band summary returned by [`Stillness::hold_update_band`].
+#[derive(Debug)]
 struct BandHoldResult {
     any: bool,
     changed: bool,
@@ -1032,6 +1056,21 @@ struct BandHoldResult {
     band_chunks: u64,
     col_vert: ColVertMask,
     band_tiles: ColVertMask,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl BandHoldResult {
+    /// A band without a held pixel, in a frame whose tile columns take `col_words` words.
+    fn none(col_words: usize) -> Self {
+        Self {
+            any: false,
+            changed: false,
+            hold_through: u32::MAX,
+            band_chunks: 0,
+            col_vert: ColVertMask::new(col_words),
+            band_tiles: ColVertMask::new(0),
+        }
+    }
 }
 
 /// Summary handed from [`Stillness::fused_presence_and_hold`] (Phase 2a) to
@@ -1840,14 +1879,86 @@ impl Stillness {
     }
 
     /// Fused per-band presence (`first`, `last`) + hold polarity (`held`) update for frame
-    /// `number > 1` (`!can_reuse_map`, `!same_luminance`), reading `map`, `before`, and `last`
-    /// once in L1 and skipping tiles where `now_dropped && bef_dropped && !prev_held_tile`.
+    /// `number > 1` (`!can_reuse_map`, `!same_luminance`), skipping tiles where
+    /// `now_dropped && bef_dropped && !prev_held_tile`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the planes of a band, its place in the frame and the roles of its tiles"
+    )]
+    fn presence_and_hold_update_band(
+        held: &mut [u8],
+        map: &[MapPixel],
+        before: &[MapPixel],
+        first: &mut [u32],
+        last: &mut [u32],
+        number: u32,
+        gap_from: u32,
+        first_row: usize,
+        width: usize,
+        tiles_side: usize,
+        tile_cols: usize,
+        col_words: usize,
+        chunk_width: usize,
+        prev_tile_held: &[u64],
+        roles: Option<&[TileRole]>,
+        before_roles: Option<&[TileRole]>,
+    ) -> BandHoldResult {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = crate::simd::avx2()
+            && !held.is_empty()
+            && width != 0
+        {
+            let mut result = BandHoldResult::none(col_words);
+            let place = hold::Place {
+                first_row,
+                width,
+                tiles_side,
+                tile_cols,
+                chunk_width,
+            };
+            let planes = hold::Planes {
+                held,
+                map,
+                before,
+                first,
+                last,
+            };
+            let roles = hold::Roles {
+                now: roles,
+                before: before_roles,
+                held_before: prev_tile_held,
+            };
+            hold::update_band(avx2, planes, number, gap_from, place, roles, &mut result);
+            return result;
+        }
+        Self::presence_and_hold_update_band_plain(
+            held,
+            map,
+            before,
+            first,
+            last,
+            number,
+            gap_from,
+            first_row,
+            width,
+            tiles_side,
+            tile_cols,
+            col_words,
+            chunk_width,
+            prev_tile_held,
+            roles,
+            before_roles,
+        )
+    }
+
+    /// [`Self::presence_and_hold_update_band`] a pixel at a time, reading `map`, `before`, and `last`
+    /// once in L1.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "fuses per-band update_presence and hold_update_band with tile-role and single-chunk specializations"
     )]
-    fn presence_and_hold_update_band(
+    fn presence_and_hold_update_band_plain(
         held: &mut [u8],
         map: &[MapPixel],
         before: &[MapPixel],
@@ -3439,6 +3550,7 @@ impl Stillness {
                         row_parts,
                         col_parts,
                         bands,
+                        true,
                     )
                 }
                 (GreyCodeBuf::U16(now), GreyCodeBuf::U16(before), GreyCodeBuf::U16(reference)) => {
@@ -3464,6 +3576,7 @@ impl Stillness {
                         row_parts,
                         col_parts,
                         bands,
+                        true,
                     )
                 }
                 _ => unreachable!("checked above"),
@@ -3495,6 +3608,7 @@ impl Stillness {
                 row_parts,
                 col_parts,
                 bands,
+                true,
             )
         };
         for &tile in &self.active_tiles {
@@ -3555,9 +3669,7 @@ impl Stillness {
     clippy::too_many_arguments,
     reason = "runs generic u8/u16 row-band and column-tile passes concurrently on the pool"
 )]
-fn sum_planes_into<
-    C: Copy + Default + PartialEq + Into<i64> + Into<u16> + Send + Sync + 'static,
->(
+fn sum_planes_into<C: Code>(
     read: Read<'_, C>,
     tiles: Tiles,
     width: usize,
@@ -3573,7 +3685,34 @@ fn sum_planes_into<
     row_parts: &mut [(usize, Vec<Sums>)],
     col_parts: &mut [Vec<[Edges; KINDS]>],
     bands: &Bands,
+    may_use_avx2: bool,
 ) -> (Vec<bool>, Vec<Option<usize>>) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(read) = C::bytes(read)
+        && tiles.side <= edges::COLUMNS
+        && may_use_avx2
+        && let Some(avx2) = crate::simd::avx2()
+    {
+        let codes = ByteCodes {
+            read,
+            tiles,
+            width,
+            height,
+            tile_any_held,
+        };
+        return bands.join(
+            || codes.sum_rows(avx2, grey, band_any_held, row_parts, bands),
+            || {
+                if has_vertical {
+                    codes.sum_columns(avx2, col_vert, col_parts, bands)
+                } else {
+                    Vec::new()
+                }
+            },
+        );
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (may_use_avx2, C::bytes(read));
     // Run the independent row-band and column-tile passes concurrently on the pool.
     bands.join(
         || {
@@ -3613,6 +3752,123 @@ fn sum_planes_into<
     )
 }
 
+/// The planes of 8-bit code values, and how they are cut into tiles, for the sums with AVX2.
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy)]
+struct ByteCodes<'a> {
+    read: Read<'a, u8>,
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    tile_any_held: &'a [u64],
+}
+
+#[cfg(target_arch = "x86_64")]
+impl ByteCodes<'_> {
+    /// As [`sum_rows_into`].
+    fn sum_rows(
+        self,
+        avx2: crate::simd::Avx2,
+        grey: &GreyCodes,
+        band_any_held: [u64; 2],
+        row_parts: &mut [(usize, Vec<Sums>)],
+        bands: &Bands,
+    ) -> Vec<bool> {
+        let Self {
+            tiles,
+            width,
+            height,
+            tile_any_held,
+            ..
+        } = self;
+        let mut levels = [0; 256];
+        for (level, &of_code) in levels.iter_mut().zip(&grey.levels) {
+            *level = of_code;
+        }
+        let jobs: Vec<_> = row_parts.iter_mut().enumerate().collect();
+        bands.run_scratch(
+            jobs,
+            edges::RowSums::default,
+            |scratch, (band, (first, sums))| {
+                if band < 128 && ((band_any_held[band >> 6] >> (band & 63)) & 1) == 0 {
+                    return false;
+                }
+                let first_row = Bands::first_row(band);
+                let rows = first_row..(first_row + BAND_ROWS).min(height);
+                let reached = tiles.of_rows(first_row, rows.len());
+                if !reached.clone().any(|tile| tile_held(tile_any_held, tile)) {
+                    return false;
+                }
+                *first = reached.start;
+                sums.clear();
+                sums.resize(reached.len(), Sums::default());
+                let sums = (reached.start, sums.as_mut_slice());
+                edges::sum_rows(
+                    avx2,
+                    self.read,
+                    tiles,
+                    width,
+                    rows,
+                    &levels,
+                    tile_any_held,
+                    sums,
+                    scratch,
+                );
+                true
+            },
+        )
+    }
+
+    /// As [`sum_columns_into`].
+    fn sum_columns(
+        self,
+        avx2: crate::simd::Avx2,
+        col_vert: &[u64],
+        col_parts: &mut [Vec<[Edges; KINDS]>],
+        bands: &Bands,
+    ) -> Vec<Option<usize>> {
+        let Self {
+            tiles,
+            width,
+            height,
+            tile_any_held,
+            ..
+        } = self;
+        let wanted = |column: usize| (col_vert[column >> 6] >> (column & 63)) & 1 != 0;
+        let together = edges::COLUMNS / tiles.side;
+        let jobs: Vec<_> = (0..tiles.columns)
+            .step_by(together)
+            .map(|first| first..(first + together).min(tiles.columns))
+            .zip(col_parts.chunks_mut(together))
+            .filter(|(group, _)| group.clone().any(wanted))
+            .collect();
+        bands.run_scratch(
+            jobs,
+            edges::ColumnSums::default,
+            |scratch, (group, sums)| {
+                for sums in &mut *sums {
+                    sums.clear();
+                    sums.resize(tiles.rows, [Edges::default(); KINDS]);
+                }
+                edges::sum_columns(
+                    avx2,
+                    self.read,
+                    tiles,
+                    (width, height),
+                    group,
+                    tile_any_held,
+                    sums,
+                    scratch,
+                );
+            },
+        );
+        (0..tiles.columns)
+            .filter(|&column| wanted(column))
+            .map(Some)
+            .collect()
+    }
+}
+
 /// Collects maximal contiguous active tile-column spans `[tc0..tc1)` for tile-row `ty`.
 fn collect_active_tile_spans(
     tile_any_held: &[u64],
@@ -3648,7 +3904,7 @@ fn collect_active_tile_spans(
     clippy::too_many_lines,
     reason = "tile_any_held-pruned row-band stillness summation with maximal contiguous tile spans"
 )]
-fn sum_rows_into<C: Copy + PartialEq + Into<i64> + Into<u16> + Send + Sync>(
+fn sum_rows_into<C: Code>(
     read: Read<'_, C>,
     tiles: Tiles,
     width: usize,
@@ -3785,7 +4041,7 @@ fn sum_rows_into<C: Copy + PartialEq + Into<i64> + Into<u16> + Send + Sync>(
     clippy::too_many_arguments,
     reason = "read planes, geometry, row tile lookup, repeat flag, tile_any_held/col_vert bitsets, reusable column outputs and pool"
 )]
-fn sum_columns_into<C: Copy + Default + PartialEq + Into<i64> + Send + Sync + 'static>(
+fn sum_columns_into<C: Code>(
     read: Read<'_, C>,
     tiles: Tiles,
     width: usize,
@@ -6682,65 +6938,68 @@ mod tests {
                     });
                 }
 
-                // Pruned u8 path.
-                let mut row_parts = vec![(0, Vec::new()); height.div_ceil(BAND_ROWS)];
-                let mut col_parts = vec![Vec::new(); tiles.columns];
-                let (act_rows, act_cols) = super::sum_planes_into(
-                    read_u8,
-                    tiles,
-                    width,
-                    height,
-                    &grey,
-                    &col_tile,
-                    &row_tile,
-                    before_equals_now,
-                    band_any_held,
-                    &tile_any_held,
-                    true,
-                    &col_vert,
-                    &mut row_parts,
-                    &mut col_parts,
-                    &bands,
-                );
-                let mut got_sums = vec![Sums::default(); tiles.count()];
-                for ((first, part), active) in row_parts.iter().zip(act_rows) {
-                    if !active {
-                        continue;
-                    }
-                    for (off, s) in part.iter().enumerate() {
-                        got_sums[*first + off].add(s);
-                    }
-                }
-                for tc in act_cols.into_iter().flatten() {
-                    for (tr, e) in col_parts[tc].iter().enumerate() {
-                        for (dst, src) in
-                            got_sums[tr * tiles.columns + tc].edges[1].iter_mut().zip(e)
-                        {
-                            dst.add(src);
+                // Pruned u8 path, in both forms.
+                for may_use_avx2 in [false, true] {
+                    let mut row_parts = vec![(0, Vec::new()); height.div_ceil(BAND_ROWS)];
+                    let mut col_parts = vec![Vec::new(); tiles.columns];
+                    let (act_rows, act_cols) = super::sum_planes_into(
+                        read_u8,
+                        tiles,
+                        width,
+                        height,
+                        &grey,
+                        &col_tile,
+                        &row_tile,
+                        before_equals_now,
+                        band_any_held,
+                        &tile_any_held,
+                        true,
+                        &col_vert,
+                        &mut row_parts,
+                        &mut col_parts,
+                        &bands,
+                        may_use_avx2,
+                    );
+                    let mut got_sums = vec![Sums::default(); tiles.count()];
+                    for ((first, part), active) in row_parts.iter().zip(act_rows) {
+                        if !active {
+                            continue;
+                        }
+                        for (off, s) in part.iter().enumerate() {
+                            got_sums[*first + off].add(s);
                         }
                     }
-                }
+                    for tc in act_cols.into_iter().flatten() {
+                        for (tr, e) in col_parts[tc].iter().enumerate() {
+                            for (dst, src) in
+                                got_sums[tr * tiles.columns + tc].edges[1].iter_mut().zip(e)
+                            {
+                                dst.add(src);
+                            }
+                        }
+                    }
 
-                for t in 0..tiles.count() {
-                    for axis in 0..AXES {
-                        for kind in 0..KINDS {
-                            let g = got_sums[t].edges[axis][kind];
-                            let r = ref_sums[t].edges[axis][kind];
+                    for t in 0..tiles.count() {
+                        for axis in 0..AXES {
+                            for kind in 0..KINDS {
+                                let g = got_sums[t].edges[axis][kind];
+                                let r = ref_sums[t].edges[axis][kind];
+                                assert_eq!(
+                                    (g.moved, g.contrast, g.pixels, g.jumped),
+                                    (r.moved, r.contrast, r.pixels, r.jumped),
+                                    "geom=({width}x{height}, side={side}) repeat={before_equals_now} tile={t} axis={axis} kind={kind}"
+                                );
+                            }
+                        }
+                        for p in 0..2 {
+                            let g = got_sums[t].stripes[p];
+                            let r = ref_sums[t].stripes[p];
                             assert_eq!(
-                                (g.moved, g.contrast, g.pixels, g.jumped),
-                                (r.moved, r.contrast, r.pixels, r.jumped),
-                                "geom=({width}x{height}, side={side}) repeat={before_equals_now} tile={t} axis={axis} kind={kind}"
+                                (g.changed, g.pixels),
+                                (r.changed, r.pixels),
+                                "geom=({width}x{height}, side={side}) repeat={before_equals_now} tile={t} pol={p}"
                             );
                         }
-                    }
-                    for p in 0..2 {
-                        let g = got_sums[t].stripes[p];
-                        let r = ref_sums[t].stripes[p];
-                        assert_eq!(
-                            (g.changed, g.pixels),
-                            (r.changed, r.pixels),
-                            "geom=({width}x{height}, side={side}) repeat={before_equals_now} tile={t} pol={p}"
-                        );
                     }
                 }
             }

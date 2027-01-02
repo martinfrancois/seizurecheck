@@ -1,6 +1,8 @@
 //! Transition detection: whether a pixel's luminance reached a new high or
 //! low that differs from an earlier sample by the critical difference.
 
+#[cfg(target_arch = "x86_64")]
+use super::detection_avx2;
 use crate::bands::same;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
@@ -429,8 +431,13 @@ impl ExtremaVec {
     }
 
     /// Band iterator with hydrated `(active_q, other_q)` mirrors for 8-wide SSE2 `i16` SDR pre-filtering.
+    /// The form for AVX2 works without these mirrors, so they are neither kept nor allocated for it.
     #[inline]
     pub(crate) fn bands_mut_q(&mut self, bands: &crate::bands::Bands) -> ExtremaBandsMut<'_> {
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx2().is_some() {
+            return self.bands_mut(bands);
+        }
         self.ensure_active_q();
         let (other, other_q) = if self.active.is_empty() {
             (&mut [][..], &mut [][..])
@@ -1730,6 +1737,27 @@ pub(crate) fn detect_short_turns_bits(
     now_below_cutoff: bool,
     need_gradual: bool,
 ) -> (bool, bool, bool) {
+    #[cfg(target_arch = "x86_64")]
+    if states.active_q.is_empty()
+        && let Some(avx2) = crate::simd::avx2()
+    {
+        let detect = if now_below_cutoff {
+            detection_avx2::detect_short_turns::<false>
+        } else {
+            detection_avx2::detect_short_turns::<true>
+        };
+        return detect(
+            avx2,
+            states,
+            rise,
+            fall,
+            older,
+            before,
+            now,
+            changed_mask,
+            need_gradual,
+        );
+    }
     if now_below_cutoff {
         detect_short_turns_bits_inner::<false>(
             states,
@@ -1764,7 +1792,7 @@ pub(crate) fn detect_short_turns_bits(
     clippy::needless_pass_by_value,
     reason = "specialized LIMITED/BELOW_CUTOFF short-turns bitset kernel with split continuation/reversal loops"
 )]
-fn detect_short_turns_bits_inner<const LIMITED: bool>(
+pub(super) fn detect_short_turns_bits_inner<const LIMITED: bool>(
     states: ExtremaSliceMut<'_>,
     rise: [&mut [u64]; 2],
     fall: [&mut [u64]; 2],
@@ -2762,6 +2790,37 @@ pub(crate) fn detect_turns_and_joint_bits(
         && bands[0].origins.is_none()
         && bands[1].origins.is_none()
         && org_joint_trace.is_none();
+    #[cfg(target_arch = "x86_64")]
+    if sdr_fast
+        && bands[0].extrema.active_q.is_empty()
+        && bands[1].extrema.active_q.is_empty()
+        && let Some(avx2) = crate::simd::avx2()
+        && let Some(gradual) = out_lgrad
+    {
+        return detection_avx2::detect_turns_and_joint(
+            avx2,
+            bands,
+            split,
+            first,
+            detection_avx2::TileLight {
+                now,
+                before,
+                older: joint_older,
+            },
+            changed_mask,
+            detection_avx2::TurnMasks {
+                gradual,
+                joint: [out_jall_rise, out_jall_fall],
+                joint_cut: [out_jcut_rise, out_jcut_fall],
+                trace: [out_trace_rise, out_trace_fall],
+                strong_turns: strong_turns_out,
+                strong_joint: strong_joint_out,
+            },
+            org_joint_all,
+            [sdr_turns, sdr_joint],
+            now_below_cutoff,
+        );
+    }
     match (now_below_cutoff, sdr_fast) {
         (true, true) => detect_turns_and_joint_bits_inner::<true, true>(
             bands,
@@ -2869,7 +2928,7 @@ pub(crate) fn detect_turns_and_joint_bits(
     clippy::similar_names,
     reason = "block-structured fused detector keeps all bitset accumulators and counters in registers"
 )]
-fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: bool>(
+pub(super) fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: bool>(
     mut bands: [TurningBandBits<'_>; 2],
     split: &mut [u64],
     first: bool,

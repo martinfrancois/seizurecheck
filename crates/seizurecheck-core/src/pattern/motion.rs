@@ -5,6 +5,8 @@
 //! `docs/adr/0100-pattern-motion-classes-from-polarity-flips.md` the decision. The shares and
 //! the window are seizurecheck's own: no source gives a speed or a measure of smoothness.
 
+#[cfg(target_arch = "x86_64")]
+mod count;
 mod support;
 
 use std::collections::VecDeque;
@@ -370,6 +372,7 @@ impl Default for SpareTracks {
 ///
 /// The way is the top bit of the step's frame, so that a track costs 8 bytes per pixel, not 12:
 /// the analysis ends before frame 2^30 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     level: u32,
@@ -590,12 +593,20 @@ fn pulse_weight(map: MapPixel) -> u32 {
 /// pattern pixels and what they saw and read.
 type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
 
+#[cfg(target_arch = "x86_64")]
+use count::Lines;
+
+/// What only the form for AVX2 keeps.
+#[cfg(not(target_arch = "x86_64"))]
+#[derive(Default)]
+struct Lines {}
+
 /// Per-band summary returned by [`count_band`].
 #[expect(
     clippy::struct_excessive_bools,
     reason = "five independent per-band boolean flags aggregated once per frame"
 )]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct CountBandFlags {
     has_data: bool,
     any_unsettled: bool,
@@ -611,13 +622,13 @@ struct CountBandFlags {
     clippy::too_many_lines,
     reason = "frame planes, band slices, tiles, frame numbers, worker levels and reusable band tallies"
 )]
-fn count_band(
+fn count_band<'a>(
     planes: Planes<'_>,
     band: usize,
     first_row: usize,
     now_bands: Option<[u64; 2]>,
-    role_hints: Option<(&[TileRole], Option<&[TileRole]>)>,
-    spare_roles: Option<&[TileRole]>,
+    role_hints: Option<(&'a [TileRole], Option<&'a [TileRole]>)>,
+    spare_roles: Option<&'a [TileRole]>,
     has_pushed: bool,
     skip_window_counters: bool,
     (pending_dirty, tracks_dirty): (bool, bool),
@@ -626,8 +637,9 @@ fn count_band(
     tile_of: &TileOf,
     (number, oldest): (u32, u32),
     peer_watch: Option<(u32, CriticalDifference)>,
-    levels: &mut Levels,
+    (levels, lines): (&mut Levels, &mut Lines),
     of_band: &mut OfBand,
+    may_use_avx2: bool,
 ) -> CountBandFlags {
     let Planes {
         before,
@@ -687,32 +699,79 @@ fn count_band(
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    let blocks = before
+        .filter(|_| may_use_avx2)
+        .zip(crate::simd::avx2())
+        .map(|(before, avx2)| {
+            let frame = count::Frame::new(planes, before, carried, number, oldest, peer_watch);
+            (avx2, frame)
+        });
+    #[cfg(target_arch = "x86_64")]
+    if blocks.is_some() {
+        lines.reset(width);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (may_use_avx2, lines);
     let rows_of = pending
         .chunks_exact_mut(width)
         .zip(tracks.chunks_exact_mut(width));
     for (row, (pending_row, tracks_row)) in (first_row..).zip(rows_of) {
         let row_base = row * width;
         let row_tile = tile_of.row[row];
-        if let Some((now_roles, before_roles)) = use_roles {
-            let row_roles = &now_roles[row_tile..row_tile + tile_cols];
-            let spare_row_roles = spare_roles
-                .filter(|sr| sr.len() == tiles.count())
-                .map(|sr| &sr[row_tile..row_tile + tile_cols]);
-            if !row_roles.iter().any(|&r| r != TileRole::Dropped) {
-                if pending_dirty {
-                    pending_row.fill([0; 2]);
-                }
-                if tracks_dirty
-                    && spare_row_roles.is_none_or(|sr| sr.iter().any(|&r| r != TileRole::Dropped))
-                {
-                    tracks_row.fill(Track::default());
-                }
-                levels.skip_row(row);
-                continue;
+        let of_row = |roles: Option<&'a [TileRole]>| {
+            roles
+                .filter(|roles| roles.len() == tiles.count())
+                .map(|roles| &roles[row_tile..][..tile_cols])
+        };
+        let row_roles = of_row(use_roles.map(|(now, _)| now));
+        let before_row_roles =
+            of_row(use_roles.and_then(|(_, before)| before.filter(|_| has_pushed)));
+        let spare_row_roles = of_row(spare_roles);
+        if row_roles.is_some_and(|roles| roles.iter().all(|&role| role == TileRole::Dropped)) {
+            if pending_dirty {
+                pending_row.fill([0; 2]);
             }
-            let before_row_roles = before_roles
-                .filter(|br| has_pushed && br.len() == tiles.count())
-                .map(|br| &br[row_tile..row_tile + tile_cols]);
+            if tracks_dirty
+                && spare_row_roles.is_none_or(|sr| sr.iter().any(|&r| r != TileRole::Dropped))
+            {
+                tracks_row.fill(Track::default());
+            }
+            levels.skip_row(row);
+            continue;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if let Some((avx2, frame)) = &blocks {
+            let here = count::Row {
+                at: row,
+                tiles: row_tile,
+                side: tile_side,
+                roles: row_roles,
+                roles_before: before_row_roles,
+                roles_spare: spare_row_roles,
+                pending_dirty,
+                tracks_dirty,
+            };
+            let tallies = count::Tallies {
+                counters: (!skip_window_counters).then_some(&mut *counters),
+                present: &mut *present,
+                seen: &mut *seen,
+            };
+            let found = count::row(
+                *avx2,
+                frame,
+                here,
+                pending_row,
+                tracks_row,
+                (levels, lines),
+                tallies,
+            );
+            any_unsettled |= found.any_unsettled;
+            has_unknown |= found.has_unknown;
+            follow_diverged |= found.peer_diverge;
+            continue;
+        }
+        if let Some(row_roles) = row_roles {
             levels.begin_row(row);
             for (tx, &role) in row_roles.iter().enumerate() {
                 let x0 = tx * tile_side;
@@ -2036,8 +2095,11 @@ impl MotionWindow {
                     }
                     let band_flags = bands.run_scratch(
                         jobs,
-                        || Levels::new(planes.width, height, 0, planes.critical),
-                        |levels, (band, pd, td, ((pending, tracks), of_band))| {
+                        || {
+                            let levels = Levels::new(planes.width, height, 0, planes.critical);
+                            (levels, Lines::default())
+                        },
+                        |(levels, lines), (band, pd, td, ((pending, tracks), of_band))| {
                             (
                                 band,
                                 count_band(
@@ -2055,8 +2117,9 @@ impl MotionWindow {
                                     tile_of,
                                     (number, oldest),
                                     peer_watch,
-                                    levels,
+                                    (levels, lines),
                                     of_band,
+                                    true,
                                 ),
                             )
                         },
