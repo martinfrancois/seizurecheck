@@ -27,6 +27,7 @@ mod fine_strip;
 pub(crate) mod history;
 pub(crate) mod in_view;
 pub(crate) mod map;
+pub(crate) mod marked;
 pub(crate) mod moving;
 pub(crate) mod moving_count;
 pub(crate) mod red;

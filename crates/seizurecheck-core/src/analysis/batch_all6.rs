@@ -223,6 +223,7 @@ use crate::flash::detection::{
 };
 use crate::flash::extended::BoundsNeeded;
 use crate::flash::map::{Grid, RunStarts, Started, Tally, Waiting};
+use crate::flash::marked::marked_blocks;
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -4480,15 +4481,10 @@ fn run_all6_p1_parts(
                             if has_nz64 {
                                 for di in 0..7 {
                                     if det_any[di] {
-                                        let mut nz = 0_u64;
-                                        let r = &scratch.tr_rise[di][..t_blocks];
-                                        let fl = &scratch.tr_fall[di][..t_blocks];
-                                        for blk in 0..t_blocks {
-                                            if (r[blk] | fl[blk]) != 0 {
-                                                nz |= 1_u64 << blk;
-                                            }
-                                        }
-                                        det_nz_blocks[di] = nz;
+                                        det_nz_blocks[di] = marked_blocks(
+                                            &scratch.tr_rise[di][..t_blocks],
+                                            &scratch.tr_fall[di][..t_blocks],
+                                        );
                                     }
                                 }
                             }
