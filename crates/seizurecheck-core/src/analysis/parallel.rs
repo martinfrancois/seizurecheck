@@ -676,7 +676,7 @@ impl ParallelAnalyzer {
         let [analyzer] = &mut self.analyzers[..] else {
             panic!("one analysis");
         };
-        let pool = analyzer.async_pattern.as_ref();
+        let pool = analyzer.async_pattern.as_mut();
         let pool = pool.expect("pattern scans on other threads");
         pool.draw_readings(seed);
     }

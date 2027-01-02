@@ -1187,11 +1187,8 @@ pub(super) fn note_restart_parts(
             for (stage, _, snap) in active {
                 let critical = stage.key.critical_difference;
                 if critical.has_possible_edge(snap.range.0, snap.range.1) {
-                    let id = snap.luminance.arc_id();
-                    if !planes
-                        .iter()
-                        .any(|(p, c)| p.arc_id() == id && *c == critical)
-                    {
+                    let id = snap.luminance.id();
+                    if !planes.iter().any(|(p, c)| p.id() == id && *c == critical) {
                         planes.push((snap.luminance.clone(), critical));
                     }
                 }

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::bands::Bands;
 use crate::pattern::scan;
-use crate::pattern::scan_q::{BoundPlane, PlaneView};
+use crate::pattern::scan_q::{BoundPlane, PlaneId, PlaneView};
 
 /// The number of earlier pictures kept for an exact presence check. An interval containing
 /// more pictures goes through the detailed detector when its mapped area reaches a limit.
@@ -192,6 +192,8 @@ pub(crate) struct PreScanScratch {
     raster: Vec<[u16; 4]>,
     touched: Vec<usize>,
     fine_mask: Vec<u64>,
+    /// The 16-bit form of a plane of which only the frame was kept ([`BoundPlane::view_in`]).
+    short: Vec<i16>,
 }
 
 impl PreScanScratch {
@@ -216,6 +218,7 @@ impl PreScanScratch {
             self.dot_rows = Vec::new();
         }
         self.exact_u32 = Vec::new();
+        self.short = Vec::new();
         self.chains = None;
         self.samples = Vec::new();
         self.map = Vec::new();
@@ -617,8 +620,9 @@ pub(crate) fn pre_scan_bound_single(
         raster,
         touched,
         fine_mask,
+        short,
     } = scratch;
-    let lum_view = luminance.as_view();
+    let lum_view = luminance.view_in(short);
     let projection = Projection::find_view(lum_view, width, band, Some(block_ranges));
     let plane: PlaneView<'_> = match projection {
         None => lum_view,
@@ -808,9 +812,10 @@ pub(crate) fn exact_dropped_for_stage(
         edge_cache,
         compact,
         fine_mask,
+        short,
         ..
     } = scratch;
-    let lum_view = luminance.as_view();
+    let lum_view = luminance.view_in(short);
     let projection = Projection::find_view(lum_view, width, band, Some(block_ranges));
     let plane: PlaneView<'_> = match projection {
         None => lum_view,
@@ -1088,8 +1093,9 @@ pub(crate) fn pre_scan_bound_pair(
         raster,
         touched,
         fine_mask,
+        short,
     } = scratch;
-    let lum_view = luminance.as_view();
+    let lum_view = luminance.view_in(short);
     let projection = Projection::find_view(lum_view, width, band, Some(block_ranges));
     let plane: PlaneView<'_> = match projection {
         None => lum_view,
@@ -1594,7 +1600,7 @@ pub(crate) fn pre_scan_bound_pair(
     (res_a, res_b, clean_a, clean_b)
 }
 
-type LastScannedPresence = ((usize, bool), Arc<Vec<u32>>);
+type LastScannedPresence = (PlaneId, Arc<Vec<u32>>);
 
 impl PatternDetector {
     /// Attaches the shared map buffer pool so replaced full maps during bound application are
@@ -1912,7 +1918,7 @@ impl PatternDetector {
                 if cross_checked
                     && needs_cross_check
                     && plateau::possible_cross_active_view(
-                        luminance.as_view(),
+                        luminance.view_in(&mut Vec::new()),
                         self.width,
                         self.key.critical_difference,
                         bands,
@@ -2076,7 +2082,7 @@ impl PatternDetector {
                     if mature > 0 && !cross_checked {
                         let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
                         if plateau::possible_cross_active_view(
-                            luminance.as_view(),
+                            luminance.view_in(&mut Vec::new()),
                             self.width,
                             self.key.critical_difference,
                             bands,
@@ -2446,7 +2452,7 @@ impl PatternDetector {
                 if mature > 0 && !cross_checked {
                     let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
                     if plateau::possible_cross_active_view(
-                        luminance.as_view(),
+                        luminance.view_in(&mut Vec::new()),
                         self.width,
                         self.key.critical_difference,
                         bands,
@@ -2567,8 +2573,8 @@ impl PatternDetector {
         recycled: &mut Vec<BoundPlane>,
         exceeds: &(impl Fn(u64) -> bool + Sync),
     ) -> Option<u64> {
-        type ScannedPresence = ((usize, bool), Option<Arc<Vec<u32>>>);
-        type PendingScan = ((usize, bool), BoundPlane, Option<Arc<Vec<(u32, u32)>>>);
+        type ScannedPresence = (PlaneId, Option<Arc<Vec<u32>>>);
+        type PendingScan = (PlaneId, BoundPlane, Option<Arc<Vec<(u32, u32)>>>);
         let span = self.key.time_on_screen;
         let cutoff = timeline.newest_before(end, span);
         if cutoff == 0 {
@@ -2640,7 +2646,7 @@ impl PatternDetector {
                     if let RecentData::Luminance(plane, block_ranges) =
                         &recent.0[(past - start) as usize].data
                     {
-                        let id = plane.arc_id();
+                        let id = plane.id();
                         if !to_scan.iter().any(|&(p, _, _)| p == id) {
                             to_scan.push((id, plane.clone(), block_ranges.clone()));
                         }
@@ -2652,7 +2658,7 @@ impl PatternDetector {
                 let scan_one = |scratch: &mut PreScanScratch,
                                 (id, plane, block_ranges): PendingScan|
                  -> ScannedPresence {
-                    let view = plane.as_view();
+                    let view = plane.view_in(&mut scratch.short);
                     let blocks = block_ranges
                         .as_deref()
                         .map(Vec::as_slice)
@@ -2779,7 +2785,7 @@ impl PatternDetector {
                 for past in range {
                     let frame = &mut recent.0[(past - start) as usize];
                     if let RecentData::Luminance(plane, _) = &frame.data {
-                        let id = plane.arc_id();
+                        let id = plane.id();
                         if let Some((_, Some(bits))) = scanned.iter().find(|&&(p, _)| p == id) {
                             let new_data = if bits.is_empty() {
                                 RecentData::Empty
@@ -2839,7 +2845,7 @@ impl PatternDetector {
                     RecentData::Empty => None,
                     RecentData::Presence(bits) => Some(Arc::clone(bits)),
                     RecentData::Luminance(plane, _) => {
-                        let id = plane.arc_id();
+                        let id = plane.id();
                         let bits = if let Some((prev_id, prev_bits)) = &last_scanned
                             && *prev_id == id
                         {

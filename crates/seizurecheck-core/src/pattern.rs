@@ -27,6 +27,8 @@ mod timeline;
 pub(crate) use band::Band;
 pub use band::holds_every_coarse_stripe;
 pub(crate) use detector::plateau::{clears_plateau, clears_plateau_slice};
+#[cfg(test)]
+pub(crate) use detector::witness_frame;
 pub(crate) use detector::{
     DetectorKey, MapBufferPool, OwnedMeasured, PatternDetector, PhaseState, PreScanScratch,
     PreScanned, ReplayBatchWorkerScratch, ReplayScratch, SharedPeer, WitnessStageSpec,
@@ -43,7 +45,7 @@ pub(crate) use motion::WINDOW as MOTION_WINDOW;
 #[cfg(test)]
 pub(crate) use scan::CHAINS_IDLE_FRAMES;
 pub(crate) use scan::{GroupSkipMasks, ScanStep, StageCleanGroups, Staging, mark_bit_range};
-pub(crate) use scan_q::{BoundPlane, quantize_row};
+pub(crate) use scan_q::{BoundPlane, PlaneId, quantize_row, short_planes};
 pub(crate) use still::{GreyCodeBuf, GreyCodePlane, GreyCodePool, GreyCodes};
 pub(crate) use timeline::Timeline;
 

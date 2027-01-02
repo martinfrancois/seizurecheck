@@ -2984,7 +2984,6 @@ impl Analyzer {
                         false
                     };
                     let prefer_direct_compact = use_soa_bits && self.pattern_need_clean_checkpoint;
-                    let clean_release_mask = self.clean_release_mask();
                     if let Some(pool) = self.async_pattern.as_mut() {
                         pool.submit(PreScanJob {
                             number: pattern_number,
@@ -2998,7 +2997,6 @@ impl Analyzer {
                             needs_empty_proof,
                             allow_sampled,
                             prefer_direct_compact,
-                            clean_release_mask,
                         });
                     }
                 } else if let Some(q_arc) = lum_q_arcs.pop_front() {

@@ -6315,7 +6315,6 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
-                        let clean_release_mask = self.clean_release_mask();
                         batch_jobs.push(PreScanJob {
                             number: pattern_number,
                             timestamp: fp.timestamp,
@@ -6328,7 +6327,6 @@ impl Analyzer {
                             needs_empty_proof,
                             allow_sampled,
                             prefer_direct_compact,
-                            clean_release_mask,
                         });
                         early_pattern_submitted += 1;
                     }
@@ -11493,7 +11491,6 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
-                        let clean_release_mask = self.clean_release_mask();
                         if let Some(pool) = self.async_pattern.as_mut() {
                             pool.submit(PreScanJob {
                                 number: pattern_number,
@@ -11507,7 +11504,6 @@ impl Analyzer {
                                 needs_empty_proof,
                                 allow_sampled,
                                 prefer_direct_compact,
-                                clean_release_mask,
                             });
                         }
                     }
@@ -16397,7 +16393,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "exercises consecutive repeated vs clean All-6 batches with replay enabled under a 16-frame byte budget"
     )]
-    fn consecutive_repeated_batches_respect_deferred_luminance_byte_cap() {
+    fn frames_that_wait_to_be_applied_hold_no_planes_and_leave_room_for_the_next_batch() {
         use super::super::pattern_async::snapshots_luminance_bytes;
         use core::num::NonZeroUsize;
 
@@ -16501,19 +16497,14 @@ mod tests {
             (early2, deferred_bytes, in_flight_bytes, budget)
         };
 
-        // Consecutive repeated-frame batches retain quantized planes in `ready_pattern`, filling
-        // the 16-frame byte budget so batch 2 defers submission instead of doubling memory.
-        let (rep_early2, rep_deferred, rep_in_flight, budget) = run_case(true);
-        assert_eq!(rep_deferred, budget);
-        assert_eq!(rep_early2, 0);
-        assert_eq!(rep_in_flight, 0);
-
-        // Consecutive clean non-repeated batches downgrade `ready_pattern` to `OracleOnly` (0
-        // retained luminance bytes), so batch 2 still overlaps all 16 frames early.
-        let (clean_early2, clean_deferred, clean_in_flight, _) = run_case(false);
-        assert_eq!(clean_deferred, 0);
-        assert_eq!(clean_early2, 16);
-        assert_eq!(clean_in_flight, budget);
+        // A scanned frame has given its planes back, and so has a repeated frame, which has no scan.
+        // So the frames in `ready_pattern` take nothing of the budget, and the next batch starts early.
+        for repeated in [true, false] {
+            let (early2, deferred, in_flight, budget) = run_case(repeated);
+            assert_eq!(deferred, 0, "repeated: {repeated}");
+            assert_eq!(early2, 16, "repeated: {repeated}");
+            assert_eq!(in_flight, budget, "repeated: {repeated}");
+        }
     }
 
     /// A batch keeps the directions of the strong turns per band and tile, and a single frame reads

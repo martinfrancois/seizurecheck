@@ -34,7 +34,7 @@ use super::scan::{ChainLimits, Direction, SHORTEST_PERIOD_STEPS, within};
 use super::scan_fast::{FastEdge, FastLaneLimits};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::frame::Frame;
-use crate::photometry::Photometer;
+use crate::photometry::{DualPhotoTables, Photometer};
 
 /// Supplies exact `u32` luminance so [`resolve_d_eq_change_q`] can settle ties in place.
 /// Edge refinement, plateau checks and dot-lattice projection can also read samples
@@ -248,14 +248,77 @@ pub(crate) enum BoundPlane {
         width: usize,
         height: usize,
     },
-    /// Quantized plane whose `i16` buffer was returned early on a proven-clean frame while
-    /// keeping the exact `(Frame, Photometer)` oracle for deferred plateau certification.
+    /// The frame alone: one that waits far back in the queue, or one that was scanned. Who still
+    /// needs the 16-bit form makes it again ([`short_planes`], [`Self::view_in`]).
     OracleOnly {
         frame: Arc<Frame>,
         photometer: Arc<Photometer>,
         width: usize,
         height: usize,
     },
+}
+
+/// Tells planes apart that exist at the same time, by where they lie in memory. A frame without its
+/// plane keeps both of its addresses: mixed into one number, two frames under two photometers could
+/// give the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlaneId {
+    Exact(usize),
+    Quantized(usize),
+    OfFrame { frame: usize, photometer: usize },
+}
+
+/// The rows that are converted at once. Two rows share their chroma in the most common layout, and
+/// their colours stay in the nearest cache.
+const SHORT_FORM_ROWS: usize = 2;
+
+/// Writes the 16-bit forms of the luminance of a whole frame of 8 bits, row by row, with `write`,
+/// which gets the codes of some pixels and where they start.
+fn for_codes_of_rows(
+    frame: &Frame,
+    codes: &mut Vec<u8>,
+    mut write: impl FnMut(Range<usize>, [&[u8]; 3]),
+) {
+    let width = frame.width();
+    let most = SHORT_FORM_ROWS * width;
+    codes.resize(3 * most, 0);
+    let (red, rest) = codes.split_at_mut(most);
+    let (green, blue) = rest.split_at_mut(most);
+    for first_row in (0..frame.height()).step_by(SHORT_FORM_ROWS) {
+        let len = (frame.height() - first_row).min(SHORT_FORM_ROWS) * width;
+        let [red, green, blue] = [&mut red[..len], &mut green[..len], &mut blue[..len]];
+        crate::conversion::rgb_band_into_8_soa(frame, first_row, red, green, blue);
+        let start = first_row * width;
+        write(start..start + len, [red, green, blue]);
+    }
+}
+
+/// Writes the 16-bit forms of the luminance of a frame under two photometers at once, which takes
+/// little longer than under one. `codes` is a buffer for the colours of a few rows.
+pub(crate) fn short_planes(
+    frame: &Frame,
+    tables: &DualPhotoTables,
+    codes: &mut Vec<u8>,
+    [first, second]: [&mut Vec<i16>; 2],
+) {
+    let pixels = frame.width() * frame.height();
+    first.resize(pixels, 0);
+    second.resize(pixels, 0);
+    for_codes_of_rows(frame, codes, |at, rgb| {
+        tables.short_forms(rgb, [&mut first[at.clone()], &mut second[at]]);
+    });
+}
+
+/// Writes the 16-bit form of the luminance of a frame under one photometer.
+pub(crate) fn short_plane(frame: &Frame, photometer: &Photometer, short: &mut Vec<i16>) {
+    short.resize(frame.width() * frame.height(), 0);
+    let mut codes = Vec::new();
+    for_codes_of_rows(frame, &mut codes, |at, rgb| {
+        assert!(
+            photometer.short_forms(rgb, &mut short[at]),
+            "only a photometer of 8 bits hands over the frame alone"
+        );
+    });
 }
 
 impl BoundPlane {
@@ -269,16 +332,35 @@ impl BoundPlane {
     }
 
     #[inline]
-    pub(crate) fn arc_id(&self) -> (usize, bool) {
+    pub(crate) fn id(&self) -> PlaneId {
         match self {
-            Self::Exact(p) => (Arc::as_ptr(p) as usize, false),
-            Self::Quantized { q, .. } => (Arc::as_ptr(q) as usize, true),
+            Self::Exact(plane) => PlaneId::Exact(Arc::as_ptr(plane) as usize),
+            Self::Quantized { q, .. } => PlaneId::Quantized(Arc::as_ptr(q) as usize),
             Self::OracleOnly {
                 frame, photometer, ..
-            } => (
-                (Arc::as_ptr(frame) as usize) ^ (Arc::as_ptr(photometer) as usize),
-                false,
-            ),
+            } => PlaneId::OfFrame {
+                frame: Arc::as_ptr(frame) as usize,
+                photometer: Arc::as_ptr(photometer) as usize,
+            },
+        }
+    }
+
+    /// The same luminance without the 16-bit form, for a reader of the exact values.
+    pub(crate) fn exact_only(&self) -> Self {
+        match self {
+            Self::Quantized {
+                frame,
+                photometer,
+                width,
+                height,
+                ..
+            } => Self::OracleOnly {
+                frame: Arc::clone(frame),
+                photometer: Arc::clone(photometer),
+                width: *width,
+                height: *height,
+            },
+            Self::Exact(_) | Self::OracleOnly { .. } => self.clone(),
         }
     }
 
@@ -308,7 +390,7 @@ impl BoundPlane {
     }
 
     #[inline]
-    pub(crate) fn as_view(&self) -> PlaneView<'_> {
+    fn as_view(&self) -> PlaneView<'_> {
         match self {
             Self::Exact(p) => PlaneView::exact(p.as_slice()),
             Self::Quantized {
@@ -326,10 +408,25 @@ impl BoundPlane {
                 },
                 plane_q: Some(q.as_slice()),
             },
-            Self::OracleOnly { .. } => {
-                unreachable!("quantized buffer was returned early for a proven-clean frame")
-            }
+            Self::OracleOnly { .. } => unreachable!("a reader of the frame alone calls view_in"),
         }
+    }
+
+    /// The view that a scan reads. When this holds the frame alone, it makes the 16-bit form in
+    /// `short`.
+    #[inline]
+    pub(crate) fn view_in<'a>(&'a self, short: &'a mut Vec<i16>) -> PlaneView<'a> {
+        if let Self::OracleOnly {
+            frame, photometer, ..
+        } = self
+        {
+            short_plane(frame, photometer, short);
+            return PlaneView {
+                oracle: self.exact_oracle(),
+                plane_q: Some(short),
+            };
+        }
+        self.as_view()
     }
 
     #[inline]

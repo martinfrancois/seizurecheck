@@ -917,6 +917,24 @@ impl Photometer {
         }
     }
 
+    /// Writes the 16-bit forms of the luminance of a row of pixels, or returns `false` when this
+    /// photometer has no tables of 8 bits.
+    pub(crate) fn short_forms(&self, [r, g, b]: [&[u8]; 3], out: &mut [i16]) -> bool {
+        let Some([wr, wg, wb]) = self.weighted8.as_deref() else {
+            return false;
+        };
+        for (((&r, &g), &b), out) in r.iter().zip(g).zip(b).zip(out) {
+            let sum = wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)];
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
+            )]
+            let light = (sum >> FRACTION_BITS) as u32;
+            *out = to_q_u32(light);
+        }
+        true
+    }
+
     /// Whether this photometer supports the fast 8-bit own-primaries band path.
     pub(crate) fn has_fast_own_8(&self) -> bool {
         self.weighted8.is_some() && self.table.len() == 256
@@ -1203,6 +1221,98 @@ impl DualPhotoTables {
             has_red_175x_prefilter,
             short_form_fits,
         })
+    }
+}
+
+/// The 16-bit forms ([`to_q_u32`]) of the luminance of 8 pixels under two photometers, as
+/// [`short_form_8_plain`] returns them, with named vector instructions.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn short_form_8_wide(
+    [wr, wg, wb]: [&[DualWeight; 256]; 3],
+    [r8, g8, b8]: [&[u8; 8]; 3],
+    [a8, b8_out]: [&mut [i16; 8]; 2],
+) {
+    use bytemuck::cast;
+    use wide::{i16x8, i32x4, u32x4, u64x2};
+
+    // The shift leaves the limits of red in the upper half of each sum.
+    let sum = |k: usize| -> u32x4 {
+        let r = u64x2::from(wr[usize::from(r8[k])].0);
+        let g = u64x2::from(wg[usize::from(g8[k])].0);
+        let b = u64x2::from(wb[usize::from(b8[k])].0);
+        cast((r + g + b) >> (FRACTION_BITS + 8))
+    };
+    let lower_halves = |a: u32x4, b: u32x4| -> i32x4 {
+        let (a, b): (u64x2, u64x2) = (cast(a), cast(b));
+        cast(a.interleave_low(b))
+    };
+    let mut shifted = [[i32x4::ZERO; 2]; 2];
+    for four in 0..2 {
+        let k = four * 4;
+        let [s0, s1, s2, s3] = [sum(k), sum(k + 1), sum(k + 2), sum(k + 3)];
+        let a = lower_halves(s0.interleave_low(s1), s2.interleave_low(s3));
+        let b = lower_halves(s0.interleave_high(s1), s2.interleave_high(s3));
+        shifted[0][four] = a - i32x4::splat(32767);
+        shifted[1][four] = b - i32x4::splat(32767);
+    }
+    *a8 = i16x8::from_i32x8_saturate(cast(shifted[0])).to_array();
+    *b8_out = i16x8::from_i32x8_saturate(cast(shifted[1])).to_array();
+}
+
+/// The 16-bit forms ([`to_q_u32`]) of the luminance of up to 8 pixels under two photometers. Every
+/// luminance has to be below [`SHORT_FORM_BOUND`].
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::cast_possible_truncation,
+    reason = "the innermost loop; the cast drops the limits of red"
+)]
+fn short_form_8_plain(
+    [wr, wg, wb]: [&[DualWeight; 256]; 3],
+    [r, g, b]: [&[u8]; 3],
+    [a_out, b_out]: [&mut [i16]; 2],
+) {
+    for (((&r, &g), &b), (a_out, b_out)) in r
+        .iter()
+        .zip(g)
+        .zip(b)
+        .zip(a_out.iter_mut().zip(b_out.iter_mut()))
+    {
+        let r = wr[usize::from(r)].0;
+        let g = wg[usize::from(g)].0;
+        let b = wb[usize::from(b)].0;
+        *a_out = to_q_u32(((r[0] + g[0] + b[0]) >> FRACTION_BITS) as u32);
+        *b_out = to_q_u32(((r[1] + g[1] + b[1]) >> FRACTION_BITS) as u32);
+    }
+}
+
+impl DualPhotoTables {
+    /// Whether the 16-bit form holds the luminance of every pixel under both photometers.
+    pub(crate) const fn short_form_fits(&self) -> bool {
+        self.short_form_fits
+    }
+
+    /// Writes the 16-bit forms of the luminance of a row of pixels under both photometers: the
+    /// planes that the pattern check scans. Only for tables whose [`Self::short_form_fits`].
+    pub(crate) fn short_forms(&self, rgb: [&[u8]; 3], out: [&mut [i16]; 2]) {
+        let weights = [&self.wr, &self.wg, &self.wb];
+        let [r, g, b] = rgb;
+        let [a_out, b_out] = out;
+        let (r8, r) = r.as_chunks::<8>();
+        let (g8, g) = g.as_chunks::<8>();
+        let (b8, b) = b.as_chunks::<8>();
+        let (a_out8, a_out) = a_out.as_chunks_mut::<8>();
+        let (b_out8, b_out) = b_out.as_chunks_mut::<8>();
+        for (((r, g), b), (a_out, b_out)) in
+            r8.iter().zip(g8).zip(b8).zip(a_out8.iter_mut().zip(b_out8))
+        {
+            #[cfg(target_arch = "x86_64")]
+            short_form_8_wide(weights, [r, g, b], [a_out, b_out]);
+            #[cfg(not(target_arch = "x86_64"))]
+            short_form_8_plain(weights, [r, g, b], [a_out, b_out]);
+        }
+        short_form_8_plain(weights, [r, g, b], [a_out, b_out]);
     }
 }
 
@@ -3330,6 +3440,92 @@ mod tests {
                     hasher.update((value - offset).to_le_bytes());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn short_forms_are_those_of_the_luminance_of_each_pixel() {
+        let mut seed = 0x0739_u64;
+        let mut below = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        let depth = BitDepth::new(8).expect("8-bit depth");
+        for (model_a, model_b) in [
+            (PhotometricModel::Bt1886, PhotometricModel::OfcomTable),
+            (PhotometricModel::Srgb, PhotometricModel::Bt1886),
+        ] {
+            for range in [Range::Narrow, Range::Full] {
+                let a = Photometer::new(model_a, depth, range, Primaries::Bt709);
+                let b = Photometer::new(model_b, depth, range, Primaries::Bt709);
+                let tables = DualPhotoTables::new(&a, &b).expect("dual tables");
+                assert!(tables.short_form_fits());
+                for len in (0..40).chain([1919, 1920, 3840]) {
+                    let mut codes = || -> Vec<u8> {
+                        (0..len)
+                            .map(|_| match below(6) {
+                                0 => 0,
+                                1 => 255,
+                                _ => u8::try_from(below(256)).expect("a code of 8 bits"),
+                            })
+                            .collect()
+                    };
+                    let [red, green, blue] = [codes(), codes(), codes()];
+                    let rgb = [&red[..], &green[..], &blue[..]];
+                    let expected = |photometer: &Photometer| -> Vec<i16> {
+                        (0..len)
+                            .map(|i| to_q_u32(photometer.luminance_u8([red[i], green[i], blue[i]])))
+                            .collect()
+                    };
+                    let mut both = [vec![7_i16; len], vec![7_i16; len]];
+                    tables.short_forms(rgb, both.each_mut().map(Vec::as_mut_slice));
+                    assert_eq!(both, [expected(&a), expected(&b)], "{len} pixels");
+                    let mut one = vec![7_i16; len];
+                    assert!(b.short_forms(rgb, &mut one));
+                    assert_eq!(one, expected(&b), "{len} pixels");
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn named_instructions_shorten_8_pixels_like_the_plain_loop() {
+        let mut seed = 0x0740_u64;
+        let mut below = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        // Weights up to the highest sum that `short_form_fits` lets through, with any limit of red
+        // in the highest 8 bits of the weights of red.
+        let highest = (u64::from(SHORT_FORM_BOUND) << FRACTION_BITS) - 1;
+        for round in 0..20_000 {
+            let scale = [highest / 3, 1 << 36, 1 << 24, 1][round % 4];
+            let mut table = |limits: u64| -> [DualWeight; 256] {
+                core::array::from_fn(|_| {
+                    let mut value = || match below(8) {
+                        0 => 0,
+                        1 => scale,
+                        _ => ((below(1 << 31) << 31) | below(1 << 31)) % (scale + 1),
+                    };
+                    let values = [value(), value()];
+                    DualWeight(values.map(|value| value | ((below(256) * limits) << 56)))
+                })
+            };
+            let weights = [table(1), table(0), table(0)];
+            let weights = [&weights[0], &weights[1], &weights[2]];
+            let mut codes = || -> [u8; 8] {
+                core::array::from_fn(|_| u8::try_from(below(256)).expect("a code of 8 bits"))
+            };
+            let [r, g, b] = [codes(), codes(), codes()];
+            let (mut named, mut plain) = ([[7; 8]; 2], [[7; 8]; 2]);
+            short_form_8_wide(weights, [&r, &g, &b], named.each_mut());
+            short_form_8_plain(
+                weights,
+                [&r, &g, &b],
+                plain.each_mut().map(<[i16; 8]>::as_mut_slice),
+            );
+            assert_eq!(named, plain, "round {round}");
         }
     }
 

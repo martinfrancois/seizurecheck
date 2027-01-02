@@ -14,6 +14,10 @@ Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): 
 Narrowed by [ADR 0710](0710-the-replay-measures-two-frames-at-a-time.md): a replay batch holds 2 frames
 instead of 4.
 
+Narrowed by [ADR 0744](0744-a-frame-far-back-in-the-pattern-queue-waits-without-its-planes.md): a worker of the
+pattern check gives the 16-bit planes of every frame back after its scan, not only of a frame that holds no pattern,
+and a frame far back in the queue waits without them.
+
 Narrowed by [ADR 0711](0711-share-one-six-entry-map-buffer-pool-across-parallel-replay-workers.md):
 parallel replay workers share one 6-entry `MapBufferPool` without mid-batch trimming instead of
 keeping one 8-entry pool per worker.

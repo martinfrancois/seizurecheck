@@ -429,7 +429,7 @@ pub(super) struct PhotometryStage {
     pub(super) replay_grey_codes: Option<Arc<crate::pattern::GreyCodePlane>>,
     pub(super) luminance: History<u32>,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path,
-    /// shared with async pattern workers so proven-clean frames can return their planes early.
+    /// shared with async pattern workers so a worker can return the planes of a frame after its scan.
     pub(super) lum_q_spares: Arc<Mutex<Vec<Vec<i16>>>>,
     /// The per-16×16 block `(min, max)` luminance buffers of earlier frames in the All-6 SDR fast
     /// path, oldest first. A new frame takes the first of them that nobody reads any more.
@@ -581,8 +581,8 @@ impl PhotometryStage {
     }
 
     /// Maximum number of idle quantized `i16` luminance planes retained per photometry stage:
-    /// one full All-6 batch (`ALL6_MAX_BATCH_FRAMES`), since proven-clean frames return their
-    /// planes directly from async pattern workers instead of waiting for ordered apply.
+    /// one full All-6 batch (`ALL6_MAX_BATCH_FRAMES`), since the async pattern workers return the
+    /// planes of each frame after its scan instead of waiting for ordered apply.
     pub(super) const MAX_LUM_Q_SPARES: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES;
 
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.

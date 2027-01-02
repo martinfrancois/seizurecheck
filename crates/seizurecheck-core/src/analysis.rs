@@ -660,37 +660,20 @@ impl Analyzer {
             .iter()
             .map(|p| (Arc::clone(&p.lum_q_spares), p.luminance.pixels()))
             .collect();
+        let tables = match self.photometries.as_slice() {
+            [first, second] => {
+                crate::photometry::DualPhotoTables::new(&first.photometer, &second.photometer)
+                    .filter(crate::photometry::DualPhotoTables::short_form_fits)
+            }
+            _ => None,
+        };
         self.async_pattern = Some(AsyncPatternBounds::new(
             workers,
             self.frame.width,
             Arc::clone(&self.bands),
             lum_q_pools,
+            tables,
         ));
-    }
-
-    /// Bitmask of pattern stages with an active detector when early `lum_q` return is allowed
-    /// (at most 64 pattern stages so the mask fits in `u64`). Probe history and plateau checks
-    /// only read luminance through `materialize_u32` and `exact_oracle`, which `OracleOnly`
-    /// already supports.
-    pub(super) fn clean_release_mask(&self) -> Option<u64> {
-        #[cfg(test)]
-        if self
-            .async_pattern
-            .as_ref()
-            .is_some_and(|pool| pool.disable_clean_release)
-        {
-            return None;
-        }
-        if self.patterns.len() > u64::BITS as usize {
-            return None;
-        }
-        let mut mask = 0_u64;
-        for (i, stage) in self.patterns.iter().enumerate() {
-            if stage.detector.is_some() {
-                mask |= 1_u64 << i;
-            }
-        }
-        Some(mask)
     }
 
     /// Lets at most `frames` frames wait for their pattern bounds, and at least one.
@@ -1105,7 +1088,7 @@ fn prescanned_proven_presence_mask(
 
 #[derive(Clone, Copy, PartialEq)]
 struct ExactDroppedKey {
-    arc_id: (usize, bool),
+    plane: crate::pattern::PlaneId,
     critical: crate::rule_set::CriticalDifference,
     band: crate::pattern::Band,
     least_pairs: u8,
@@ -1358,7 +1341,7 @@ fn verify_and_update_sampled_dropped_with_bands(
                 stage_indices.push(s);
                 reqs.push(ExactDroppedReq {
                     key: ExactDroppedKey {
-                        arc_id: snap.luminance.arc_id(),
+                        plane: snap.luminance.id(),
                         critical: stage.key.critical_difference,
                         band: stage.band,
                         least_pairs: stage.key.least_pairs,
@@ -1437,7 +1420,7 @@ fn verify_and_update_sampled_dropped_with_bands(
                                 job_stages.push(s);
                                 reqs.push(ExactDroppedReq {
                                     key: ExactDroppedKey {
-                                        arc_id: lum.arc_id(),
+                                        plane: lum.id(),
                                         critical: stage.key.critical_difference,
                                         band: stage.band,
                                         least_pairs: stage.key.least_pairs,
@@ -1488,7 +1471,7 @@ fn verify_and_update_sampled_dropped_with_bands(
                                     job_meta.push((idx, s));
                                     reqs.push(ExactDroppedReq {
                                         key: ExactDroppedKey {
-                                            arc_id: lum.arc_id(),
+                                            plane: lum.id(),
                                             critical: stage.key.critical_difference,
                                             band: stage.band,
                                             least_pairs: stage.key.least_pairs,
@@ -1793,7 +1776,6 @@ impl Analyzer {
                 .map(|t| i128::from(t.pts));
             let restart = self.restart_after_newest();
             let needs_empty_proof = restart.is_some();
-            let clean_release_mask = self.clean_release_mask();
             if let Some(pool) = self.async_pattern.as_mut() {
                 pool.submit(PreScanJob {
                     number: pattern_number,
@@ -1807,7 +1789,6 @@ impl Analyzer {
                     needs_empty_proof,
                     allow_sampled: false,
                     prefer_direct_compact: false,
-                    clean_release_mask,
                 });
             }
             if need_detect {
@@ -6573,6 +6554,73 @@ mod tests {
             let found = whichever_scans_are_seen(rate, &stripes_with_grey_pixels(rate));
             assert!(found.contains("UncountedPattern"), "{rate} fps");
         }
+    }
+
+    /// A batch counts a plane once for all who ask for it. Frames without a plane are told apart by
+    /// where the frame and its photometer lie, and several of both often lie the same distance apart.
+    #[test]
+    fn a_batch_counts_every_frame_under_every_display() {
+        use super::{ExactDroppedKey, ExactDroppedReq, eval_exact_dropped_batch};
+        use crate::bands::Bands;
+        use crate::pattern::{Band, BoundPlane};
+        use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, Photometer, PhotometricModel};
+        use crate::rule_set::ITU_R_BT1702_3;
+        use std::sync::Arc;
+
+        let pictures = stripes_with_grey_pixels(24);
+        let format = *pictures[0].format();
+        let (width, height) = (pictures[0].width(), pictures[0].height());
+        // A grey picture and one with stripes in turn, and one display and another in turn.
+        let frames: Vec<Frame> = (0..16).map(|at| pictures[at % 2 * 16].clone()).collect();
+        let frames: Vec<_> = frames.into_iter().map(Arc::new).collect();
+        let displays = [PhotometricModel::Bt1886, PhotometricModel::OfcomTable];
+        let photometers: Vec<Photometer> = (0..16)
+            .map(|at| {
+                let colour = format.colour;
+                Photometer::new(
+                    displays[at % 2],
+                    format.bit_depth,
+                    colour.range,
+                    colour.primaries,
+                )
+            })
+            .collect();
+        let photometers: Vec<_> = photometers.into_iter().map(Arc::new).collect();
+        let planes: Vec<BoundPlane> = (0..256)
+            .map(|at| BoundPlane::OracleOnly {
+                frame: Arc::clone(&frames[at / 16]),
+                photometer: Arc::clone(&photometers[at % 16]),
+                width,
+                height,
+            })
+            .collect();
+        let range = (0, 200 * LUMINANCE_UNITS_PER_CD_M2);
+        let blocks = vec![range; width.div_ceil(16) * height.div_ceil(16)];
+        let rule = ITU_R_BT1702_3.pattern.expect("a pattern rule");
+        let requests: Vec<_> = planes
+            .iter()
+            .map(|luminance| ExactDroppedReq {
+                key: ExactDroppedKey {
+                    plane: luminance.id(),
+                    critical: ITU_R_BT1702_3.luminance_flash.critical_difference,
+                    band: Band::new(ViewingCondition::Default, format.width, format.height),
+                    least_pairs: rule.changing_pairs,
+                    checkerboards_exempt: rule.checkerboards_exempt,
+                },
+                luminance,
+                block_ranges: &blocks,
+                range,
+            })
+            .collect();
+        let bands = Bands::new(width);
+        let count = |requests: &[ExactDroppedReq<'_>]| {
+            let over = |pixels: u64| pixels > (width * height / 4) as u64;
+            eval_exact_dropped_batch(requests, width, &bands, None, &mut Vec::new(), &over)
+        };
+        let alone: Vec<_> = requests.chunks(1).flat_map(count).collect();
+        assert_eq!(alone[0].either, 0, "a grey picture");
+        assert!(alone[16].either > 0, "stripes with grey pixels");
+        assert_eq!(count(&requests), alone);
     }
 
     /// Two seconds of pictures that change at random points: patches of stripes and squares of any
