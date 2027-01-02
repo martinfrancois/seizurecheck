@@ -39,7 +39,9 @@ const CHECKERBOARD_SHARE: (u64, u64) = (1, 2);
 /// 1/16 pixel, or by at most this share of the longer one.
 const CHECKERBOARD_PERIOD_TOLERANCE: (u32, u32) = (1, 4);
 
-/// What the frame map holds for one pixel.
+/// What the frame map holds for one pixel. The order of the fields is fixed, so that the compiler
+/// turns [`Self::bits`] of neighbouring pixels into one load.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MapPixel {
     /// The largest pair count of any direction through the pixel when it is a pattern pixel,
@@ -151,6 +153,18 @@ impl MapPixel {
             flags: (self.flags & !DIRECTION_BITS) | direction,
             ..self
         }
+    }
+
+    /// The pixel's 8 bytes as they lie in memory on x86-64: from the lowest on the pairs, the flags, the
+    /// distances to the start and to the end, and the low bits of the period.
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    pub(super) fn bits(self) -> u64 {
+        u64::from(self.pairs)
+            | u64::from(self.flags) << 8
+            | u64::from(self.to_start) << 16
+            | u64::from(self.to_end) << 32
+            | u64::from(self.period_low) << 48
     }
 
     /// The width of the pixel's stripe in the primary direction, less one.

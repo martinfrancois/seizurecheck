@@ -270,6 +270,19 @@ impl Levels {
                 }
             }
         }
+        self.fresh_level_rows(luminance, here, column, row)
+    }
+
+    /// [`Self::stripe_level_rows`] from the samples of the stripe, whatever the pixel one sample back has.
+    fn fresh_level_rows(
+        &mut self,
+        luminance: &[u32],
+        here: MapPixel,
+        column: usize,
+        row: usize,
+    ) -> u32 {
+        let width = self.width;
+        let row_base = row * width;
         let ts = usize::from(here.to_start);
         let te = usize::from(here.to_end);
         if row >= self.height || column < ts || column + te >= width {
@@ -302,7 +315,7 @@ impl Levels {
         column: usize,
         row: usize,
     ) -> u32 {
-        let Self { width, height, .. } = *self;
+        let width = self.width;
         if here.pairs == 0 || here.to_start == OUT_OF_REACH || here.to_end == OUT_OF_REACH {
             return NO_LEVEL;
         }
@@ -330,6 +343,20 @@ impl Levels {
                 return level;
             }
         }
+        self.fresh_level_along(luminance, here, column, row)
+    }
+
+    /// [`Self::stripe_level`] of a stripe that isn't along a row, from its samples, whatever the pixel one
+    /// sample back has.
+    fn fresh_level_along(
+        &mut self,
+        luminance: &[u32],
+        here: MapPixel,
+        column: usize,
+        row: usize,
+    ) -> u32 {
+        let Self { width, height, .. } = *self;
+        let (across, down) = DIRECTIONS[here.primary()].along();
         // The ends of a frame map's stripe lie inside the frame, those of a test's map may not.
         let end = |steps: isize| {
             let at_column = column.checked_add_signed(across * steps)?;
@@ -352,6 +379,31 @@ impl Levels {
             .sum();
         let samples = usize::try_from(to - trim + 1).expect("a stripe's samples");
         mean_u32(sum, samples)
+    }
+}
+
+/// For a form that takes the pixels of a row in blocks. The level of a stripe depends on its ends alone, so
+/// it is the same whether a pixel takes it over from the pixel one sample back or not.
+#[cfg(target_arch = "x86_64")]
+impl Levels {
+    /// The first row of the band.
+    pub(crate) const fn first_row(&self) -> usize {
+        self.first_row
+    }
+
+    /// The level of the stripe of the pattern pixel `here`, from its samples. Both ends must be in reach.
+    pub(crate) fn of_ends(
+        &mut self,
+        luminance: &[u32],
+        here: MapPixel,
+        column: usize,
+        row: usize,
+    ) -> u32 {
+        if here.primary() == 0 {
+            self.fresh_level_rows(luminance, here, column, row)
+        } else {
+            self.fresh_level_along(luminance, here, column, row)
+        }
     }
 }
 
