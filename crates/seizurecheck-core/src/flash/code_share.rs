@@ -11,6 +11,9 @@
 //! go through every colour with the tables of both ranges. The reasons are in
 //! `docs/adr/0690-a-rising-red-share-is-told-from-the-code-values.md`.
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+
 use super::detection::pack_flags_64;
 use crate::photometry::CodeSteps;
 
@@ -33,8 +36,24 @@ impl CodeSteps {
 
     /// The pixels of a block whose red share is not surely above the one stored in `steps`, and
     /// whether every pixel of the block has some red light. Ignores bits 14 and 15 of a step.
-    #[inline(never)]
+    #[inline]
     pub(crate) fn not_surely_above_64(
+        &self,
+        r: &[u8; 64],
+        g: &[u8; 64],
+        b: &[u8; 64],
+        steps: &[u16; 64],
+    ) -> (u64, bool) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = crate::simd::avx2() {
+            return avx2::not_surely_above_64(avx2, self.black, r, g, b, steps);
+        }
+        self.not_surely_above_64_plain(r, g, b, steps)
+    }
+
+    /// The form of [`Self::not_surely_above_64`] that runs on every processor.
+    #[inline(never)]
+    fn not_surely_above_64_plain(
         &self,
         r: &[u8; 64],
         g: &[u8; 64],
@@ -222,6 +241,54 @@ mod tests {
                 assert_eq!(open >> k & 1 == 0, passes, "pixel {k}");
             }
             assert_eq!(all_red, r.iter().all(|&red| red > steps.black));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_form_for_avx2_tells_a_block_as_the_plain_loop_does() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let photometer = photometer(Range::Narrow);
+        let mut steps = photometer.code_steps().expect("BT.1886 has steps").clone();
+        let mut state = 0x0739_0690_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()
+        };
+        for round in 0..6_000 {
+            steps.black = [16, 0, 255, 1, 254][round % 5];
+            let mut planes = [[0_u8; 64]; 3];
+            let mut stored = [0_u16; 64];
+            for k in 0..64 {
+                let random = next();
+                for (plane, &byte) in planes.iter_mut().zip(&random) {
+                    // Every third round holds the ends of the range and the codes beside black.
+                    plane[k] = match (round % 3, byte % 4) {
+                        (0, 0) => 0,
+                        (0, 1) => 255,
+                        (0, 2) => steps.black,
+                        (0, _) => steps.black.saturating_add(1),
+                        _ => byte,
+                    };
+                }
+                stored[k] = match random[5] % 8 {
+                    0 => 0,
+                    1 => 0x3FFF,
+                    2 => u16::MAX,
+                    3 => 0xC000,
+                    _ => u16::from_le_bytes([random[3], random[4]]),
+                };
+            }
+            let [r, g, b] = &planes;
+            assert_eq!(
+                avx2::not_surely_above_64(avx2, steps.black, r, g, b, &stored),
+                steps.not_surely_above_64_plain(r, g, b, &stored),
+                "round {round}"
+            );
         }
     }
 }
