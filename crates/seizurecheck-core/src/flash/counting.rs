@@ -13670,11 +13670,9 @@ fn record_bs_tile_inner<const WRITE_NS_PN: bool, const TRACK_TILE: bool>(
         let old_slot = (old_wf as usize) & super::counting_bs::BS_RING_MASK;
         let has_old_slot = single_exp && bs.slot_frame[old_slot] == old_wf;
         // The form for four blocks at once takes the words of each chunk of blocks as slices, so it
-        // needs words for every block. A counter with a histogram of tiles keeps the loops over
-        // single blocks.
+        // needs words for every block.
         #[cfg(target_arch = "x86_64")]
-        let four_at_once = if !TRACK_TILE
-            && rise.len() >= n
+        let four_at_once = if rise.len() >= n
             && fall.len() >= n
             && (!WRITE_NS_PN || (out_ns.len() >= n && out_pn.len() >= n))
         {
