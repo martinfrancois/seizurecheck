@@ -37,6 +37,14 @@ Checkerboards SHALL NOT count; the motion requirement below says which patterns 
 - **THEN** each rule set passes with the warning for an uncounted pattern, and still lines one
   pixel wide at 45 degrees, light on every fourth diagonal, fail on the same frames
 
+#### Scenario: Two levels just under the critical difference
+
+- **WHEN** the darkest and the brightest pixel of a row, a column or a diagonal lie 19.999 cd/m2
+  apart under ITU-R BT.1702-3, the darker one below 160 cd/m2, where the critical difference is
+  20 cd/m2, and a pixel with a level between the two follows
+- **THEN** there is no stripe edge among these pixels, and the area of a pattern is the one that the
+  exact luminance of every pixel gives
+
 ### Requirement: A stripe that the side of a pattern cuts joins its chain
 
 A chain SHALL take, at each end, one stripe that the side of a pattern cuts to any width no wider

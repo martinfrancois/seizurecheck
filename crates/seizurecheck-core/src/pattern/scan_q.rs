@@ -4783,6 +4783,9 @@ pub(super) fn rescan_line_exact_u32(
 /// Resolves a crossing tie (`nh_q - nl_q == change_q`) in place using exact luminance.
 /// - `rising == true`: checks whether any prior pixel in `[at - steps_back .. at)` is `<= cur - change`.
 /// - `rising == false`: checks whether any prior pixel in `[at - steps_back .. at)` is `>= cur + change`.
+///
+/// The answer is right for any `cur`. Before the first edge of a line, callers ask for samples that
+/// lie between its extremes too, so the lowest bits of `cur` alone prove nothing.
 #[cold]
 #[inline(never)]
 fn resolve_d_eq_change_q(
@@ -4795,9 +4798,6 @@ fn resolve_d_eq_change_q(
 ) -> bool {
     let cur_u = view.oracle.get(plane_cur);
     if rising {
-        if (cur_u & 255) == 255 {
-            return true;
-        }
         let Some(thresh) = cur_u.checked_sub(change_u32) else {
             return false;
         };
@@ -4821,9 +4821,6 @@ fn resolve_d_eq_change_q(
         }
         false
     } else {
-        if cur_u.trailing_zeros() >= 8 {
-            return true;
-        }
         let thresh = cur_u.saturating_add(change_u32);
         let mut idx = plane_cur;
         if let Some(pq) = view.plane_q {
@@ -10073,6 +10070,186 @@ mod tests {
                 })
                 .collect();
             check_row(&row, Some(&extra), &format!("fuzz_{case}_w{width}"));
+        }
+    }
+
+    /// Levels near two that lie the change of 20 cd/m2 apart. Two pairs of them look alike in 16
+    /// bits, and only the exact luminance tells which one reaches the change.
+    const LEVELS_A_CHANGE_APART: [u32; 6] = {
+        const CD: u32 = LUMINANCE_UNITS_PER_CD_M2;
+        [
+            100 * CD,
+            100 * CD + 255,
+            110 * CD,
+            120 * CD,
+            120 * CD + 255,
+            150 * CD,
+        ]
+    };
+
+    /// The lowest and the highest sample of this line lie the change apart in 16 bits, but not in
+    /// the exact luminance. So no sample is an edge, also none between the two, whether the line is
+    /// read alone as a row or next to seven others as a column.
+    #[test]
+    fn a_line_that_just_misses_the_change_has_no_edge() {
+        const SIDE: usize = 64;
+        const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let (low, between, high) = (0x9E_FF80, 0xA3_0000, 0xB2_FF10);
+        assert_eq!(to_q(high) - to_q(low), 5120);
+        assert!(high - low < CHANGE);
+        let sample = |at: usize| [low, low, high].get(at).copied().unwrap_or(between);
+        let limits = FastLaneLimits::new(CHANGE, u32::MAX >> 1, u32::MAX >> 1);
+        let limits = FastLaneLimitsQ::try_new(limits, SIDE, SIDE, true).expect("SDR limits");
+        let groups = [true; (2 * SIDE).div_ceil(BAND_ROWS)];
+        for along_rows in [true, false] {
+            let plane: Vec<u32> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    sample(if along_rows {
+                        pixel % SIDE
+                    } else {
+                        pixel / SIDE
+                    })
+                })
+                .collect();
+            let (stride, direction) = if along_rows {
+                (1, Direction::Rows)
+            } else {
+                (SIDE, Direction::Columns)
+            };
+            let mut exact = Vec::new();
+            let (change, dark) = (CHANGE.cast_signed(), i32::MAX);
+            rescan_line_exact_u32(&plane, 0, stride, SIDE, change, dark, &mut exact);
+            assert_eq!(exact.len(), 1, "the exact scan");
+
+            let mut levels = vec![0; plane.len()];
+            quantize_row(&plane, &mut levels);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: Some(&levels),
+            };
+            let mut lists = FastRowMajorQ::default();
+            scan_all4_q::<FullPass>(
+                false,
+                view,
+                SIDE,
+                SIDE,
+                limits,
+                None,
+                0,
+                true,
+                true,
+                false,
+                false,
+                &groups[..4],
+                &groups[..4],
+                &groups,
+                &groups,
+                false,
+                &mut lists,
+            );
+            for slot in 0..SIDE {
+                let (lane, ..) = lists.lane_and_bounds(direction, slot);
+                assert_eq!(lane.edges.len(), 1, "{direction:?} {slot}");
+            }
+        }
+    }
+
+    /// Every direction finds the edges of the exact luminance, whether it reads eight lines at a
+    /// time or one. Before the first edge, a sample between the extremes so far is no edge.
+    #[test]
+    fn levels_a_change_apart_give_the_exact_edges_in_every_direction() {
+        let (width, height) = (67_usize, 51_usize);
+        let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let dark = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let limits = FastLaneLimits::new(change, dark, dark);
+        let limits = FastLaneLimitsQ::try_new(limits, width, height, true).expect("SDR limits");
+        let groups = [height, width, width + height - 1, width + height - 1]
+            .map(|lines| vec![true; lines.div_ceil(BAND_ROWS)]);
+        let mut random = 0x2545_F491_u32;
+        let mut exact = Vec::new();
+        for picture in 0..60 {
+            let plane: Vec<u32> = (0..width * height)
+                .map(|_| {
+                    random ^= random << 13;
+                    random ^= random >> 17;
+                    random ^= random << 5;
+                    LEVELS_A_CHANGE_APART[(random >> 8) as usize % 6]
+                })
+                .collect();
+            let mut levels = vec![0; plane.len()];
+            quantize_row(&plane, &mut levels);
+            for plane_q in [Some(levels.as_slice()), None] {
+                let view = PlaneView {
+                    oracle: ExactLuminance::Plane(&plane),
+                    plane_q,
+                };
+                let mut lists = FastRowMajorQ::default();
+                scan_all4_q::<FullPass>(
+                    false, view, width, height, limits, None, 0, true, true, true, true,
+                    &groups[0], &groups[1], &groups[2], &groups[3], false, &mut lists,
+                );
+                let rows = (0..height).map(|y| (Direction::Rows, y, y * width, 1, width));
+                let columns = (0..width).map(|x| (Direction::Columns, x, x, width, height));
+                let right = (0..width + height - 1).map(|slot| {
+                    let (x, y) = (
+                        (slot + 1).saturating_sub(height),
+                        (height - 1).saturating_sub(slot),
+                    );
+                    let length = (width - x).min(height - y);
+                    (Direction::DownRight, slot, y * width + x, width + 1, length)
+                });
+                let left = (0..width + height - 1).map(|slot| {
+                    let x = slot.min(width - 1);
+                    let length = (x + 1).min(height - (slot - x));
+                    (
+                        Direction::DownLeft,
+                        slot,
+                        (slot - x) * width + x,
+                        width - 1,
+                        length,
+                    )
+                });
+                for (direction, slot, base, stride, length) in
+                    rows.chain(columns).chain(right).chain(left)
+                {
+                    let (lane, ..) = lists.lane_and_bounds(direction, slot);
+                    assert!(!lane.ambig, "a line that is read exactly");
+                    let (change, dark) = (change.cast_signed(), dark.cast_signed());
+                    rescan_line_exact_u32(&plane, base, stride, length, change, dark, &mut exact);
+                    let found: Vec<_> = lane.edges.iter().map(|e| (e.at(), e.rising())).collect();
+                    let exact: Vec<_> = exact.iter().map(|e| (e.at(), e.rising())).collect();
+                    let label = format!("picture {picture}, {direction:?} {slot}");
+                    assert_eq!(found[1..], exact[1..], "{label}");
+                }
+            }
+        }
+    }
+
+    /// A tie is decided by the exact luminance of the samples before, whatever the difference of
+    /// the 16-bit levels.
+    #[test]
+    fn a_tie_is_decided_by_the_exact_luminance() {
+        const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        for &now in &LEVELS_A_CHANGE_APART {
+            for &first in &LEVELS_A_CHANGE_APART {
+                for &second in &LEVELS_A_CHANGE_APART {
+                    let plane = [first, second, now];
+                    let mut levels = [0; 3];
+                    quantize_row(&plane, &mut levels);
+                    for plane_q in [Some(levels.as_slice()), None] {
+                        let view = PlaneView {
+                            oracle: ExactLuminance::Plane(&plane),
+                            plane_q,
+                        };
+                        let resolve = |rising| resolve_d_eq_change_q(view, 2, 1, 2, rising, CHANGE);
+                        let before = [first, second];
+                        let rises = before.iter().any(|&level| level + CHANGE <= now);
+                        let falls = before.iter().any(|&level| level >= now + CHANGE);
+                        assert_eq!(resolve(true), rises, "{plane:?}");
+                        assert_eq!(resolve(false), falls, "{plane:?}");
+                    }
+                }
+            }
         }
     }
 
