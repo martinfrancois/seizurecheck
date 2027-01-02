@@ -398,6 +398,10 @@ struct All6BandFrameOut {
     packed_wcag: Option<PackedBandBits>,
     gradual_wcag: Option<Vec<u64>>,
     packed_trace: Option<PackedBandBits>,
+    /// What the tiles so far have written of `packed_wcag`, `gradual_wcag` and `packed_trace`.
+    written_wcag: WrittenWords,
+    written_gradual: WrittenWords,
+    written_trace: WrittenWords,
     /// Compact 2-bit luminance transitions captured on `f == k - 1` (and intermediate frames
     /// where `need_lazy_over` is set for `di != turns[0]`), for lazy Phase-2 `Boxes`.
     packed_last_lum: Vec<(u8, PackedBandBits)>,
@@ -584,6 +588,50 @@ fn take_packed_u64(pool: &mut Vec<Vec<u64>>, words: usize) -> Vec<u64> {
 #[inline]
 fn take_packed_pair(pool: &mut Vec<Vec<u64>>, words: usize) -> PackedBandBits {
     (take_packed_u64(pool, words), take_packed_u64(pool, words))
+}
+
+/// A vector that can still hold the words of an earlier frame. [`WrittenWords`] clears those that
+/// no tile writes.
+#[inline]
+fn take_used_u64(pool: &mut Vec<Vec<u64>>, words: usize) -> Vec<u64> {
+    match pool.pop() {
+        Some(used) if used.len() == words => used,
+        _ => vec![0_u64; words],
+    }
+}
+
+/// How many words of a band's bits are written, in a vector from [`take_used_u64`]. The tiles of a
+/// band come from the top down, and nearly all of them write their bits, so clearing the whole
+/// vector first would write nearly every word twice.
+#[derive(Clone, Copy, Debug, Default)]
+struct WrittenWords(usize);
+
+impl WrittenWords {
+    /// Clears the words of `bits` from the last tile that wrote any up to `until`.
+    fn clear_until<const N: usize>(&mut self, bits: [&mut Vec<u64>; N], until: usize) {
+        if self.0 < until {
+            for bits in bits {
+                bits[self.0..until].fill(0);
+            }
+            self.0 = until;
+        }
+    }
+
+    /// The words of `tile` in `bits`, which the caller writes. Clears what earlier tiles left out.
+    fn words_of<'a, const N: usize>(
+        &mut self,
+        bits: [&'a mut Vec<u64>; N],
+        tile: core::ops::Range<usize>,
+    ) -> [&'a mut [u64]; N] {
+        let bits = bits.map(|bits| {
+            if self.0 < tile.start {
+                bits[self.0..tile.start].fill(0);
+            }
+            &mut bits[tile.clone()]
+        });
+        self.0 = tile.end;
+        bits
+    }
 }
 
 type PerFrameRecords = Vec<Vec<(usize, Recorded)>>;
@@ -2297,6 +2345,9 @@ fn run_all6_p1_parts(
                                 packed_wcag: None,
                                 gradual_wcag: None,
                                 packed_trace: None,
+                                written_wcag: WrittenWords::default(),
+                                written_gradual: WrittenWords::default(),
+                                written_trace: WrittenWords::default(),
                                 packed_last_lum: Vec::new(),
                                 tier_undo: Vec::new(),
                                 red_detected: [red::Detected::default(); 8],
@@ -4504,8 +4555,10 @@ fn run_all6_p1_parts(
                                 if tall_diff_tile && !fo.tall_differs_from_tcut {
                                     fo.tall_differs_from_tcut = true;
                                     if row_off > 0
-                                        && let Some((rw, fw)) = fo.packed_wcag.as_ref()
+                                        && let Some((rw, fw)) = fo.packed_wcag.as_mut()
                                     {
+                                        let before_tile = row_off * words_per_row;
+                                        fo.written_wcag.clear_until([rw, fw], before_tile);
                                         fo.cells[d_tall]
                                             .get_or_insert_with(|| {
                                                 BandCells::empty(width, rows, moving_cell_side)
@@ -4540,8 +4593,10 @@ fn run_all6_p1_parts(
                                 if joint_diff_tile && !fo.joint_differs_from_trace {
                                     fo.joint_differs_from_trace = true;
                                     if row_off > 0
-                                        && let Some((rt, ft)) = fo.packed_trace.as_ref()
+                                        && let Some((rt, ft)) = fo.packed_trace.as_mut()
                                     {
+                                        let before_tile = row_off * words_per_row;
+                                        fo.written_trace.clear_until([rt, ft], before_tile);
                                         for di in [d_jcut, d_jall] {
                                             if links_moving[di] {
                                                 fo.cells[di]
@@ -4599,44 +4654,52 @@ fn run_all6_p1_parts(
 
                             // Copy compact 2-bit bitsets for WCAG (`d_tcut`) & Trace (`d_trace`).
                             let band_words = rows * words_per_row;
+                            let tile_words =
+                                row_off * words_per_row..(row_off + t_rows) * words_per_row;
                             if det_any[d_tcut] {
-                                let (r_dst, f_dst) = fo
-                                    .packed_wcag
-                                    .get_or_insert_with(|| take_packed_pair(job.packed_pool, band_words));
+                                let (rise, fall) = fo.packed_wcag.get_or_insert_with(|| {
+                                    [(); 2].map(|()| take_used_u64(job.packed_pool, band_words)).into()
+                                });
+                                let [r_dst, f_dst] =
+                                    fo.written_wcag.words_of([rise, fall], tile_words.clone());
                                 copy_tile_bits_into(
                                     &scratch.tr_rise[d_tcut][..t_blocks],
                                     &scratch.tr_fall[d_tcut][..t_blocks],
                                     width,
                                     t_rows,
                                     words_per_row,
-                                    &mut r_dst[row_off * words_per_row..],
-                                    &mut f_dst[row_off * words_per_row..],
+                                    r_dst,
+                                    f_dst,
                                 );
                                 if det_gradual[d_tcut] {
-                                    let g_dst = fo
+                                    let gradual = fo
                                         .gradual_wcag
-                                        .get_or_insert_with(|| take_packed_u64(job.packed_pool, band_words));
+                                        .get_or_insert_with(|| take_used_u64(job.packed_pool, band_words));
+                                    let [g_dst] =
+                                        fo.written_gradual.words_of([gradual], tile_words.clone());
                                     copy_tile_mask_into(
                                         &scratch.tr_lgrad[..t_blocks],
                                         width,
                                         t_rows,
                                         words_per_row,
-                                        &mut g_dst[row_off * words_per_row..],
+                                        g_dst,
                                     );
                                 }
                             }
                             if det_any[d_trace] {
-                                let (r_dst, f_dst) = fo
-                                    .packed_trace
-                                    .get_or_insert_with(|| take_packed_pair(job.packed_pool, band_words));
+                                let (rise, fall) = fo.packed_trace.get_or_insert_with(|| {
+                                    [(); 2].map(|()| take_used_u64(job.packed_pool, band_words)).into()
+                                });
+                                let [r_dst, f_dst] =
+                                    fo.written_trace.words_of([rise, fall], tile_words);
                                 copy_tile_bits_into(
                                     &scratch.tr_rise[d_trace][..t_blocks],
                                     &scratch.tr_fall[d_trace][..t_blocks],
                                     width,
                                     t_rows,
                                     words_per_row,
-                                    &mut r_dst[row_off * words_per_row..],
-                                    &mut f_dst[row_off * words_per_row..],
+                                    r_dst,
+                                    f_dst,
                                 );
                             }
 
@@ -5829,6 +5892,18 @@ fn run_all6_p1_parts(
                     for (f, fo_m) in frames_out.iter_mut().enumerate() {
                         let fo = fo_m.get_mut().expect("unpoisoned");
                         has_tier_undo |= !fo.tier_undo.is_empty();
+                        let band_words = rows * words_per_row;
+                        for (bits, written) in [
+                            (&mut fo.packed_wcag, &mut fo.written_wcag),
+                            (&mut fo.packed_trace, &mut fo.written_trace),
+                        ] {
+                            if let Some((rise, fall)) = bits {
+                                written.clear_until([rise, fall], band_words);
+                            }
+                        }
+                        if let Some(gradual) = &mut fo.gradual_wcag {
+                            fo.written_gradual.clear_until([gradual], band_words);
+                        }
                         for pi in 0..2 {
                             let block_row = &*job.block_outs[pi][f];
                             let mut lo = u32::MAX;
@@ -14546,6 +14621,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn words_that_no_tile_writes_are_cleared() {
+        const WORDS: usize = 8 * 3;
+        let used = || vec![!0_u64; WORDS];
+        for tiles in 0..1_u32 << 8 {
+            let mut pool = vec![used(), vec![!0; 5]];
+            assert_eq!(
+                take_used_u64(&mut pool, WORDS),
+                [0; WORDS],
+                "another length"
+            );
+            let (mut rise, mut fall) = (take_used_u64(&mut pool, WORDS), used());
+            assert_eq!(rise, used(), "an earlier frame's words");
+            let mut expected = [0; WORDS];
+            let mut written = WrittenWords::default();
+            for tile in (0..8).filter(|tile| tiles >> tile & 1 != 0) {
+                let words = tile * 3..(tile + 1) * 3;
+                // Some tiles read what the tiles before them have written.
+                if tile % 3 == 2 {
+                    written.clear_until([&mut rise, &mut fall], words.start);
+                    assert_eq!(rise[..words.start], expected[..words.start]);
+                }
+                for bits in written.words_of([&mut rise, &mut fall], words.clone()) {
+                    bits.fill(1 << tile);
+                }
+                expected[words].fill(1 << tile);
+            }
+            written.clear_until([&mut rise, &mut fall], WORDS);
+            assert_eq!([rise, fall], [expected, expected], "tiles {tiles:b}");
+        }
+    }
+
     /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
     /// without running counts, without the snapshots of other tasks, and with a twin read
     /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
@@ -15219,6 +15326,9 @@ mod tests {
                                 packed_trace: seed.is_multiple_of(4).then(|| {
                                     (vec![u64::from(seed + 3)], vec![u64::from(seed + 4)])
                                 }),
+                                written_wcag: WrittenWords::default(),
+                                written_gradual: WrittenWords::default(),
+                                written_trace: WrittenWords::default(),
                                 packed_last_lum: if (b + f).is_multiple_of(4) {
                                     vec![(1_u8, (vec![u64::from(seed)], vec![u64::from(seed + 5)]))]
                                 } else {
