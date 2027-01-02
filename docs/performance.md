@@ -3867,6 +3867,30 @@ future work does not repeat dead ends unless the listed assumptions change.
     costs nothing.
   * *Revisit criteria:* Only without any copy, when a frame can keep FFmpeg's own buffer.
 
+* **Fewer page faults and large fills between the decoded picture and the luminance.**
+  * *Tried:* Nothing was changed. Counted what causes the page faults of a whole check of a 60-second 1080p passage of
+    *Dominion* (1,508 frames, all six rule sets, both reports, `--threads 4 --memory 5GB`): `perf record -e
+    page-faults:u -c 32 -m 16 --user-callchains --call-graph dwarf`, and the callers of `memset`, `memcpy` and
+    `memmove` of 32 KiB or more with a preloaded counter.
+  * *Measured outcome:* 600,000 to 650,000 page faults a check, about 420 a frame (1.7 MB), with `1.8 s` of system
+    time beside `95.3 s` of user time. By the code that touches the fresh page: `45%` libc's `memset` (of all faults
+    `7.3%` for `vec![HeadSlot; n]` in `flash::counting::Counter`, `4.6%` and `3.3%` for FFmpeg's `av_buffer_allocz`
+    and `av_refstruct_alloc_ext_c`, `4.0%` for `vec![Run; n]` in `Counter::materialize_from_bs_in`, `2.7%` for
+    `flash::detection::ExtremaVec::resize`, `2.0%` for `sparse_presence` of the pattern pre-scan), `17%` the luminance
+    strip where it writes a new 16-bit plane, `15%` libc's `memmove` (`5.6%` for `Plan::plane_u8`, `3.4%` for vectors
+    that grow), `3.5%` mimalloc. Fills of 32 KiB or more add up to 2,762 MB in 16,707 calls a check and copies to
+    1,325 MB in 8,266 calls. The largest are the copies of `Option<Direction>` planes in `SynchronyGate` (805 MB),
+    mimalloc's zeroing (646 MB), `Vec<u32>::resize` in `SynchronyGate` (466 MB), FFmpeg (390 MB), `Counter` (350 MB)
+    and `ExactRedBits::recycle` (230 MB). FFmpeg's are the decoder's own buffers. None of the others is in the copy of
+    the decoded planes, the conversion or the photometry.
+  * *Root cause:* The pools of planes work. The faults of the luminance strip are as many as about 100 new 16-bit
+    planes, of the 3,000 that a check writes. The planes of the decoder and of the luminance that still fault are the
+    ones that a pool makes new after it was trimmed to keep the peak of memory low. They are `23%` of the faults,
+    which is `0.4%` of the time of the check at 4 threads.
+  * *Revisit criteria:* System time above `3%` of a whole film at 24 threads. Then start with the fills and copies of
+    whole planes for each batch in `flash/counting.rs`, `flash/admission.rs`, `flash/detection.rs` and
+    `analysis/lazy_red_share.rs`.
+
 ### Y'CbCr conversion and photometry
 
 * **Fused Y'CbCr 4:2:0 to RGB, change/single-channel masks, and dual photometry kernels.**
@@ -3990,6 +4014,30 @@ future work does not repeat dead ends unless the listed assumptions change.
     of 1.01 s).
   * *Root cause:* The strip goes through the registers two or three times instead of once.
   * *Revisit criteria:* Only as one pass that does everything.
+
+* **Other forms of the AVX2 kernel for the luminance of 16 pixels under two photometers.**
+  * *Tried:* Six other forms of `measure_16` in `photometry/avx2.rs`, in a timing program outside the repository (240
+    groups of 16 random pixels, 20,000 passes, `perf stat` in user space, on E-cores of the Core Ultra 9 285). The
+    codes read as bytes from memory instead of out of a register. The sums in general registers. Tables with the
+    weights moved up by 16 bits, so that the luminance is the high half of each 64-bit sum and two `shufps` for each
+    four pixels take it out without shifts, blends and inserts, once with 128-bit and once with 256-bit operations
+    after the sums. The place of a table entry taken out of the register by one shift and one mask. The same with a
+    rotate of the register, which needs no copy first.
+  * *Measured outcome:* Instructions and cycles for 16 pixels, with the loop of the timing program in them: the plain
+    loop over pixels `526` and `91`, the kernel of the repository `299` and `46.6`, bytes from memory `235` and
+    `47.0`, sums in general registers `235` and `46.5`. In a second build with the kernels not inlined: the kernel
+    `326` and `48.4`, the place by shift and mask `337` and `45.7`, the same with a rotate `325` and `44.3`, the moved
+    tables with 128-bit or 256-bit operations within the noise of the kernel. Every form gave the same planes and
+    ranges as the plain loop. The best form is `8%` below the kernel in cycles, about `0.3%` of a whole check, so none
+    went into the program.
+  * *Root cause:* An E-core runs `7.3` to `7.4` instructions a cycle in every form, and every form keeps about 300
+    instructions. Bytes from memory save 64 instructions but need six reads of memory a pixel in place of three, and
+    the cycles stay the same (why was not examined further). A table entry has 16 bytes and an x86 address scales by 8
+    at most, so each of the 48 table places of 16 pixels costs a copy, a shift and a mask. The compiler turns a rotate
+    back into these three.
+  * *Revisit criteria:* A way to get the place of a table entry in two simple instructions without a read of memory
+    (about 250 instructions for 16 pixels), or a strip that has to give less: one photometer at a time, or no 32-bit
+    planes.
 
 ### Flash detection and bit-sliced counting
 
@@ -4349,6 +4397,30 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* None for code without wide instructions. Choose once for each band, and mark each helper with
     the same `#[target_feature]`.
 
+* **Started pixels of a block into the flash maps in one step (`Started::add_blocks`).**
+  * *Tried:* The band driver hands the blocks of a tile with started pixels to the maps as a list, and an AVX2 kernel
+    with `popcnt` counts the two or three map pieces of each block.
+  * *Measured outcome:* Whole checks of two one-minute passages of a 1080p feature film under all six rule sets (4 threads, `--memory 5GB`, reports the same): instructions `2,216.2 G` to `2,212.8 G`
+    (`-0.15%`), cycles `946.7 G` to `950.0 G` (`+0.36%`, inside the noise of about 1% between rounds). `Started::add`
+    is `2.4` of 234 core-s on the two passages.
+  * *Root cause:* Not examined beyond the counts: the instructions fall and the cycles don't, so the time is probably
+    in reading and writing the map cells, not in counting bits.
+  * *Revisit criteria:* When the maps exceed 2% of a profile, or when the started pixels of the band driver are
+    restructured anyway.
+* **Sharing counter work between rule sets, and skipping tiles without a change.**
+  * *Tried:* Nothing was changed. Temporary counters in a build of v1.0.2 counted, for each tile of two rows and each
+    frame of three passages (p1, p3 and p7) of a 1080p feature film, how many of the 60 blocks have transitions in each of the eight detections,
+    how often two detections have the same masks, and how many tile-frames are unchanged.
+  * *Measured outcome:* Unchanged tile-frames: `0.0%` (p1), `1.5%` (p3), `0.3%` (p7). Equal masks by block: tcut =
+    tall `86%` to `99%`, jcut = jall `85%` to `98%`, trace = jall `93%` to `99%`, tcut = plong `50%` to `66%`, plong =
+    pshort `5%` to `9%`. The twin pairs (tcut, tall) and (jcut, jall) already share those blocks (2 to 19 of 60
+    detached); the pair (plong, pshort) has 47 to 56 of 60 blocks detached and is two counters in practice. Blocks
+    with a transition in a tile-frame: 27 to 48 of 60 in the busy detections, 10 to 30 in the others.
+  * *Root cause:* The sharing that the masks allow is in the program already, and film grain changes nearly every tile
+    in every frame.
+  * *Revisit criteria:* Video with large still areas (screen recordings, animation), where skipping unchanged tiles
+    could pay; or a detection that makes plong and pshort agree.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
@@ -4547,6 +4619,17 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* With a cheap proof for whole windows that rules out 90% of these frames.
 
 ### Pattern scanning, probing and compaction
+
+* **Keeping the proof that a line or block holds no stripes while it hardly changes (counted, not built).**
+  * *Tried:* On 700 frames each of four passages of a feature film the largest change of the luma from frame to frame
+    was taken for every row, column and block of 64 by 16 pixels. The idea was to prove a line with a margin once and
+    to keep the proof while nothing on it changes by more than the margin.
+  * *Measured outcome:* Rows that change by at most 4 codes: 1%, 13%, 7% and 4% of them. Columns: 4%, 22%, 8% and 4%.
+    Blocks: 15%, 46%, 18% and 10%. A block whose proof holds while it changes by at most 6 codes has to be proved
+    again in 81%, 41%, 78% and 89% of the frames.
+  * *Root cause:* A line crosses the whole picture, so one moving thing ends its proof. The camera moves and grain
+    changes the rest.
+  * *Revisit criteria:* Drawn pictures and recordings of a screen, where whole lines stay as they are.
 
 #### Mathematically unsound approaches and theoretical dead ends (not shipped)
 
@@ -5735,6 +5818,19 @@ future work does not repeat dead ends unless the listed assumptions change.
     passages of the 1080p *Dominion*. Shrinking only after 8 quiet frames kept the gain without the faults.
   * *Root cause:* The next frame needs the same memory again, and the system clears every page it hands out.
   * *Revisit criteria:* None. Wait for several quiet frames before giving memory back.
+
+* **Huge pages from mimalloc, tried again on the whole check (`MIMALLOC_ALLOW_THP=1` and `=2`).**
+  * *Tried:* On 2027-01-02 the release program ran two one-minute passages of a 1080p feature film under all six rule
+    sets, with 24 threads on 16 reserved processors of the Core Ultra 9 285, without huge pages and with both settings
+    of mimalloc 3.7.3 that allow them. The idea was that the stripe check jumps from row to row, a page of 4 KiB each
+    time.
+  * *Measured outcome:* One round. Passage 1: 10.5 s without, 15.4 s and 13.5 s with huge pages. Time in the system
+    rose from 6.3 s to 39.9 s and 25.5 s, while the cycles of the program itself fell by 1.4% and 1.8%. Passage 7,
+    setting 1: 39.7 s to 55.4 s, system 15.5 s to 78.8 s, own cycles +3.3%. The reports were the same.
+  * *Root cause:* Misses of the address tables cost little here: 0.08 thousand million for 443 thousand million
+    cycles. The system has to clear and find 2 MiB at a time, for buffers that come and go with every group of frames.
+  * *Revisit criteria:* When the large planes stay allocated for a whole check, for those planes alone, and only if a
+    profile shows a large share of page walks.
 
 ### Compiler, target codegen and SIMD dispatch
 
