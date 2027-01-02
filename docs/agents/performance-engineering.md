@@ -44,6 +44,22 @@ or updating `docs/performance-baseline.toml`.
   and analysis) for rapid iteration, then verify meaningful gains on full 1080p *Dominion* with
   `--threads 24`, `--json` and `--html` on a host with at least 20 GiB free RAM before claiming an
   end-to-end speedup.
+- **Measure the first pass and the replay on cuts of their own, with every processor at work.** Ten
+  passages of one minute gave the replay far more weight than the film does, and on 16 reserved
+  processors the waiting for memory was too small. Together they promised 10% less time where
+  the film took 1% more ([rejected log](../performance.md#pattern-replay-and-parallel-orchestration)).
+  Two cuts of *Dominion* stand for the film within 6% on 24 threads, alone on the machine, with
+  `--memory 32GB` and both reports:
+  - For the first pass 12 pieces of 50 seconds, one every 10 minutes from 4m35s on. The film's first
+    pass takes 12.1 times as long.
+  - For the replay the 12 stretches that the film replays, each with 60 frames before and 75 after
+    it. Their replay takes as long as the film's. The stretches, by frame number from 0: 8041 to 9085, 9200 to
+    10013, 17355 to 17743, 35455 to 35932, 40203 to 43990, 80964 to 85268, 132474 to 133431, 134294 to 134894,
+    136586 to 136827, 139909 to 142617, 143904 to 145159 and 155956 to 158397.
+
+  Cut at key frames without coding again, and check that the time stamps stay even (one frame every
+  40 ms), because a gap ends the batches of the first pass. Read the time of each part from the
+  progress line.
 - **Use complete balanced ABBA blocks for wall-clock comparisons.** Run `base`, `head`, `head`,
   `base` per block on the same machine after a warmup pass and compare the median block ratio
   `(head₁ + head₂) / (base₁ + base₂)` so first-slot and second-slot order bias cancels cleanly.
