@@ -9176,12 +9176,12 @@ impl BandRing<'_> {
         }
     }
 
-    /// Whether [`Self::tier_pixel`] can find a run at any pixel of `block`.
+    /// The pixels of `block` at which [`Self::tier_pixel`] can find a run.
     #[inline]
-    pub(crate) fn tier_block(&self, block: usize, place: usize) -> bool {
+    pub(crate) fn tier_block(&self, block: usize, place: usize) -> u64 {
         self.bs
             .as_deref()
-            .is_none_or(|bs| bs.reaches(self.bs_blk0 + block, place + 1))
+            .map_or(!0, |bs| bs.reaching(self.bs_blk0 + block, place + 1))
     }
 
     /// Read the current tile while the runs still describe this frame. Later
@@ -16608,9 +16608,9 @@ fn a_tile_tells_which_of_its_own_blocks_hold_enough_runs() {
         bs_det_state: BS_DET_UNKNOWN,
     };
     let blocks = |place| [0, 1, 2, 3].map(|block| tile.tier_block(block, place));
-    assert_eq!(blocks(5), [false, true, true, false]);
-    assert_eq!(blocks(6), [false, true, false, false]);
-    assert_eq!(blocks(7), [false; 4]);
+    assert_eq!(blocks(5), [0, 1 << 5, 1 << 63, 0]);
+    assert_eq!(blocks(6), [0, 1 << 5, 0, 0]);
+    assert_eq!(blocks(7), [0; 4]);
     assert_eq!(tile.tier_pixel(RING_BLOCK + 5, 6, 1, 1), Some(false));
     assert_eq!(tile.tier_pixel(2 * RING_BLOCK + 63, 5, 1, 1), Some(false));
     assert_eq!(tile.tier_pixel(2 * RING_BLOCK + 63, 6, 1, 1), None);

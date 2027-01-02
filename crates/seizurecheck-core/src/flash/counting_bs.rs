@@ -5014,10 +5014,10 @@ impl BitSlicedBand {
         }
     }
 
-    /// Whether a pixel of `block` has at least `runs` runs.
+    /// The pixels of `block` with at least `runs` runs.
     #[inline]
-    pub(crate) fn reaches(&self, block: usize, runs: usize) -> bool {
-        cnt_ge_mask(&self.core[block].cnt, runs) != 0
+    pub(crate) fn reaching(&self, block: usize, runs: usize) -> u64 {
+        cnt_ge_mask(&self.core[block].cnt, runs)
     }
 
     /// Whether the oldest required run at this pixel started after a pause.

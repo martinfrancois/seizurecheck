@@ -245,20 +245,17 @@ impl RedDates<'_> {
                 if band_any.is_none() && !events.iter().any(Option::is_some) {
                     continue;
                 }
-                dst.dates.resize(events.len(), 0);
+                dst.resize(events.len());
             }
             let base = band * band_pixels;
-            let mut newest = dst.newest;
-            for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate() {
+            for (offset, event) in events.iter().enumerate() {
                 if event.is_some() {
                     let date = date_of(base + offset);
-                    *slot = (*slot).max(date);
-                    newest = newest.max(date);
+                    dst.take(offset, date);
                     let cell = &mut self.cells[cell_of(base + offset, width, side)];
                     *cell = (*cell).max(date);
                 }
             }
-            dst.newest = newest;
         }
     }
 }
@@ -270,39 +267,69 @@ impl RedDates<'_> {
 pub(super) struct RedBand {
     newest: FrameNumber,
     dates: Vec<FrameNumber>,
+    /// The newest date of each block of 64 pixels. Few blocks have a recent one, so this tells
+    /// nearly all of them apart without reading the dates of their pixels.
+    newest_of_blocks: Vec<FrameNumber>,
 }
 
 impl RedBand {
     pub(super) fn record(&mut self, pixel: usize, date: FrameNumber, len: usize) {
         if self.dates.is_empty() {
-            self.dates.resize(len, 0);
+            self.resize(len);
         }
-        self.dates[pixel] = self.dates[pixel].max(date);
-        self.newest = self.newest.max(date);
+        self.take(pixel, date);
+    }
+
+    fn resize(&mut self, pixels: usize) {
+        self.dates.resize(pixels, 0);
+        self.newest_of_blocks.resize(pixels.div_ceil(64), 0);
+    }
+
+    fn take(&mut self, pixel: usize, date: FrameNumber) {
+        for newest in [
+            &mut self.dates[pixel],
+            &mut self.newest_of_blocks[pixel / 64],
+            &mut self.newest,
+        ] {
+            *newest = (*newest).max(date);
+        }
     }
 
     /// Whether a pixel of `pixels` is in both changes: its red date is `from` or later, and
-    /// `luminance` finds its oldest required run, which started after a pause or not. Skips each
-    /// block of 64 pixels for which `reaches` is false. Both count from the start of `pixels`.
+    /// `luminance` finds its oldest required run, which started after a pause or not. Asks only for
+    /// the pixels that `reaching` marks in their block of 64. Both count from the start of `pixels`,
+    /// which is the start of a block.
     pub(super) fn overlap(
         &self,
         from: FrameNumber,
         pixels: core::ops::Range<usize>,
-        mut reaches: impl FnMut(usize) -> bool,
+        mut reaching: impl FnMut(usize) -> u64,
         mut luminance: impl FnMut(usize) -> Option<bool>,
     ) -> RedOverlap {
         if self.newest < from || self.dates.is_empty() {
             return RedOverlap::None;
         }
+        debug_assert!(pixels.start.is_multiple_of(64));
         let mut found = RedOverlap::None;
-        for (block, dates) in self.dates[pixels].chunks(64).enumerate() {
-            if !reaches(block) {
+        let blocks = &self.newest_of_blocks[pixels.start / 64..pixels.end.div_ceil(64)];
+        for (block, &newest) in blocks.iter().enumerate() {
+            if newest < from {
                 continue;
             }
-            for (offset, &date) in dates.iter().enumerate() {
-                if date >= from
-                    && let Some(after_pause) = luminance(block * 64 + offset)
-                {
+            let mut open = reaching(block);
+            if open == 0 {
+                continue;
+            }
+            let first = block * 64;
+            let dates = &self.dates[pixels.clone()][first..];
+            for (offset, &date) in dates.iter().take(64).enumerate() {
+                open &= !(u64::from(date < from) << offset);
+            }
+            open &= !0 >> (64 - dates.len().min(64));
+            while open != 0 {
+                let offset = open.trailing_zeros() as usize;
+                open &= open - 1;
+                if let Some(after_pause) = luminance(first + offset) {
                     if !after_pause {
                         return RedOverlap::InBoth;
                     }
@@ -647,7 +674,7 @@ impl TierState {
                     let overlap = red.overlap(
                         arrival.window_from,
                         0..red.dates.len(),
-                        |_| true,
+                        |_| !0,
                         |offset| {
                             frame.stage.counter.tier_pixel(
                                 band * size + offset,
@@ -1211,7 +1238,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_overlap_reads_only_blocks_with_enough_runs() {
+    fn an_overlap_asks_only_for_recent_pixels_with_enough_runs() {
         // Every fifth pixel has a recent red date.
         let len = 7 * 64 + 32;
         let mut red = RedBand::default();
@@ -1227,38 +1254,76 @@ mod tests {
                     .find(|(pixel, _)| *pixel == place)
                     .map(|(_, paused)| *paused)
             };
-            let all = red.overlap(10, pixels.clone(), |_| true, run_at);
+            let all = red.overlap(10, pixels.clone(), |_| !0, run_at);
             let mut looked_at = Vec::new();
             let some = red.overlap(
                 10,
                 pixels.clone(),
-                |block| (block * 64..(block + 1) * 64).any(|offset| run_at(offset).is_some()),
+                |block| {
+                    let has_run = |offset: &usize| run_at(block * 64 + offset).is_some();
+                    (0..64)
+                        .filter(has_run)
+                        .fold(0, |bits, offset| bits | 1 << offset)
+                },
                 |offset| {
-                    looked_at.push(offset / 64);
+                    looked_at.push(offset);
                     run_at(offset)
                 },
             );
             assert_eq!(some, all, "{with_runs:?} in {pixels:?}");
-            looked_at.dedup();
             (some, looked_at)
         };
         assert_eq!(check(&[], 0..len), (RedOverlap::None, vec![]));
         assert_eq!(
             check(&[(200, true)], 0..len),
-            (RedOverlap::AfterPause, vec![3])
+            (RedOverlap::AfterPause, vec![200])
         );
-        assert_eq!(check(&[(201, false)], 0..len), (RedOverlap::None, vec![3]));
+        assert_eq!(check(&[(201, false)], 0..len), (RedOverlap::None, vec![]));
         assert_eq!(
             check(&[(200, true), (450, false)], 0..len),
-            (RedOverlap::InBoth, vec![3, 7])
+            (RedOverlap::InBoth, vec![200, 450])
         );
         assert_eq!(
             check(&[(200, true), (450, false)], 128..256),
-            (RedOverlap::AfterPause, vec![1])
+            (RedOverlap::AfterPause, vec![200 - 128])
         );
         assert_eq!(
             check(&[(475, false)], 384..len),
-            (RedOverlap::InBoth, vec![1])
+            (RedOverlap::InBoth, vec![475 - 384])
         );
+    }
+
+    #[test]
+    fn an_overlap_asks_for_no_block_without_a_recent_date() {
+        let len = 5 * 64;
+        let mut red = RedBand::default();
+        for (pixel, date) in [(3, 9), (70, 9), (130, 12), (131, 10), (319, 10)] {
+            red.record(pixel, date, len);
+        }
+        // An older date of a later transition changes nothing.
+        red.record(130, 4, len);
+        let asked = |from: FrameNumber| {
+            let mut blocks = Vec::new();
+            let mut offsets = Vec::new();
+            let found = red.overlap(
+                from,
+                64..len,
+                |block| {
+                    blocks.push(block);
+                    !0
+                },
+                |offset| {
+                    offsets.push(offset);
+                    Some(true)
+                },
+            );
+            (found, blocks, offsets)
+        };
+        assert_eq!(
+            asked(10),
+            (RedOverlap::AfterPause, vec![1, 3], vec![66, 67, 255])
+        );
+        assert_eq!(asked(11), (RedOverlap::AfterPause, vec![1], vec![66]));
+        assert_eq!(asked(13), (RedOverlap::None, vec![], vec![]));
     }
 }
