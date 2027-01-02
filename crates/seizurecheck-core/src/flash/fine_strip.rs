@@ -5,6 +5,9 @@
 //! pixels outside the picture are zero, so a box at its edge counts only what is in the picture,
 //! and no block reaches over the edge.
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+
 use crate::bands::BAND_ROWS;
 use crate::rule_set::BalanceLimit;
 
@@ -87,6 +90,12 @@ fn sized<const BLOCK: usize, const SIDE: usize>(
     rows: usize,
     dropped: &mut [u64; BAND_ROWS],
 ) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2()
+        && balance == BalanceLimit::share(1, 4)
+    {
+        return avx2::sized::<BLOCK, SIDE>(avx2, strip, rows, dropped);
+    }
     dropped_of([BLOCK, SIDE], balance, strip, rows, dropped)
 }
 
@@ -341,3 +350,91 @@ const ONES: [u8; 64] = {
     }
     ones
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A strip of transitions in a band of `rows` rows and the `reach` rows around it: single pixels, runs and
+    /// patches of one direction or of both.
+    fn strip_of(seed: u64, rows: usize, reach: usize) -> Strip {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        };
+        let mut strip = Strip {
+            rising: [0; STRIP_ROWS],
+            falling: [0; STRIP_ROWS],
+        };
+        let kind = next() % 6;
+        let [mut up, mut down] = [next(), next()];
+        // Columns beside the picture have none.
+        let picture = u64::MAX << (next() % 3 * 4);
+        // A band of fewer rows is the last one.
+        let last = FIRST_ROW
+            + if rows == BAND_ROWS {
+                rows + reach
+            } else {
+                rows
+            };
+        for row in FIRST_ROW - reach..last {
+            let [one, other, both] = [next(), next(), next()];
+            match kind {
+                0 => (up, down) = (one & other & both, one & !other & both),
+                // One transition in 200 pixels, mostly of one direction.
+                5 => {
+                    let few = one & other & both & next() & next();
+                    (up, down) = (few & next(), few & next() & next() & next());
+                }
+                1 => (up, down) = (one & other, one & !other),
+                2 => {
+                    let stripes = 0x3333_3333_3333_3333 << (row % 4);
+                    (up, down) = (stripes & (one | other), !stripes & (one | both));
+                }
+                _ if one % 3 == 0 => {
+                    up = (other | other << 1 | other << 2) & !down;
+                    down = (both | both << 1) & !up;
+                }
+                _ => {}
+            }
+            strip.rising[row] = up & picture;
+            strip.falling[row] = down & !up & picture;
+        }
+        strip
+    }
+
+    /// The form that the processor gets, for every size that has one of its own, against the plain one.
+    #[test]
+    fn a_strip_of_a_common_size_is_tested_as_by_the_plain_form() {
+        let quarter = BalanceLimit::share(1, 4);
+        let (mut some, mut none) = (0, 0);
+        for [block, side] in [[4, 6], [3, 4], [2, 3], [2, 2], [3, 5], [5, 9], [7, 13]] {
+            let reach = (block - 1).max(side / 2);
+            for seed in 0..1_000 {
+                for rows in [BAND_ROWS, 15, 8, 1] {
+                    let strip = strip_of(seed, rows, reach);
+                    let [mut expected, mut found] = [[u64::MAX; BAND_ROWS]; 2];
+                    let any = dropped_of([block, side], quarter, &strip, rows, &mut expected);
+                    #[expect(clippy::cast_possible_truncation, reason = "both are at most 16")]
+                    let sizes = [block as u32, side as u32];
+                    let name = format!("{sizes:?}, {rows} rows, {seed}");
+                    assert_eq!(
+                        dropped_in(sizes, quarter, &strip, rows, &mut found),
+                        any,
+                        "{name}"
+                    );
+                    if any {
+                        assert_eq!(found[..rows], expected[..rows], "{name}");
+                        some += 1;
+                    } else {
+                        none += 1;
+                    }
+                }
+            }
+        }
+        assert!(some > 1_000 && none > 1_000, "{some} {none}");
+    }
+}

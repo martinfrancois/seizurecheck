@@ -960,32 +960,27 @@ impl FinePatternFilter {
             let mut or_up = [0_u64; 64];
             let mut or_down = [0_u64; 64];
             let use_pre_or = words_per_row <= 64;
-            let mut any_up_band = 0_u64;
-            let mut any_down_band = 0_u64;
             if use_pre_or {
-                let mut accum_rows = |r_b: &[u64], f_b: &[u64], r_start: usize, r_end: usize| {
-                    let mut off = r_start * words_per_row;
-                    for _ in r_start..r_end {
-                        for wi in 0..words_per_row {
-                            let r = r_b[off + wi];
-                            let f = f_b[off + wi];
-                            or_up[wi] |= r;
-                            or_down[wi] |= f;
-                            any_up_band |= r;
-                            any_down_band |= f;
+                let mut add_rows = |(rising, falling): (&[u64], &[u64]), rows: Range<usize>| {
+                    let words = rows.start * words_per_row..rows.end * words_per_row;
+                    for (columns, rows) in [(&mut or_up, rising), (&mut or_down, falling)] {
+                        for row in rows[words.clone()].chunks_exact(words_per_row) {
+                            for (columns, word) in columns.iter_mut().zip(row) {
+                                *columns |= word;
+                            }
                         }
-                        off += words_per_row;
                     }
                 };
                 if let Some((r_b, f_b)) = prev_band {
-                    accum_rows(r_b, f_b, BAND_ROWS - prev_rows, BAND_ROWS);
+                    add_rows((r_b, f_b), BAND_ROWS - prev_rows..BAND_ROWS);
                 }
-                accum_rows(cur_band.0, cur_band.1, 0, rows);
+                add_rows(cur_band, 0..rows);
                 if let Some((r_b, f_b)) = next_band {
-                    accum_rows(r_b, f_b, 0, next_rows);
+                    add_rows((r_b, f_b), 0..next_rows);
                 }
             }
-            if !use_pre_or || (any_up_band != 0 && any_down_band != 0) {
+            let holds_any = |columns: &[u64; 64]| columns.iter().any(|&word| word != 0);
+            if !use_pre_or || (holds_any(&or_up) && holds_any(&or_down)) {
                 for left in (0..width).step_by(columns) {
                     let x0 = left.saturating_sub(margin);
                     let x1 = (left + columns + margin).min(width);
