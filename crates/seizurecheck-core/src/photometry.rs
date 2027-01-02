@@ -1502,6 +1502,43 @@ fn update_cutoffs_16(vals: &[u32], clo: u32, chi: u32, cutoffs: &[u32], mins: &m
     }
 }
 
+/// Widens each range of `ranges`, the lowest and the highest luminance of a block, by the range at the
+/// same place of `by`. A longer one of the two keeps what it has beyond the other.
+#[inline]
+pub(crate) fn widen_ranges(ranges: &mut [(u32, u32)], by: &[(u32, u32)]) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        avx2::widen_ranges(avx2, ranges, by);
+        return;
+    }
+    widen_ranges_plain(ranges, by);
+}
+
+/// [`widen_ranges`] for every processor.
+#[inline]
+fn widen_ranges_plain(ranges: &mut [(u32, u32)], by: &[(u32, u32)]) {
+    for ((low, high), &(by_low, by_high)) in ranges.iter_mut().zip(by) {
+        *low = (*low).min(by_low);
+        *high = (*high).max(by_high);
+    }
+}
+
+/// Whether the highest luminance of every range is below `limit`.
+#[inline]
+pub(crate) fn all_ranges_below(ranges: &[(u32, u32)], limit: u32) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        return avx2::all_ranges_below(avx2, ranges, limit);
+    }
+    all_ranges_below_plain(ranges, limit)
+}
+
+/// [`all_ranges_below`] for every processor.
+#[inline]
+fn all_ranges_below_plain(ranges: &[(u32, u32)], limit: u32) -> bool {
+    ranges.iter().all(|&(_, highest)| highest < limit)
+}
+
 /// Updates per-cutoff minimum luminance `>= cutoff` across a slice using 4-wide signed `i32`
 /// SSE2 min reductions (valid because SDR luminance `<= 1 << 30 < i32::MAX`).
 #[inline(never)]

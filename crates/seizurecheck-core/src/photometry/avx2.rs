@@ -3,8 +3,9 @@
 //! [`strip`] takes the steps of the plain form of the strip. A block of 64 pixels whose four quarters
 //! all changed, which is nearly every block of a film, goes to [`changed_blocks`] instead: it measures
 //! such blocks one after the other without those steps and leaves the same values. The other blocks are
-//! measured 16 pixels at a time by [`measure_16`], which gives what `measure_16_plain` gives. The tests
-//! compare both forms.
+//! measured 16 pixels at a time by [`measure_16`], which gives what `measure_16_plain` gives.
+//! [`widen_ranges`] and [`all_ranges_below`] take the ranges of four blocks at a time. The tests compare
+//! each with its plain form.
 
 use core::arch::x86_64::{
     __m128i, __m256i, _mm_add_epi64, _mm_blend_epi32, _mm_max_epu32, _mm_min_epu32,
@@ -19,8 +20,8 @@ use core::arch::x86_64::{
 };
 
 use super::{
-    ChangedBlocks, DualWeight, FRACTION_BITS, Measured16, RedLimits, every_quarter_changed,
-    saturated_red_16, update_cutoffs_16,
+    ChangedBlocks, DualWeight, FRACTION_BITS, Measured16, RedLimits, all_ranges_below_plain,
+    every_quarter_changed, saturated_red_16, update_cutoffs_16, widen_ranges_plain,
 };
 
 const _: () = assert!(FRACTION_BITS == 16);
@@ -215,8 +216,7 @@ fn reddish(red_175x_prefilter: bool, r: __m256i, g: __m256i, b: __m256i) -> (u32
 #[inline]
 #[target_feature(enable = "avx2")]
 fn widen(slots: &mut [(u32, u32); 4], ranges: __m256i) {
-    let [a, b, c, d] = *slots;
-    let old: __m256i = bytemuck::cast([a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1]);
+    let old = four(*slots);
     let new: [u32; 8] = bytemuck::cast(_mm256_blend_epi32::<0b1010_1010>(
         _mm256_min_epu32(old, ranges),
         _mm256_max_epu32(old, ranges),
@@ -546,6 +546,41 @@ fearless_simd::kernel!(
     }
 );
 
+/// Four ranges as one vector: the lowest luminances in the even places, the highest in the odd ones.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn four([a, b, c, d]: [(u32, u32); 4]) -> __m256i {
+    bytemuck::cast([a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1])
+}
+
+fearless_simd::kernel!(
+    /// Widens each range by the range at the same place of `by`, four at a time, as
+    /// `widen_ranges_plain` does.
+    pub(super) fn widen_ranges(avx2: Avx2, ranges: &mut [(u32, u32)], by: &[(u32, u32)]) {
+        let count = ranges.len().min(by.len());
+        let (fours, rest) = ranges[..count].as_chunks_mut::<4>();
+        let (by_fours, by_rest) = by[..count].as_chunks::<4>();
+        for (slots, &by) in fours.iter_mut().zip(by_fours) {
+            widen(slots, four(by));
+        }
+        widen_ranges_plain(rest, by_rest);
+    }
+);
+
+fearless_simd::kernel!(
+    /// Whether the highest luminance of every range is below `limit`, as `all_ranges_below_plain`
+    /// tells. It looks at every range, where the plain form stops at the first that is not below.
+    pub(super) fn all_ranges_below(avx2: Avx2, ranges: &[(u32, u32)], limit: u32) -> bool {
+        let (fours, rest) = ranges.as_chunks::<4>();
+        let mut peak = _mm256_setzero_si256();
+        for &ranges in fours {
+            peak = _mm256_max_epu32(peak, four(ranges));
+        }
+        // Without a range in `fours` the peak says nothing: no luminance is below a limit of 0.
+        (fours.is_empty() || highest(peak) < limit) && all_ranges_below_plain(rest, limit)
+    }
+);
+
 #[cfg(test)]
 fearless_simd::kernel!(
     /// [`measure_16`] for a test, which has no AVX2 of its own.
@@ -606,10 +641,14 @@ fearless_simd::kernel!(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        DualWeight, FRACTION_BITS, Measured16, RedLimits, SHORT_FORM_BOUND, measure_16_plain,
-        measure_strip_dual_own_8_bits_with, update_cutoffs_16,
+        DualWeight, FRACTION_BITS, Measured16, RedLimits, SHORT_FORM_BOUND, all_ranges_below_plain,
+        measure_16_plain, measure_strip_dual_own_8_bits_with, update_cutoffs_16,
+        widen_ranges_plain,
     };
-    use super::{cutoffs_for_test, measure_16_for_test, reddish_for_test, strip};
+    use super::{
+        all_ranges_below, cutoffs_for_test, measure_16_for_test, reddish_for_test, strip,
+        widen_ranges,
+    };
     use crate::simd::Avx2;
 
     /// Numbers that repeat from run to run.
@@ -1134,5 +1173,72 @@ mod tests {
             assert_eq!(fast, plain, "round {round}");
             assert_eq!(need, above(&plain), "round {round}");
         }
+    }
+
+    /// Up to 37 ranges, which is nine blocks of four and a rest or less, down to none. Both ends of the
+    /// numbers and a few values between them, so that equal ones meet often.
+    fn some_ranges(random: &mut Random, round: usize) -> Vec<(u32, u32)> {
+        let count = random.below(38);
+        let span = [3, 16, 1 << 30][round % 3];
+        let mut value = || match random.below(8) {
+            0 => u32::MAX,
+            1 => 0,
+            _ => u32::try_from(random.below(span)).expect("32 bits"),
+        };
+        (0..count).map(|_| (value(), value())).collect()
+    }
+
+    #[test]
+    fn ranges_are_widened_as_the_plain_form_widens_them() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let mut random = Random(0x0a11);
+        let mut widened = 0;
+        for round in 0..30_000 {
+            let ranges = some_ranges(&mut random, round);
+            // Every fifth time the two are not of one length.
+            let mut by = some_ranges(&mut random, round);
+            if round % 5 != 0 {
+                by.resize(ranges.len(), (7, 7));
+            }
+            let (mut fast, mut plain) = (ranges.clone(), ranges.clone());
+            widen_ranges(avx2, &mut fast, &by);
+            widen_ranges_plain(&mut plain, &by);
+            assert_eq!(fast, plain, "round {round}: {ranges:?} by {by:?}");
+            widened += usize::from(plain != ranges);
+        }
+        assert!(widened > 20_000, "{widened} rounds widened a range");
+    }
+
+    #[test]
+    fn ranges_are_held_against_a_limit_as_the_plain_form_holds_them() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let mut random = Random(0x0160);
+        let mut below = 0;
+        for round in 0..30_000 {
+            let ranges = some_ranges(&mut random, round);
+            let highest = ranges.iter().map(|range| range.1).max().unwrap_or(0);
+            // At the highest luminance, one above it, at the luminance of one range, and anywhere.
+            let limit = match round % 4 {
+                0 => highest,
+                1 => highest.saturating_add(1),
+                2 => ranges.get(ranges.len() / 2).map_or(0, |range| range.1),
+                _ => u32::try_from(random.below(1 << 31)).expect("31 bits"),
+            };
+            let plain = all_ranges_below_plain(&ranges, limit);
+            assert_eq!(
+                all_ranges_below(avx2, &ranges, limit),
+                plain,
+                "round {round}: {ranges:?} below {limit}"
+            );
+            below += usize::from(plain);
+        }
+        assert!(
+            (1_500..27_000).contains(&below),
+            "{below} rounds had every range below the limit"
+        );
     }
 }

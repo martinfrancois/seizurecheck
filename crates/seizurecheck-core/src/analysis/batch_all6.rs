@@ -2826,8 +2826,8 @@ fn run_all6_p1_parts(
                                     compute_block_ranges(now_lum_1, width, tile_blk_1);
                                     tile_blk_valid = true;
                                 }
-                                merge_block_ranges(tile_blk_0, block_row_0);
-                                merge_block_ranges(tile_blk_1, block_row_1);
+                                crate::photometry::widen_ranges(block_row_0, tile_blk_0);
+                                crate::photometry::widen_ranges(block_row_1, tile_blk_1);
                                 if photo_cutoffs_ref[0]
                                     .iter()
                                     .zip(cm_0.iter())
@@ -2923,8 +2923,8 @@ fn run_all6_p1_parts(
                                         &photo_cutoffs_ref[1],
                                         cm_1,
                                     ) {
-                                    merge_block_ranges(tile_blk_0, block_row_0);
-                                    merge_block_ranges(tile_blk_1, block_row_1);
+                                    crate::photometry::widen_ranges(block_row_0, tile_blk_0);
+                                    crate::photometry::widen_ranges(block_row_1, tile_blk_1);
                                     tile_blk_valid = true;
                                     r
                                 } else {
@@ -4183,9 +4183,9 @@ fn run_all6_p1_parts(
                                 )
                             };
                             let turns_below_cutoff =
-                                turns_blocks.iter().all(|&(_, hi)| hi < LUM_CUTOFF_160);
+                                crate::photometry::all_ranges_below(turns_blocks, LUM_CUTOFF_160);
                             let plain_below_cutoff =
-                                plain_blocks.iter().all(|&(_, hi)| hi < LUM_CUTOFF_160);
+                                crate::photometry::all_ranges_below(plain_blocks, LUM_CUTOFF_160);
 
                             // 5a. BT.1886 group (block-structured `detect_turns_and_joint_bits`).
                             let mut inline_scene_done = [false; 4];
@@ -12458,15 +12458,6 @@ fn ring_or_kept<'a, T>(
         None => older,
     };
     (&mut from[0][pixels], prev, older)
-}
-
-/// Merges one tile's per-16-pixel-column `(min, max)` luminance ranges into the band envelope.
-#[inline]
-fn merge_block_ranges(src: &[(u32, u32)], dst: &mut [(u32, u32)]) {
-    for (&(slo, shi), (dlo, dhi)) in src.iter().zip(dst.iter_mut()) {
-        *dlo = (*dlo).min(slo);
-        *dhi = (*dhi).max(shi);
-    }
 }
 
 /// Computes per-16×16-block `(min, max)` luminance across one band (used on repeated frames).
