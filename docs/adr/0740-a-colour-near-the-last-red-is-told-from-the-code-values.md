@@ -48,16 +48,21 @@ settles 99% of the pixels near their red with byte arithmetic on 32 pixels at a 
   `m * g + n * b < 64 * r` holds for the three pairs `m` and `n` of the cell.
 * Each `m` and `n` is a number for the column of the cell plus one for its row, so they come out of two byte
   shuffles of 16 entries. A search by simulated annealing found them: it kept every area inside of the true one
-  and made the three hold as many of the near colours of a feature film as it could. Nothing rests on the
-  search, because a test goes through every colour and every red.
+  and made the three hold as many of the near colours of a feature film as it could. It looked at each edge once
+  in every degree. In one cell a corner between two degrees let colours pass that are 0.2001 from a red, so one
+  number was raised by 1 afterwards. Nothing rests on the search, because a test goes through every colour and
+  every red.
 * The bounds are steps of the ratio of code values, fine from 0.5 to 0.95 and coarse above. So the test of
   ADR 0690 works on a pixel after a red too, and one pass answers both questions.
 * The pass writes masks for 64 blocks. The pixels it leaves open are looked at one by one afterwards.
 * The changes of a single channel, which two detectors share, get masks for 64 blocks in the same way. Straight
   lines over the tables of limits tell most changes that cannot become a red transition, before the tables
   are read.
-* This form runs on processors with AVX2, for 8-bit video of BT.709 under BT.1886. Everything else takes the
-  loops it took before, which read the new word.
+* The straight lines over the tables of limits need bounds that fit 8 bits. A curve whose bounds don't fit gets
+  no lines, and its changes go to the tables.
+* This form runs on processors with AVX2, for 8-bit video with the primaries of BT.709 under BT.1886, at a
+  distance of 1/5. Everything else, such as the primaries of BT.601, BT.2020 and P3, takes the loops it took
+  before, which read the new word.
 
 ### Consequences
 
@@ -74,11 +79,15 @@ settles 99% of the pixels near their red with byte arithmetic on 32 pixels at a 
 
 All tests are in `crates/seizurecheck-core/src/flash/red/`.
 `a_near_colour_is_within_a_fifth_of_every_red_of_the_cell` goes through every saturated red and every colour of
-both ranges with the real tables, and measures the distance of each colour that the lines let pass.
+both ranges with the real tables. It measures the distance of each colour that the lines let pass with the exact
+matrix of BT.709, which the distance rule itself uses. Two functions store the cell of a red, one with rounded
+coefficients and one with the exact matrix, and they choose different cells for some reds. The test counts such a
+red in both. The farthest colour is 0.19986 from a red in narrow range and 0.19989 in full range.
 `a_saturated_red_lies_in_its_cell` goes through the saturated reds.
 `a_bound_is_never_below_the_ratio_it_is_made_from` covers every ratio.
 `a_block_is_settled_as_its_pixels_are` compares the vector test with its scalar form on random blocks.
-`only_doomed_changes_are_dropped_and_few_are_left` goes through every colour on six curves.
+`only_doomed_changes_are_dropped_and_few_are_left` goes through every colour on six curves, and
+`a_bound_over_the_last_code_gives_no_lines` takes two curves whose bounds don't fit 8 bits.
 `share_single_with_tables_soa_matches_legacy_bit_for_bit` in `flash/red.rs` compares the whole state machine
 with the other form, and checks every stored bound against the state of its pixel.
 

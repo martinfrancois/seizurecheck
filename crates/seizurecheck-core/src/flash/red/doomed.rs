@@ -22,7 +22,8 @@ pub(super) struct Lines {
     /// `[slope, offset]`: a change of green or blue beside red `r` is doomed from
     /// `(slope * r + 16 * offset) / 128` of the third channel on, rounded down.
     other: [i8; 2],
-    /// A change of red is doomed from this green, this blue, or this sum of both on.
+    /// A change of red is doomed from this green, this blue, or this sum of both on. A sum over 255
+    /// counts as 255.
     with_red: [u8; 3],
 }
 
@@ -55,15 +56,15 @@ impl Lines {
             let most = open
                 .map(|(green, &blue)| value(green, i32::from(blue)))
                 .max();
-            u8::try_from(most.unwrap_or(-1) + 1).unwrap_or(u8::MAX)
+            u8::try_from(most.unwrap_or(-1) + 1).ok()
         };
         Some(Self {
             dark: u8::try_from(first).ok()?.checked_sub(1)?,
             other: best?.1,
             with_red: [
-                highest(|green, _| green),
-                highest(|_, blue| blue),
-                highest(|green, blue| green + blue),
+                highest(|green, _| green)?,
+                highest(|_, blue| blue)?,
+                highest(|green, blue| green + blue)?,
             ],
         })
     }
@@ -144,7 +145,7 @@ fearless_simd::kernel! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::colour::{Primaries, Range};
+    use crate::colour::{PngGamma, Primaries, Range};
     use crate::flash::red::SingleChannelLut;
     use crate::frame::BitDepth;
     use crate::photometry::{Photometer, PhotometricModel};
@@ -163,6 +164,26 @@ mod tests {
         (PhotometricModel::Gamma22, Range::Narrow),
         (PhotometricModel::Gamma28, Range::Full),
     ];
+
+    /// Red can become saturated beside a green and a blue whose sum is over 255, which no bound of
+    /// 8 bits says. Without lines such a change goes to the tables.
+    #[test]
+    fn a_bound_over_the_last_code_gives_no_lines() {
+        let steep = PngGamma::new(25_000).expect("a gamma");
+        for (model, range) in [
+            (PhotometricModel::Gamma28, Range::Narrow),
+            (PhotometricModel::PngGamma(steep), Range::Full),
+        ] {
+            let tables = tables(model, range);
+            let highest = (0..).zip(tables.max_other_for_red);
+            let sums = highest
+                .filter(|&(_, blue)| blue >= 0)
+                .map(|(green, blue): (i16, _)| green + blue);
+            assert!(sums.max() > Some(254), "{model:?} {range:?}");
+            let lines = Lines::new(&tables.max_other_for_red, &tables.max_other_for_gb);
+            assert_eq!(lines, None, "{model:?} {range:?}");
+        }
+    }
 
     /// Every colour and each channel that changes, in blocks of 64 blues.
     #[test]

@@ -22,7 +22,7 @@ pub(super) const UNIT: i16 = 64;
 pub(super) const LIMITS: [[[[i8; 16]; 2]; 2]; 3] = [
     [
         [[24, 24, 24, 32, 38, 47, 51, 53, 57, 61, 65, 69, 73, 78, 79, 81], [17, -25, 14, 13, 10, 16, 9, 9, 8, 7, 6, 5, 5, 2, 2, 2]],
-        [[15, 14, 9, -2, 1, -6, -2, 3, 5, 4, 4, 5, 3, 4, 10, 9], [-17, 22, -14, -14, -9, -20, -11, -11, -9, -9, -8, -5, -5, -1, -1, -3]],
+        [[15, 14, 9, -2, 1, -6, -2, 3, 5, 4, 4, 5, 3, 4, 10, 9], [-17, 23, -14, -14, -9, -20, -11, -11, -9, -9, -8, -5, -5, -1, -1, -3]],
     ],
     [
         [[-83, 7, 13, 6, 1, 21, 19, 26, 24, 34, 41, 43, 58, 57, 43, 73], [-31, 48, -88, 16, -36, 21, 15, 12, 8, 10, 7, 5, 2, -1, -1, 6]],
@@ -42,8 +42,8 @@ pub(super) const LIMITS: [[[[i8; 16]; 2]; 2]; 3] = [
 pub(super) mod tests {
     use super::*;
     use crate::colour::{Primaries, Range};
-    use crate::flash::red::encode_extreme_uv_bt709_fast;
     use crate::flash::red::packed::{NO_CELL, after_red, cell_middle};
+    use crate::flash::red::{encode_extreme_uv_bits, encode_extreme_uv_bt709_fast};
     use crate::frame::BitDepth;
     use crate::photometry::{Photometer, PhotometricModel};
 
@@ -61,21 +61,6 @@ pub(super) mod tests {
         lines(word)
             .into_iter()
             .all(|[a, b]| (a * green).saturating_add(b * blue) < UNIT * red)
-    }
-
-    fn place(light: [f64; 3]) -> [f64; 2] {
-        let of = |weights: [f64; 3]| -> f64 {
-            weights
-                .iter()
-                .zip(light)
-                .map(|(weight, light)| weight * light)
-                .sum()
-        };
-        let sum = of([937.0, 2_929.0, 1_053.0]);
-        [
-            of([422.0, 366.0, 185.0]) / sum,
-            of([490.0, 1_648.0, 166.0]) / sum,
-        ]
     }
 
     fn apart(one: [f64; 2], other: [f64; 2]) -> f64 {
@@ -119,16 +104,37 @@ pub(super) mod tests {
             );
             let table: &[u32; 256] = photometer.table().try_into().expect("256 codes");
             let black = photometer.code_steps().expect("BT.1886 has steps").black;
-            let light = |code: [u8; 3]| code.map(|code| table[usize::from(code)]);
-            let place = |code: [u8; 3]| place(light(code).map(f64::from));
+            let uvd = photometer.uvd_matrix();
+            // The true place, from the sums that `ChromaticityDistance::separates` compares.
+            #[expect(clippy::cast_precision_loss, reason = "the sums are below 2^53")]
+            let place = |code: [u8; 3]| {
+                let [u, v, sum] = photometer.chroma8(code).map(|part| part as f64);
+                [u / sum, v / sum]
+            };
+            let middle_of = |word: u16| {
+                #[expect(clippy::cast_precision_loss, reason = "both are below 2,048")]
+                cell_middle(word).map(|part| part as f64 / 2_048.0)
+            };
             let mut reds = vec![Vec::new(); 256];
+            let mut in_two_cells = 0;
             for code in every([black..=255, black..=150, black..=150]) {
-                let [red, green, blue] = light(code);
-                let cell = encode_extreme_uv_bt709_fast(code, table);
-                if red > 0 && red >= 4 * (green + blue) && cell != NO_CELL {
-                    reds[usize::from(cell)].push(place(code));
+                let [red, green, blue] = code.map(|code| table[usize::from(code)]);
+                if red == 0 || red < 4 * (green + blue) {
+                    continue;
+                }
+                // Either form may have stored the cell of a red that is not dark.
+                let cells = [
+                    encode_extreme_uv_bt709_fast(code, table),
+                    encode_extreme_uv_bits(code, table, &uvd),
+                ];
+                in_two_cells += usize::from(cells[0] != cells[1]);
+                for cell in cells.into_iter().filter(|&cell| cell != NO_CELL) {
+                    let red = place(code);
+                    assert!(apart(red, middle_of(after_red(0, cell))) < 0.01);
+                    reds[usize::from(cell)].push(red);
                 }
             }
+            assert!(in_two_cells > 0, "both forms agree on every red");
             let mut farthest = 0.0_f64;
             for (cell, reds) in (0_u16..).zip(reds) {
                 if reds.is_empty() {
@@ -136,8 +142,7 @@ pub(super) mod tests {
                 }
                 let reds = hull(reds);
                 let word = after_red(0, cell);
-                #[expect(clippy::cast_precision_loss, reason = "both are below 2,048")]
-                let middle = cell_middle(word).map(|part| part as f64 / 2_048.0);
+                let middle = middle_of(word);
                 let lines = lines(word);
                 for [_, green, blue] in every([0..=0, black..=255, black..=255]) {
                     let [g, b] = [green - black, blue - black].map(i32::from);
@@ -151,6 +156,7 @@ pub(super) mod tests {
                     };
                     assert!(near([above, green - black, blue - black], word));
                     let colour = place([red, green, blue]);
+                    // No red of the cell is 0.01 from its middle.
                     if apart(colour, middle) > 0.19 {
                         for &red in &reds {
                             farthest = farthest.max(apart(colour, red));
@@ -158,7 +164,8 @@ pub(super) mod tests {
                     }
                 }
             }
-            assert!(farthest < 0.2 - 1e-6, "{range:?}: {farthest}");
+            // The places are exact but for the rounding of `f64`.
+            assert!(farthest < 0.2 - 1e-9, "{range:?}: {farthest}");
             assert!(farthest > 0.198, "{range:?}: {farthest} leaves room");
         }
     }
