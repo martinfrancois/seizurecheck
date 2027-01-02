@@ -14,6 +14,8 @@
 // docs/adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 mod table;
 
 pub(crate) use table::CodeSteps;
@@ -1884,13 +1886,13 @@ fn measure_16_wide<const B_SUBSET: bool>(
     }
 }
 
-#[inline(never)]
+/// Measures a strip with the form of this processor. The steps are those of
+/// [`measure_strip_dual_own_8_bits_with`].
+#[inline]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::similar_names,
     clippy::fn_params_excessive_bools,
-    clippy::verbose_bit_mask,
     reason = "const-specialized dual-photometry SoA strip writing bit-packed 64-pixel red masks directly"
 )]
 fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
@@ -1931,6 +1933,235 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
     cutoffs_b: &[u32],
     mins_b: &mut [u32],
 ) -> [(u32, bool, bool); 2] {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        return avx2::strip::<B_SUBSET>(
+            avx2,
+            wr,
+            wg,
+            wb,
+            packed_max_gb,
+            red_175x_prefilter,
+            max_gb_a,
+            max_gb_b,
+            table_a,
+            table_b,
+            codes_r,
+            codes_g,
+            codes_b,
+            width,
+            masks,
+            lum_a,
+            lum_q_a,
+            red_a_bits,
+            block_row_a,
+            prev_block_row_a,
+            pla,
+            plq_a,
+            pra_bits,
+            prev_any_red_a,
+            lum_b,
+            lum_q_b,
+            red_b_bits,
+            block_row_b,
+            prev_block_row_b,
+            plb,
+            plq_b,
+            prb_bits,
+            prev_any_red_b,
+            cutoffs_a,
+            mins_a,
+            cutoffs_b,
+            mins_b,
+        );
+    }
+    measure_strip_dual_own_8_bits_plain::<B_SUBSET>(
+        wr,
+        wg,
+        wb,
+        packed_max_gb,
+        red_175x_prefilter,
+        max_gb_a,
+        max_gb_b,
+        table_a,
+        table_b,
+        codes_r,
+        codes_g,
+        codes_b,
+        width,
+        masks,
+        lum_a,
+        lum_q_a,
+        red_a_bits,
+        block_row_a,
+        prev_block_row_a,
+        pla,
+        plq_a,
+        pra_bits,
+        prev_any_red_a,
+        lum_b,
+        lum_q_b,
+        red_b_bits,
+        block_row_b,
+        prev_block_row_b,
+        plb,
+        plq_b,
+        prb_bits,
+        prev_any_red_b,
+        cutoffs_a,
+        mins_a,
+        cutoffs_b,
+        mins_b,
+    )
+}
+
+/// Measures a strip with the form that runs on every processor.
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::similar_names,
+    clippy::fn_params_excessive_bools,
+    reason = "const-specialized dual-photometry SoA strip writing bit-packed 64-pixel red masks directly"
+)]
+fn measure_strip_dual_own_8_bits_plain<const B_SUBSET: bool>(
+    wr: &[DualWeight; 256],
+    wg: &[DualWeight; 256],
+    wb: &[DualWeight; 256],
+    packed_max_gb: bool,
+    red_175x_prefilter: bool,
+    max_gb_a: &[u8],
+    max_gb_b: &[u8],
+    table_a: &[u32; 256],
+    table_b: &[u32; 256],
+    codes_r: &[u8],
+    codes_g: &[u8],
+    codes_b: &[u8],
+    width: usize,
+    masks: &[u64],
+    lum_a: &mut [u32],
+    lum_q_a: &mut [i16],
+    red_a_bits: &mut [u64],
+    block_row_a: &mut [(u32, u32)],
+    prev_block_row_a: Option<&[(u32, u32)]>,
+    pla: &[u32],
+    plq_a: Option<&[i16]>,
+    pra_bits: &[u64],
+    prev_any_red_a: bool,
+    lum_b: &mut [u32],
+    lum_q_b: &mut [i16],
+    red_b_bits: &mut [u64],
+    block_row_b: &mut [(u32, u32)],
+    prev_block_row_b: Option<&[(u32, u32)]>,
+    plb: &[u32],
+    plq_b: Option<&[i16]>,
+    prb_bits: &[u64],
+    prev_any_red_b: bool,
+    cutoffs_a: &[u32],
+    mins_a: &mut [u32],
+    cutoffs_b: &[u32],
+    mins_b: &mut [u32],
+) -> [(u32, bool, bool); 2] {
+    measure_strip_dual_own_8_bits_with::<B_SUBSET, _>(
+        measure_16::<B_SUBSET>,
+        wr,
+        wg,
+        wb,
+        packed_max_gb,
+        red_175x_prefilter,
+        max_gb_a,
+        max_gb_b,
+        table_a,
+        table_b,
+        codes_r,
+        codes_g,
+        codes_b,
+        width,
+        masks,
+        lum_a,
+        lum_q_a,
+        red_a_bits,
+        block_row_a,
+        prev_block_row_a,
+        pla,
+        plq_a,
+        pra_bits,
+        prev_any_red_a,
+        lum_b,
+        lum_q_b,
+        red_b_bits,
+        block_row_b,
+        prev_block_row_b,
+        plb,
+        plq_b,
+        prb_bits,
+        prev_any_red_b,
+        cutoffs_a,
+        mins_a,
+        cutoffs_b,
+        mins_b,
+    )
+}
+
+/// Measures a strip, with `measure` for each 16 pixels that changed. It is a part of each form of the
+/// strip, so that `measure` and the steps around it use the instructions of that form.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::fn_params_excessive_bools,
+    clippy::verbose_bit_mask,
+    reason = "const-specialized dual-photometry SoA strip writing bit-packed 64-pixel red masks directly"
+)]
+fn measure_strip_dual_own_8_bits_with<const B_SUBSET: bool, M>(
+    measure: M,
+    wr: &[DualWeight; 256],
+    wg: &[DualWeight; 256],
+    wb: &[DualWeight; 256],
+    packed_max_gb: bool,
+    red_175x_prefilter: bool,
+    max_gb_a: &[u8],
+    max_gb_b: &[u8],
+    table_a: &[u32; 256],
+    table_b: &[u32; 256],
+    codes_r: &[u8],
+    codes_g: &[u8],
+    codes_b: &[u8],
+    width: usize,
+    masks: &[u64],
+    lum_a: &mut [u32],
+    lum_q_a: &mut [i16],
+    red_a_bits: &mut [u64],
+    block_row_a: &mut [(u32, u32)],
+    prev_block_row_a: Option<&[(u32, u32)]>,
+    pla: &[u32],
+    plq_a: Option<&[i16]>,
+    pra_bits: &[u64],
+    prev_any_red_a: bool,
+    lum_b: &mut [u32],
+    lum_q_b: &mut [i16],
+    red_b_bits: &mut [u64],
+    block_row_b: &mut [(u32, u32)],
+    prev_block_row_b: Option<&[(u32, u32)]>,
+    plb: &[u32],
+    plq_b: Option<&[i16]>,
+    prb_bits: &[u64],
+    prev_any_red_b: bool,
+    cutoffs_a: &[u32],
+    mins_a: &mut [u32],
+    cutoffs_b: &[u32],
+    mins_b: &mut [u32],
+) -> [(u32, bool, bool); 2]
+where
+    M: Fn(
+        [&[DualWeight; 256]; 3],
+        [&[u8; 16]; 3],
+        Option<RedLimits<'_>>,
+        [&mut [u32; 16]; 2],
+        [&mut [i16; 16]; 2],
+    ) -> Measured16,
+{
     let mut max_a = 0_u32;
     let mut max_b = 0_u32;
     let mut any_red_a = false;
@@ -2260,7 +2491,7 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                     let Measured16 {
                         ranges: [(clo_a, chi_a), (clo_b, chi_b)],
                         candidates: [cand_a, cand_b],
-                    } = measure_16::<B_SUBSET>(
+                    } = measure(
                         [wr, wg, wb],
                         [r16, g16, b16],
                         (any_red_cand != 0).then_some((&gb16, limits)),
