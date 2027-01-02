@@ -6,6 +6,8 @@
 //! counter in hardware does, and only the digits of those counts are counted over the pixels of a
 //! cell. Added frame by frame, every word would be counted over each cell it reaches.
 
+use core::ops::Range;
+
 use super::{BAND_ROWS, BLOCK, Places, Started};
 use crate::flash::clock::FrameNumber;
 use crate::flash::counting::BandRing;
@@ -193,6 +195,23 @@ impl<'a, 'r> RunStarts<'a, 'r> {
     }
 }
 
+/// What the tiles of a band have given one map so far. Tiles below each other reach the same cells,
+/// so their runs are added up by pixel together.
+pub(crate) struct Waiting {
+    sums: PixelSums,
+    /// The first block that the sums are of, where there are any.
+    first: Option<usize>,
+}
+
+impl Waiting {
+    pub(crate) fn new() -> Self {
+        Self {
+            sums: PixelSums::new(),
+            first: None,
+        }
+    }
+}
+
 impl Started {
     /// Adds the runs of map `map` that start in the `frames` of a batch in band `band`. It adds
     /// what [`Self::add`] adds when it gets each block of each of these frames.
@@ -201,8 +220,26 @@ impl Started {
     pub(crate) fn add_batch(
         &mut self,
         places: &Places,
+        place: [usize; 2],
+        starts: RunStarts<'_, '_>,
+        frames: &[FrameNumber],
+    ) {
+        let mut waiting = Waiting::new();
+        let blocks = 0..starts.own.block_count();
+        self.add_tile(places, &mut waiting, place, starts, blocks, frames);
+        self.finish_tiles(places, &mut waiting, place);
+    }
+
+    /// [`Self::add_batch`] for the blocks `of_tile` of the band, which are whole tiles of the
+    /// counter. Some of it stays in `waiting` until [`Self::finish_tiles`]. The sooner it comes
+    /// after the frames of the tile, the less of the starts has left the cache.
+    pub(crate) fn add_tile(
+        &mut self,
+        places: &Places,
+        waiting: &mut Waiting,
         [map, band]: [usize; 2],
         starts: RunStarts<'_, '_>,
+        of_tile: Range<usize>,
         frames: &[FrameNumber],
     ) {
         assert!(frames.len() <= MOST_FRAMES, "more frames than the ring has");
@@ -213,38 +250,45 @@ impl Started {
         let in_a_row = width / BLOCK;
         // Blocks below each other have the same pieces where each row has whole blocks.
         let has_rows = width.is_multiple_of(BLOCK)
+            && in_a_row <= COLUMNS
             && tiles
                 .iter()
                 .all(|&tile| tile >= blocks || tile.is_multiple_of(in_a_row));
-        let mut sums = PixelSums::new();
-        let mut first = 0;
-        while first < blocks {
-            // The blocks side by side, and how many such groups lie below each other in one row
-            // of cells.
-            let (columns, rows) = if has_rows {
-                let row = first / in_a_row;
-                let of_row = |row: usize| places.first_cells[band * BAND_ROWS + row];
-                let rows = (row..blocks / in_a_row)
-                    .take_while(|&below| of_row(below) == of_row(row))
-                    .count();
-                (in_a_row - first % in_a_row, rows)
+        let cells_of = |block: usize| places.first_cells[band * BAND_ROWS + block / in_a_row];
+        let mut first = of_tile.start;
+        while first < of_tile.end {
+            let columns = if has_rows {
+                in_a_row
             } else {
                 let left = tiles.map(|tile| tile - first % tile);
-                (left[0].min(left[1]).min(blocks - first), 1)
+                left[0].min(left[1]).min(of_tile.end - first).min(COLUMNS)
             };
-            let columns = columns.min(COLUMNS);
-            sums.clear(columns);
-            for row in 0..rows {
-                for &frame in frames {
-                    starts.add_to(&mut sums, first + row * in_a_row, frame);
-                }
+            let goes_on = has_rows
+                && waiting
+                    .first
+                    .is_some_and(|waiting| cells_of(waiting) == cells_of(first));
+            if !goes_on {
+                self.finish_tiles(places, waiting, [map, band]);
+                waiting.sums.clear(columns);
+                waiting.first = Some(first);
             }
-            sums.add_rows();
-            self.add_sums(places, [map, band, first], &sums);
+            for &frame in frames {
+                starts.add_to(&mut waiting.sums, first, frame);
+            }
             first += columns;
-            if has_rows && first.is_multiple_of(in_a_row) {
-                first += (rows - 1) * in_a_row;
-            }
+        }
+    }
+
+    /// Adds what is left in `waiting`.
+    pub(crate) fn finish_tiles(
+        &mut self,
+        places: &Places,
+        waiting: &mut Waiting,
+        [map, band]: [usize; 2],
+    ) {
+        if let Some(first) = waiting.first.take() {
+            waiting.sums.add_rows();
+            self.add_sums(places, [map, band, first], &waiting.sums);
         }
     }
 

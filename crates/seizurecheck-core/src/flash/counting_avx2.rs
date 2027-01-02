@@ -13,18 +13,20 @@
 //! compare them.
 
 use core::arch::x86_64::{
-    __m256i, _mm_add_epi64, _mm_cvtsi128_si32, _mm_unpackhi_epi64, _mm256_add_epi8,
-    _mm256_and_si256, _mm256_andnot_si256, _mm256_castsi128_si256, _mm256_castsi256_pd,
-    _mm256_castsi256_si128, _mm256_cmpeq_epi64, _mm256_extracti128_si256, _mm256_inserti128_si256,
-    _mm256_maddubs_epi16, _mm256_movemask_pd, _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8,
-    _mm256_set1_epi64x, _mm256_setr_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
-    _mm256_srli_epi16, _mm256_sub_epi8, _mm256_testz_si256, _mm256_unpackhi_epi64,
-    _mm256_unpacklo_epi64, _mm256_xor_si256,
+    __m256i, _mm_add_epi16, _mm_add_epi64, _mm_cvtsi64_si128, _mm_cvtsi128_si32, _mm_cvtsi128_si64,
+    _mm_unpackhi_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_andnot_si256,
+    _mm256_castsi128_si256, _mm256_castsi256_pd, _mm256_castsi256_si128, _mm256_cmpeq_epi64,
+    _mm256_extracti128_si256, _mm256_inserti128_si256, _mm256_maddubs_epi16, _mm256_movemask_pd,
+    _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_set1_epi64x, _mm256_setr_epi8,
+    _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_sub_epi8,
+    _mm256_testz_si256, _mm256_unpackhi_epi64, _mm256_unpacklo_epi64, _mm256_xor_si256,
 };
 
 use super::clock::FrameNumber;
 use super::counting::{bs_active_levels_mask, bs_all_levels_mask};
-use super::counting_bs::{BitSlicedBand, BitSlicedCore, BsDeltaAcc, EpochMasks};
+use super::counting_bs::{
+    BitSlicedBand, BitSlicedCore, BsDeltaAcc, EpochMasks, saturating_sub_const_u6,
+};
 use crate::simd::Avx2;
 
 /// The blocks that go through a kernel together, one in each lane of a vector.
@@ -94,6 +96,16 @@ impl<'a> Tiles<'a> {
             per_row,
             places,
             dirty,
+        }
+    }
+
+    /// The places of four blocks of the pass, which only a histogram has.
+    #[inline]
+    fn places_of<const TILED: bool>(&self, at: [usize; GROUP]) -> [u16; GROUP] {
+        if TILED {
+            at.map(|block| self.places[block])
+        } else {
+            [0; GROUP]
         }
     }
 }
@@ -210,8 +222,8 @@ fn ones_of_bytes(bits: __m256i) -> __m256i {
 struct Levels<'t, 'a> {
     totals: &'t mut [__m256i; 11],
     tiles: &'t mut Tiles<'a>,
-    /// The blocks of the group, counted from the first block of the pass.
-    at: [usize; GROUP],
+    /// The place of each block of the group in a row of the histogram.
+    places: [u16; GROUP],
 }
 
 /// Adds the pixels that reach a level and takes off those that leave it, byte by byte, and with
@@ -224,32 +236,37 @@ fn change_level<const GAINS: bool, const TILED: bool>(
     reach: __m256i,
     leave: __m256i,
 ) {
-    let down = ones_of_bytes(leave);
-    let up = if GAINS {
+    let more = if GAINS {
         ones_of_bytes(reach)
     } else {
         _mm256_setzero_si256()
     };
+    let change = _mm256_sub_epi8(more, ones_of_bytes(leave));
     let total = &mut levels.totals[level];
-    *total = _mm256_add_epi8(_mm256_sub_epi8(*total, down), up);
+    *total = _mm256_add_epi8(*total, change);
     if TILED && level < 7 {
         // Two neighbouring bytes together count 16 columns, and a word of the histogram has four
         // such counts. Two blocks of a group may share a word, so the words change one after the
         // other.
-        let pairs = _mm256_set1_epi8(1);
-        let up: [u64; GROUP] = bytemuck::cast(_mm256_maddubs_epi16(up, pairs));
-        let down: [u64; GROUP] = bytemuck::cast(_mm256_maddubs_epi16(down, pairs));
+        let change = _mm256_maddubs_epi16(_mm256_set1_epi8(1), change);
+        let pairs = [
+            _mm256_castsi256_si128(change),
+            _mm256_extracti128_si256::<1>(change),
+        ];
         let tiles = &mut *levels.tiles;
         let row = &mut tiles.words[level * tiles.per_row..][..tiles.per_row];
-        let mut any = 0;
-        for lane in 0..GROUP {
-            let word = &mut row[usize::from(tiles.places[levels.at[lane]])];
-            *word = word.wrapping_add(up[lane]).wrapping_sub(down[lane]);
-            any |= up[lane] | down[lane];
+        for (pair, blocks) in pairs.into_iter().zip(levels.places.as_chunks::<2>().0) {
+            for (change, &block) in [pair, _mm_unpackhi_epi64(pair, pair)]
+                .into_iter()
+                .zip(blocks)
+            {
+                let word = &mut row[usize::from(block)];
+                let counts = _mm_add_epi16(_mm_cvtsi64_si128(word.cast_signed()), change);
+                *word = _mm_cvtsi128_si64(counts).cast_unsigned();
+            }
         }
-        if any != 0 {
-            *tiles.dirty |= 1 << level;
-        }
+        let has_change = !is_empty(_mm256_or_si256(reach, leave));
+        *tiles.dirty |= u8::from(has_change) << level;
     }
 }
 
@@ -482,8 +499,8 @@ fearless_simd::kernel!(
             // gain one.
             let levels = Levels {
                 totals: &mut totals,
+                places: tiles.places_of::<TILED>(at),
                 tiles: &mut tiles,
-                at,
             };
             let count_now = change_counts::<WIDE, true, TILED>(
                 count,
@@ -551,8 +568,8 @@ fearless_simd::kernel!(
             let count = six_planes(four.map(|block| &block.cnt));
             let levels = Levels {
                 totals: &mut totals,
+                places: tiles.places_of::<TILED>(at),
                 tiles: &mut tiles,
-                at,
             };
             let count_now = change_counts::<WIDE, false, TILED>(count, zero, load(leaving), levels);
             for pair in 0..3 {
@@ -565,6 +582,49 @@ fearless_simd::kernel!(
         add_levels(&mut totals[..levels], delta);
     }
 );
+
+fearless_simd::kernel!(
+    /// Takes `shift`, which is below 64, off the offsets of the last transitions of every block.
+    /// They stop at 0.
+    fn move_offsets_kernel(avx2: Avx2, core: &mut [[BitSlicedCore; GROUP]], shift: u32) {
+        let digit = |place: u32| splat(if (shift >> place) & 1 == 0 { 0 } else { !0 });
+        let shift = [digit(0), digit(1), digit(2), digit(3), digit(4), digit(5)];
+        for four in core {
+            let mut last = six_planes(four.each_ref().map(|block| &block.last_tr_off));
+            let mut borrow = _mm256_setzero_si256();
+            for (plane, &less) in last.iter_mut().zip(&shift) {
+                let differs = _mm256_xor_si256(*plane, less);
+                *plane = _mm256_xor_si256(differs, borrow);
+                // Where the two digits are the same, the borrow stays. Else it is the digit of `less`.
+                let change = _mm256_and_si256(differs, _mm256_xor_si256(borrow, less));
+                borrow = _mm256_xor_si256(borrow, change);
+            }
+            for pair in 0..3 {
+                let lasts = words([
+                    without(last[2 * pair], borrow),
+                    without(last[2 * pair + 1], borrow),
+                ]);
+                for (block, lasts) in four.iter_mut().zip(lasts) {
+                    block.last_tr_off.as_chunks_mut::<2>().0[pair] = lasts;
+                }
+            }
+        }
+    }
+);
+
+/// Takes `shift` off the offsets of the last transitions of every block in `core`, which stop at 0.
+pub(super) fn move_offsets(avx2: Avx2, core: &mut [BitSlicedCore], shift: u32) {
+    let (groups, rest) = core.as_chunks_mut::<GROUP>();
+    let rest = if shift < 64 {
+        move_offsets_kernel(avx2, groups, shift);
+        rest
+    } else {
+        core
+    };
+    for block in rest {
+        saturating_sub_const_u6(&mut block.last_tr_off, shift);
+    }
+}
 
 /// Fills the lanes after the last picked block with the first block of their group, and returns the
 /// number of groups. Those lanes have no words set, so the kernels change nothing through them.
@@ -648,17 +708,17 @@ fn leaving_pass<const GROUPS: usize>(
 ) {
     let mut at = [[0_u32; GROUP]; GROUPS];
     let mut leaving = [[0_u64; GROUP]; GROUPS];
-    let mut picked = 0;
+    let old_row = &bs.start_ring[runs.old_ring_row..][..runs.blocks];
+    let picked = runs.exp_blocks.count_ones() as usize;
+    let places = at
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(leaving.as_flattened_mut());
     let mut rest = runs.exp_blocks;
-    while rest != 0 {
+    for (at, leaving) in places.take(picked) {
         let i = rest.trailing_zeros();
         rest &= rest - 1;
-        let exp = bs.start_ring[runs.old_ring_row + i as usize];
-        if exp != 0 {
-            at[picked / GROUP][picked % GROUP] = i;
-            leaving[picked / GROUP][picked % GROUP] = exp;
-            picked += 1;
-        }
+        (*at, *leaving) = (i, old_row[i as usize]);
     }
     let groups = close_last_group(&mut at, picked);
     let (at, leaving) = (&at[..groups], &leaving[..groups]);
@@ -700,19 +760,27 @@ fn changed_pass<const GROUPS: usize, const WRITE_NS_PN: bool>(
     let mut rise_starts = [[0_u64; GROUP]; GROUPS];
     let mut fall_paused = [[0_u64; GROUP]; GROUPS];
     let mut leaving = [[0_u64; GROUP]; GROUPS];
-    let mut picked = 0;
+    let old_row = &bs.start_ring[old_base..][..pass.blocks];
+    let (rise, fall) = (pass.rise, &pass.fall[..pass.rise.len()]);
+    let picked = pass.tr_blocks.count_ones() as usize;
+    let places = at
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(leaving.as_flattened_mut());
+    let rows = rise_starts
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(fall_paused.as_flattened_mut());
     let mut changed = pass.tr_blocks;
-    while changed != 0 {
-        let i = changed.trailing_zeros();
+    for ((at, leaving), (rising, falling)) in places.zip(rows).take(picked) {
+        let block = changed.trailing_zeros();
         changed &= changed - 1;
-        let (group, lane) = (picked / GROUP, picked % GROUP);
-        at[group][lane] = i;
-        rise_starts[group][lane] = pass.rise[i as usize];
-        fall_paused[group][lane] = pass.fall[i as usize];
-        if (pass.exp_blocks >> i) & 1 != 0 {
-            leaving[group][lane] = bs.start_ring[old_base + i as usize];
-        }
-        picked += 1;
+        let i = block as usize;
+        // A block that loses no run has old words in the ring. Which blocks do is hard to predict,
+        // so there is no branch on it.
+        let loses = 0_u64.wrapping_sub(pass.exp_blocks >> block & 1);
+        (*at, *leaving) = (block, old_row[i] & loses);
+        (*rising, *falling) = (rise[i], fall[i]);
     }
     let groups = close_last_group(&mut at, picked);
     let rows = Rows {
@@ -742,11 +810,13 @@ fn changed_pass<const GROUPS: usize, const WRITE_NS_PN: bool>(
     // them.
     let all_levels = bs_all_levels_mask(pass.max_ring);
     let mut new_starts = 0_u64;
-    for place in 0..picked {
-        let (group, lane) = (place / GROUP, place % GROUP);
-        let i = at[group][lane] as usize;
-        let ns = rise_starts[group][lane];
-        let pn = fall_paused[group][lane];
+    let starts = rise_starts
+        .as_flattened()
+        .iter()
+        .zip(fall_paused.as_flattened());
+    let places = at.as_flattened().iter().zip(starts).take(picked);
+    for (place, (&i, (&ns, &pn))) in places.enumerate() {
+        let i = i as usize;
         if ns != 0 {
             bs.start_ring[now_base + i] = ns;
             new_starts |= 1_u64 << i;
@@ -1142,6 +1212,38 @@ mod tests {
                 );
                 assert_eq!(newest[0], newest[1], "{what}: levels with a new run");
                 assert_eq!(plain_out, wide_out, "{what}: starts for the caller");
+            }
+        }
+    }
+
+    #[test]
+    fn the_offsets_of_four_blocks_move_as_those_of_one() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let mut random = Random(0x0FF5_E701);
+        for blocks in [0, 1, 3, 4, 5, 8, 31] {
+            let core: Vec<_> = (0..blocks)
+                .map(|_| BitSlicedCore {
+                    cnt: core::array::from_fn(|_| random.next()),
+                    last_tr_off: core::array::from_fn(|_| random.next() | random.next()),
+                    has_dir: random.next(),
+                    last_dir: random.next(),
+                    ..BitSlicedCore::default()
+                })
+                .collect();
+            for shift in (0..=65).chain([u32::MAX]) {
+                let mut wide = core.clone();
+                move_offsets(avx2, &mut wide, shift);
+                let mut plain = core.clone();
+                for block in &mut plain {
+                    saturating_sub_const_u6(&mut block.last_tr_off, shift);
+                }
+                assert_eq!(
+                    format!("{wide:?}"),
+                    format!("{plain:?}"),
+                    "{blocks}, {shift}"
+                );
             }
         }
     }

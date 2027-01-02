@@ -14,7 +14,7 @@ use crate::bands::{BAND_ROWS, Bands};
 
 mod batch;
 
-pub(crate) use batch::RunStarts;
+pub(crate) use batch::{RunStarts, Waiting};
 
 /// The most cells along the longer side of a frame.
 const MOST_CELLS: usize = 32;

@@ -2037,11 +2037,9 @@ impl BitSlicedBand {
             return;
         }
         let shift = new_epoch - self.band_epoch;
+        self.move_last_transitions(shift);
         if !self.pause_blocks.is_empty() && self.band_newest_pause >= self.band_epoch {
             for (core, pb) in self.core.iter_mut().zip(&mut self.pause_blocks) {
-                if core.has_dir != 0 {
-                    saturating_sub_const_u6(&mut core.last_tr_off, shift);
-                }
                 if core.pause_any != 0 {
                     if core.blk_newest_pause < new_epoch {
                         *pb = [0; 6];
@@ -2052,14 +2050,21 @@ impl BitSlicedBand {
                     }
                 }
             }
-        } else {
-            for core in &mut self.core {
-                if core.has_dir != 0 {
-                    saturating_sub_const_u6(&mut core.last_tr_off, shift);
-                }
-            }
         }
         self.band_epoch = new_epoch;
+    }
+
+    /// Takes `shift` frames off the offset of the last transition of every pixel.
+    fn move_last_transitions(&mut self, shift: u32) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = crate::simd::avx2() {
+            return super::counting_avx2::move_offsets(avx2, &mut self.core, shift);
+        }
+        for core in &mut self.core {
+            if core.has_dir != 0 {
+                saturating_sub_const_u6(&mut core.last_tr_off, shift);
+            }
+        }
     }
 
     /// Returns this band's current bit-sliced epoch (`0` if uninitialized).

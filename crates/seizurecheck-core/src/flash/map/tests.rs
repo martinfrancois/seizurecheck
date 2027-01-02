@@ -125,6 +125,9 @@ fn count_batch(
             let mut at_once = Started::of_maps(1);
             at_once.add_batch(&places, [0, band], starts, &numbers);
             assert_eq!(at_once, by_frame);
+            let tile = ring.blocks_of_a_tile();
+            let by_tile = started_by_tile(&places, band, starts, tile, &numbers);
+            assert_eq!(by_tile, by_frame);
         }
         map.add(&by_frame, 0);
         ring.finish_batch_frames(last, window_from(last, window));
@@ -133,6 +136,24 @@ fn count_batch(
         counter.apply_batch_frame_record(plan, recorded);
     }
     map.took(last);
+}
+
+/// The runs of a batch in one band, taken from one tile of `tile` blocks after the other.
+fn started_by_tile(
+    places: &Places,
+    band: usize,
+    starts: RunStarts<'_, '_>,
+    tile: usize,
+    numbers: &[FrameNumber],
+) -> Started {
+    let (mut started, mut waiting) = (Started::of_maps(1), Waiting::new());
+    let blocks = starts.own.block_count();
+    for first in (0..blocks).step_by(tile) {
+        let of_tile = first..(first + tile).min(blocks);
+        started.add_tile(places, &mut waiting, [0, band], starts, of_tile, numbers);
+    }
+    started.finish_tiles(places, &mut waiting, [0, band]);
+    started
 }
 
 #[test]
@@ -295,6 +316,7 @@ fn count_twins(
                 let numbers: Vec<_> = (1..=number).rev().take(frames).collect();
                 let mut at_once = Started::of_maps(1);
                 at_once.add_batch(&places, [0, 0], starts, &numbers);
+                assert_eq!(started_by_tile(&places, 0, starts, 24, &numbers), at_once);
                 let mut one_by_one = Started::default();
                 for started in by_frame.iter().rev().take(frames) {
                     one_by_one.join(places.grid, started);

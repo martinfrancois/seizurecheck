@@ -9,18 +9,23 @@ const LANES: usize = 4;
 /// The counts of four neighbouring blocks: a word for each block in each of the six digits.
 type Group = [[u64; LANES]; 6];
 
-/// The groups that the blocks of one word of a tile's bitmap can touch.
-const GROUPS: usize = 64 / LANES + 1;
+/// The groups that the blocks of one word of a tile's bitmap fill.
+const GROUPS: usize = 64 / LANES;
 
-/// Adds 1 to the counts of the pixels in `starts`, or takes 1 off. No count passes its ends.
+/// Adds 1 to the counts of the pixels in `starts`, or takes 1 off, in the blocks whose bit is set
+/// in `marks`. No count passes its ends. At most [`GROUPS`] groups have a bit there.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
     reason = "compiled once for every processor and once for those with AVX2"
 )]
-fn step_counts<const JOINS: bool>(groups: &mut [Group], starts: &[[u64; LANES]; GROUPS]) {
-    for (group, starts) in groups.iter_mut().zip(starts) {
-        let mut carry = *starts;
+fn step_counts<const JOINS: bool>(groups: &mut [Group], starts: &[[u64; LANES]], marks: u64) {
+    let mut marks = marks;
+    for (group, starts) in groups.iter_mut().zip(starts).take(GROUPS) {
+        // A branch on a group without a mark costs more than the work for it.
+        let mut carry: [u64; LANES] =
+            core::array::from_fn(|lane| starts[lane] & 0_u64.wrapping_sub(marks >> lane & 1));
+        marks >>= LANES;
         for digit in group {
             for (digit, carry) in digit.iter_mut().zip(&mut carry) {
                 let next = if JOINS { *digit } else { !*digit } & *carry;
@@ -37,10 +42,20 @@ fearless_simd::kernel! {
     fn step_counts_avx2<const JOINS: bool>(
         _avx2: Avx2,
         groups: &mut [Group],
-        starts: &[[u64; LANES]; GROUPS],
+        starts: &[[u64; LANES]],
+        marks: u64,
     ) {
-        step_counts::<JOINS>(groups, starts);
+        step_counts::<JOINS>(groups, starts, marks);
     }
+}
+
+/// [`step_counts`] in the form for this processor.
+fn step<const JOINS: bool>(groups: &mut [Group], starts: &[[u64; LANES]], marks: u64) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        return step_counts_avx2::<JOINS>(avx2, groups, starts, marks);
+    }
+    step_counts::<JOINS>(groups, starts, marks);
 }
 
 /// How many runs each pixel of a band has, for a walk through the frames of a batch.
@@ -78,8 +93,6 @@ impl BandCounts {
         if band.slot_frame[slot] != frame {
             return false;
         }
-        #[cfg(target_arch = "x86_64")]
-        let avx2 = crate::simd::avx2();
         let (tile_blocks, words) = (band.tile_blocks, band.tile_bmp_words);
         let mut changed = false;
         for tile in 0..band.num_tiles {
@@ -95,20 +108,23 @@ impl BandCounts {
                 }
                 changed = true;
                 let row = &band.start_ring[of_slot * tile_blocks + word * 64..];
-                let mut starts = [[0; LANES]; GROUPS];
+                let groups = &mut self.0[first / LANES..];
+                if tile_blocks.is_multiple_of(LANES) {
+                    step::<JOINS>(groups, row.as_chunks().0, blocks);
+                    continue;
+                }
+                // The blocks of the word may begin inside a group.
+                let mut starts = [[0; LANES]; GROUPS + 1];
                 while blocks != 0 {
                     let block = blocks.trailing_zeros() as usize;
                     blocks &= blocks - 1;
                     let at = first % LANES + block;
                     starts[at / LANES][at % LANES] = row[block];
                 }
-                let groups = &mut self.0[first / LANES..];
-                #[cfg(target_arch = "x86_64")]
-                if let Some(avx2) = avx2 {
-                    step_counts_avx2::<JOINS>(avx2, groups, &starts);
-                    continue;
+                step::<JOINS>(groups, &starts[..GROUPS], !0);
+                if let Some(last) = groups.get_mut(GROUPS..) {
+                    step::<JOINS>(last, &starts[GROUPS..], !0);
                 }
-                step_counts::<JOINS>(groups, &starts);
             }
         }
         changed
@@ -152,8 +168,15 @@ mod tests {
             for step in 0..400 {
                 // Up to 63 and back to 0, with pixels that stay where they are.
                 let joins = step % 126 < 63;
+                let marks = if step % 4 < 3 { !0 } else { random() };
                 let mut starts = [[0; LANES]; GROUPS];
-                for (word, counts) in starts.iter_mut().flatten().zip(&mut expected) {
+                let blocks = starts.iter_mut().flatten().zip(&mut expected);
+                for (block, (word, counts)) in blocks.enumerate() {
+                    if marks >> block & 1 == 0 {
+                        // The word of a block without a mark is from an older frame.
+                        *word = random();
+                        continue;
+                    }
                     let wanted = if step % 2 == 0 { !0 } else { random() };
                     for (bit, count) in counts.iter_mut().enumerate() {
                         let can = if joins { *count < 63 } else { *count > 0 };
@@ -165,11 +188,11 @@ mod tests {
                 }
                 let mut wide = plain.clone();
                 if joins {
-                    step_counts::<true>(&mut plain, &starts);
-                    step_counts_avx2::<true>(avx2, &mut wide, &starts);
+                    step_counts::<true>(&mut plain, &starts, marks);
+                    step_counts_avx2::<true>(avx2, &mut wide, &starts, marks);
                 } else {
-                    step_counts::<false>(&mut plain, &starts);
-                    step_counts_avx2::<false>(avx2, &mut wide, &starts);
+                    step_counts::<false>(&mut plain, &starts, marks);
+                    step_counts_avx2::<false>(avx2, &mut wide, &starts, marks);
                 }
                 assert_eq!(plain, wide, "step {step}");
                 let counts = BandCounts(wide);

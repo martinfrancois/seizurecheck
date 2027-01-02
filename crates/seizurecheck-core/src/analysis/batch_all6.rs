@@ -222,7 +222,7 @@ use crate::flash::detection::{
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::extended::BoundsNeeded;
-use crate::flash::map::{Grid, RunStarts, Started, Tally};
+use crate::flash::map::{Grid, RunStarts, Started, Tally, Waiting};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -2478,6 +2478,12 @@ fn run_all6_p1_parts(
                     let maps_wait = mapped_counts_ref
                         .iter()
                         .all(|&(bpos, _)| job.run_starts(bpos, &plan_ref.twin_parent_pos).are_sliced());
+
+                    let mut waiting_maps: Vec<Waiting> = mapped_counts_ref
+                        .iter()
+                        .filter(|_| maps_wait)
+                        .map(|_| Waiting::new())
+                        .collect();
 
                     for tile_idx in 0..num_tiles {
                         let row_off = tile_idx * tile_rows;
@@ -5699,6 +5705,24 @@ fn run_all6_p1_parts(
                         for (bpos, ring) in job.counts.iter_mut().enumerate() {
                             ring.commit_tile_newest(t_blk0, t_blk1, &scratch.tile_newest[bpos]);
                         }
+                        // A batch has no frame that isn't reported, as no time range is set, so the
+                        // maps may take the runs of all its frames with the last one.
+                        if maps_wait && let Some(last) = frames_out.last_mut() {
+                            let started = &mut last.get_mut().expect("unpoisoned").started;
+                            let maps = mapped_counts_ref.iter().zip(&mut waiting_maps);
+                            for (map, (&(bpos, ref places), waiting)) in maps.enumerate() {
+                                let starts = job.run_starts(bpos, &plan_ref.twin_parent_pos);
+                                let (place, blocks) = ([map, band], t_blk0..t_blk1);
+                                started.add_tile(
+                                    places,
+                                    waiting,
+                                    place,
+                                    starts,
+                                    blocks,
+                                    batch_numbers_ref,
+                                );
+                            }
+                        }
                         if let Some(tile_slot) = tile_stayed_attached.get_mut(tile_idx) {
                             for (dst, &detached) in tile_slot.iter_mut().zip(&sc_detached).take(num_reds) {
                                 *dst = !detached;
@@ -5710,13 +5734,11 @@ fn run_all6_p1_parts(
                         ring.finish_batch_frames(last_batch_num, last_batch_wf);
                     }
 
-                    // A batch has no frame that isn't reported, as no time range is set, so the map
-                    // may take the runs of all its frames with the last one.
                     if maps_wait && let Some(last) = frames_out.last_mut() {
                         let started = &mut last.get_mut().expect("unpoisoned").started;
-                        for (map, &(bpos, ref places)) in mapped_counts_ref.iter().enumerate() {
-                            let starts = job.run_starts(bpos, &plan_ref.twin_parent_pos);
-                            started.add_batch(places, [map, band], starts, batch_numbers_ref);
+                        let maps = mapped_counts_ref.iter().zip(&mut waiting_maps);
+                        for (map, ((_, places), waiting)) in maps.enumerate() {
+                            started.finish_tiles(places, waiting, [map, band]);
                         }
                     }
 
