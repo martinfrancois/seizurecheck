@@ -16,11 +16,13 @@ use core::arch::x86_64::{
     __m256i, _mm_add_epi16, _mm_add_epi64, _mm_cvtsi64_si128, _mm_cvtsi128_si32, _mm_cvtsi128_si64,
     _mm_unpackhi_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_andnot_si256,
     _mm256_castsi128_si256, _mm256_castsi256_pd, _mm256_castsi256_si128, _mm256_cmpeq_epi64,
-    _mm256_extracti128_si256, _mm256_inserti128_si256, _mm256_maddubs_epi16, _mm256_movemask_pd,
-    _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_set1_epi64x, _mm256_setr_epi8,
-    _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_sub_epi8,
-    _mm256_testz_si256, _mm256_unpackhi_epi64, _mm256_unpacklo_epi64, _mm256_xor_si256,
+    _mm256_cmpgt_epi64, _mm256_extracti128_si256, _mm256_inserti128_si256, _mm256_maddubs_epi16,
+    _mm256_movemask_pd, _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_set1_epi64x,
+    _mm256_setr_epi8, _mm256_setr_epi64x, _mm256_setzero_si256, _mm256_shuffle_epi8,
+    _mm256_srli_epi16, _mm256_sub_epi8, _mm256_testz_si256, _mm256_unpackhi_epi64,
+    _mm256_unpacklo_epi64, _mm256_xor_si256,
 };
+use core::hint::select_unpredictable;
 
 use super::clock::FrameNumber;
 use super::counting::{bs_active_levels_mask, bs_all_levels_mask};
@@ -56,14 +58,63 @@ pub(super) struct TilePass<'a> {
     pub(super) max_ring: usize,
 }
 
-/// The words of the blocks with transitions, four blocks in each entry.
-struct Rows<'a> {
-    /// In: the rising transitions. Out: the runs that start.
-    rise_starts: &'a mut [[u64; GROUP]],
-    /// In: the falling transitions. Out: the runs that start after a pause.
-    fall_paused: &'a mut [[u64; GROUP]],
-    /// The runs that started in the frame that leaves the window.
-    leaving: &'a [[u64; GROUP]],
+/// The blocks with transitions of a pass, one bit each, and the words that it reads, one for each of
+/// its blocks.
+struct Words<'a> {
+    tr_blocks: u64,
+    rise: &'a [u64],
+    fall: &'a [u64],
+    /// The runs that started in the frame that leaves the window. A word counts only where its block
+    /// is in `exp_blocks`.
+    leaving: &'a [u64],
+    exp_blocks: u64,
+}
+
+/// Room for what the kernel finds in the blocks with transitions, four blocks in each entry, in the
+/// order of the blocks. The last entry may have less than four: its other lanes hold no run.
+struct Found<'a> {
+    at: &'a mut [[u32; GROUP]],
+    /// The runs that start, and those of them that start after a pause.
+    starts: &'a mut [[u64; GROUP]],
+    paused: &'a mut [[u64; GROUP]],
+}
+
+/// One bit for each lane of a [`Found`], the first lane of the first entry lowest.
+struct Lanes {
+    /// A run starts.
+    starts: u64,
+    /// A run starts after a pause.
+    paused: u64,
+    /// A pixel may have six runs or more.
+    deep: u64,
+}
+
+/// The lowest four blocks in `blocks`, which it takes out. Where fewer are left, the first one
+/// stands in the other lanes too, and the second value has a bit only for the lanes before them.
+/// `blocks` has one at least.
+#[inline]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
+fn next_four(blocks: &mut u64) -> ([u32; GROUP], __m256i) {
+    let left = i64::from(blocks.count_ones());
+    let first = blocks.trailing_zeros();
+    let at = core::array::from_fn(|_| {
+        let block = if *blocks == 0 {
+            first
+        } else {
+            blocks.trailing_zeros()
+        };
+        *blocks &= blocks.wrapping_sub(1);
+        block
+    });
+    let taken = _mm256_cmpgt_epi64(_mm256_set1_epi64x(left), _mm256_setr_epi64x(0, 1, 2, 3));
+    (at, taken)
+}
+
+/// The words of four blocks, one in each lane.
+#[inline]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
+fn words_at(words: &[u64], at: [usize; GROUP]) -> __m256i {
+    bytemuck::cast(at.map(|block| words[block]))
 }
 
 /// The histogram by 16 columns of pixels that some counters keep next to their totals: see
@@ -425,45 +476,57 @@ fn change_counts<const WIDE: bool, const GAINS: bool, const TILED: bool>(
 const SKIP_QUIET_LEVELS: bool = true;
 
 fearless_simd::kernel!(
-    /// Records the transitions of the blocks of `core` that `picked` names, four in each entry,
-    /// takes the runs in `rows.leaving` off their counters and adds the changes of each level to
-    /// `delta`. An entry may name one block several times when all but the first of these lanes
-    /// have no transition and no run that leaves. `WIDE` counts the levels from 7 on as well, and
-    /// `TILED` keeps the histogram in `tiles`. Returns one bit for each lane, in the order of
-    /// `picked`, in which a pixel may have six runs or more.
+    /// Records the transitions in `words_of` of the blocks of `core`, for as many blocks as `found`
+    /// has room for, takes the runs that leave off their counters and adds the changes of each level
+    /// to `delta`. `WIDE` counts the levels from 7 on as well, and `TILED` keeps the histogram in
+    /// `tiles`.
     fn record_kernel<'a, const WIDE: bool, const TILED: bool>(
         avx2: Avx2,
         core: &mut [BitSlicedCore],
-        picked: &[[u32; GROUP]],
-        rows: Rows<'a>,
+        words_of: Words<'a>,
         em: &EpochMasks,
         tiles: Tiles<'a>,
         delta: &mut [i32; 11],
-    ) -> u64 {
+        found: Found<'a>,
+    ) -> Lanes {
         let mut tiles = tiles;
-        let groups = picked.len().min(MOST_BLOCKS / GROUP);
-        let Rows {
-            rise_starts,
-            fall_paused,
-            leaving,
-        } = rows;
-        let (rise_starts, fall_paused) = (&mut rise_starts[..groups], &mut fall_paused[..groups]);
-        let leaving = &leaving[..groups];
+        let mut blocks = words_of.tr_blocks;
+        let none = 0;
+        let groups = found.at.len().min(MOST_BLOCKS / GROUP);
+        let places = &mut found.at[..groups];
+        let (starts, paused) = (&mut found.starts[..groups], &mut found.paused[..groups]);
+        let mut with = Lanes {
+            starts: 0,
+            paused: 0,
+            deep: 0,
+        };
         let now_cm = splat6(&em.now_cm);
         let wf_ncm = splat6(&em.wf_ncm);
         let window_counts = splat(if em.wf_thresh == 0 { 0 } else { !0 });
         let mut totals = [_mm256_setzero_si256(); 11];
         let levels = if WIDE { 11 } else { 7 };
-        let mut deep = 0_u64;
-        for (group, lanes) in picked[..groups].iter().enumerate() {
-            if group > 0 && group % MOST_GROUPS_IN_A_BYTE == 0 {
-                add_levels(&mut totals[..levels], delta);
+        let mut in_a_byte = 0;
+        for group in 0..groups {
+            if blocks == 0 {
+                break;
             }
-            let at = lanes.map(|block| block as usize);
+            if in_a_byte == MOST_GROUPS_IN_A_BYTE {
+                add_levels(&mut totals[..levels], delta);
+                in_a_byte = 0;
+            }
+            in_a_byte += 1;
+            let (place, taken) = next_four(&mut blocks);
+            let at = place.map(|block| block as usize);
             let four = [&core[at[0]], &core[at[1]], &core[at[2]], &core[at[3]]];
-            let rising = load(&rise_starts[group]);
-            let falling = load(&fall_paused[group]);
-            let exp = load(&leaving[group]);
+            let rising = _mm256_and_si256(words_at(words_of.rise, at), taken);
+            let falling = _mm256_and_si256(words_at(words_of.fall, at), taken);
+            // Which blocks lose a run is hard to predict, so there is no branch on it, and the
+            // ring, which is seldom in a cache, is only read for those that do.
+            let exp = at.map(|block| {
+                let loses = words_of.exp_blocks >> block & 1 != 0;
+                *select_unpredictable(loses, &words_of.leaving[block], &none)
+            });
+            let exp = _mm256_and_si256(load(&exp), taken);
             let count = six_planes(four.map(|block| &block.cnt));
             let last = six_planes(four.map(|block| &block.last_tr_off));
             let [has_dir, last_dir] = planes(four.map(|block| [block.has_dir, block.last_dir]));
@@ -526,44 +589,50 @@ fearless_simd::kernel!(
                 [block.has_dir, block.last_dir] = directions[lane];
             }
 
-            store(&mut rise_starts[group], ns);
-            store(&mut fall_paused[group], pn);
+            places[group] = place;
+            store(&mut starts[group], ns);
+            store(&mut paused[group], pn);
+            with.starts |= lanes_with_bits(ns) << (GROUP * group);
+            with.paused |= lanes_with_bits(pn) << (GROUP * group);
             let [_, n1, n2, n3, n4, n5] = count_now;
             let six = _mm256_or_si256(
                 _mm256_or_si256(_mm256_and_si256(n2, n1), n3),
                 _mm256_or_si256(n4, n5),
             );
-            deep |= lanes_with_bits(six) << (GROUP * group);
+            with.deep |= lanes_with_bits(six) << (GROUP * group);
         }
         add_levels(&mut totals[..levels], delta);
-        deep
+        with
     }
 );
 
 fearless_simd::kernel!(
-    /// Takes the runs in `leaving` off the counters of the blocks of `core` that `picked` names,
-    /// four in each entry, and adds the changes of each level to `delta`. An entry may name one
-    /// block several times when all but the first of these lanes have no run that leaves. `WIDE`
-    /// counts the levels from 7 on as well, and `TILED` keeps the histogram in `tiles`.
+    /// Takes the runs in `leaving` off the counters of the blocks of `core` in `blocks` and adds the
+    /// changes of each level to `delta`. `WIDE` counts the levels from 7 on as well, and `TILED`
+    /// keeps the histogram in `tiles`.
     fn leave_kernel<'a, const WIDE: bool, const TILED: bool>(
         avx2: Avx2,
         core: &mut [BitSlicedCore],
-        picked: &[[u32; GROUP]],
-        leaving: &[[u64; GROUP]],
+        blocks: u64,
+        leaving: &[u64],
         tiles: Tiles<'a>,
         delta: &mut [i32; 11],
     ) {
         let mut tiles = tiles;
-        let groups = picked.len().min(leaving.len()).min(MOST_BLOCKS / GROUP);
+        let mut blocks = blocks;
         let zero = _mm256_setzero_si256();
         let mut totals = [zero; 11];
         let levels = if WIDE { 11 } else { 7 };
-        for (group, (lanes, leaving)) in picked[..groups].iter().zip(&leaving[..groups]).enumerate()
-        {
-            if group > 0 && group % MOST_GROUPS_IN_A_BYTE == 0 {
+        let mut in_a_byte = 0;
+        while blocks != 0 {
+            if in_a_byte == MOST_GROUPS_IN_A_BYTE {
                 add_levels(&mut totals[..levels], delta);
+                in_a_byte = 0;
             }
-            let at = lanes.map(|block| block as usize);
+            in_a_byte += 1;
+            let (place, taken) = next_four(&mut blocks);
+            let at = place.map(|block| block as usize);
+            let leaving = _mm256_and_si256(words_at(leaving, at), taken);
             let four = [&core[at[0]], &core[at[1]], &core[at[2]], &core[at[3]]];
             let count = six_planes(four.map(|block| &block.cnt));
             let levels = Levels {
@@ -571,7 +640,7 @@ fearless_simd::kernel!(
                 places: tiles.places_of::<TILED>(at),
                 tiles: &mut tiles,
             };
-            let count_now = change_counts::<WIDE, false, TILED>(count, zero, load(leaving), levels);
+            let count_now = change_counts::<WIDE, false, TILED>(count, zero, leaving, levels);
             for pair in 0..3 {
                 let counts = words([count_now[2 * pair], count_now[2 * pair + 1]]);
                 for lane in (0..GROUP).rev() {
@@ -626,17 +695,13 @@ pub(super) fn move_offsets(avx2: Avx2, core: &mut [BitSlicedCore], shift: u32) {
     }
 }
 
-/// Fills the lanes after the last picked block with the first block of their group, and returns the
-/// number of groups. Those lanes have no words set, so the kernels change nothing through them.
-#[inline]
-fn close_last_group<const GROUPS: usize>(at: &mut [[u32; GROUP]; GROUPS], picked: usize) -> usize {
-    let groups = picked.div_ceil(GROUP);
-    if !picked.is_multiple_of(GROUP) {
-        let last = &mut at[groups - 1];
-        let first = last[0];
-        last[picked % GROUP..].fill(first);
-    }
-    groups
+/// The places of the bits that are set in `word`, the lowest first.
+fn bits(mut word: u64) -> impl Iterator<Item = usize> {
+    core::iter::from_fn(move || {
+        let place = (word != 0).then(|| word.trailing_zeros() as usize)?;
+        word &= word - 1;
+        Some(place)
+    })
 }
 
 /// Does what the loops over single blocks do for one pass: see the module's description.
@@ -691,37 +756,11 @@ pub(super) fn record_leaving_runs(
     runs: &QuietPass,
     acc: &mut BsDeltaAcc,
 ) {
-    match runs.exp_blocks.count_ones() {
-        0 => {}
-        1..=16 => leaving_pass::<4>(avx2, bs, runs, acc),
-        17..=32 => leaving_pass::<8>(avx2, bs, runs, acc),
-        _ => leaving_pass::<16>(avx2, bs, runs, acc),
+    let lose = runs.exp_blocks;
+    if lose == 0 {
+        return;
     }
-}
-
-/// [`record_leaving_runs`] for at most `GROUPS` groups of blocks.
-fn leaving_pass<const GROUPS: usize>(
-    avx2: Avx2,
-    bs: &mut BitSlicedBand,
-    runs: &QuietPass,
-    acc: &mut BsDeltaAcc,
-) {
-    let mut at = [[0_u32; GROUP]; GROUPS];
-    let mut leaving = [[0_u64; GROUP]; GROUPS];
     let old_row = &bs.start_ring[runs.old_ring_row..][..runs.blocks];
-    let picked = runs.exp_blocks.count_ones() as usize;
-    let places = at
-        .as_flattened_mut()
-        .iter_mut()
-        .zip(leaving.as_flattened_mut());
-    let mut rest = runs.exp_blocks;
-    for (at, leaving) in places.take(picked) {
-        let i = rest.trailing_zeros();
-        rest &= rest - 1;
-        (*at, *leaving) = (i, old_row[i as usize]);
-    }
-    let groups = close_last_group(&mut at, picked);
-    let (at, leaving) = (&at[..groups], &leaving[..groups]);
     let blocks = runs.blk0..runs.blk0 + runs.blocks;
     let per_row = bs.tile_hist_bpr;
     let tiles = Tiles::of(
@@ -735,9 +774,9 @@ fn leaving_pass<const GROUPS: usize>(
     debug_assert!(per_row == 0 || runs.max_ring <= 7);
     let delta = &mut acc.delta;
     match (per_row != 0, runs.max_ring > 7) {
-        (true, _) => leave_kernel::<false, true>(avx2, core, at, leaving, tiles, delta),
-        (false, true) => leave_kernel::<true, false>(avx2, core, at, leaving, tiles, delta),
-        (false, false) => leave_kernel::<false, false>(avx2, core, at, leaving, tiles, delta),
+        (true, _) => leave_kernel::<false, true>(avx2, core, lose, old_row, tiles, delta),
+        (false, true) => leave_kernel::<true, false>(avx2, core, lose, old_row, tiles, delta),
+        (false, false) => leave_kernel::<false, false>(avx2, core, lose, old_row, tiles, delta),
     }
 }
 
@@ -754,39 +793,12 @@ fn changed_pass<const GROUPS: usize, const WRITE_NS_PN: bool>(
     let old_base = pass.old_ring_base + pass.local0;
     let now_base = pass.em.now_ring_base + pass.local0;
 
-    // The runs that leave are read before any start is written: the frame that leaves and this
-    // frame may share a row of the ring.
-    let mut at = [[0_u32; GROUP]; GROUPS];
-    let mut rise_starts = [[0_u64; GROUP]; GROUPS];
-    let mut fall_paused = [[0_u64; GROUP]; GROUPS];
-    let mut leaving = [[0_u64; GROUP]; GROUPS];
-    let old_row = &bs.start_ring[old_base..][..pass.blocks];
-    let (rise, fall) = (pass.rise, &pass.fall[..pass.rise.len()]);
-    let picked = pass.tr_blocks.count_ones() as usize;
-    let places = at
-        .as_flattened_mut()
-        .iter_mut()
-        .zip(leaving.as_flattened_mut());
-    let rows = rise_starts
-        .as_flattened_mut()
-        .iter_mut()
-        .zip(fall_paused.as_flattened_mut());
-    let mut changed = pass.tr_blocks;
-    for ((at, leaving), (rising, falling)) in places.zip(rows).take(picked) {
-        let block = changed.trailing_zeros();
-        changed &= changed - 1;
-        let i = block as usize;
-        // A block that loses no run has old words in the ring. Which blocks do is hard to predict,
-        // so there is no branch on it.
-        let loses = 0_u64.wrapping_sub(pass.exp_blocks >> block & 1);
-        (*at, *leaving) = (block, old_row[i] & loses);
-        (*rising, *falling) = (rise[i], fall[i]);
-    }
-    let groups = close_last_group(&mut at, picked);
-    let rows = Rows {
-        rise_starts: &mut rise_starts[..groups],
-        fall_paused: &mut fall_paused[..groups],
-        leaving: &leaving[..groups],
+    let words = Words {
+        tr_blocks: pass.tr_blocks,
+        rise: pass.rise,
+        fall: &pass.fall[..pass.rise.len()],
+        leaving: &bs.start_ring[old_base..][..pass.blocks],
+        exp_blocks: pass.exp_blocks,
     };
     let blocks = pass.blk0..pass.blk0 + pass.blocks;
     let per_row = bs.tile_hist_bpr;
@@ -798,38 +810,55 @@ fn changed_pass<const GROUPS: usize, const WRITE_NS_PN: bool>(
         blocks.clone(),
     );
     let core = &mut bs.core[blocks];
-    let (groups, em, delta) = (&at[..groups], pass.em, &mut acc.delta);
+    let (em, delta) = (pass.em, &mut acc.delta);
     debug_assert!(per_row == 0 || pass.max_ring <= 7);
-    let deep = match (per_row != 0, pass.max_ring > 7) {
-        (true, _) => record_kernel::<false, true>(avx2, core, groups, rows, em, tiles, delta),
-        (false, true) => record_kernel::<true, false>(avx2, core, groups, rows, em, tiles, delta),
-        (false, false) => record_kernel::<false, false>(avx2, core, groups, rows, em, tiles, delta),
+    let mut at = [[0_u32; GROUP]; GROUPS];
+    let mut starts = [[0_u64; GROUP]; GROUPS];
+    let mut paused = [[0_u64; GROUP]; GROUPS];
+    let found = Found {
+        at: &mut at,
+        starts: &mut starts,
+        paused: &mut paused,
+    };
+    let lanes = match (per_row != 0, pass.max_ring > 7) {
+        (true, _) => record_kernel::<false, true>(avx2, core, words, em, tiles, delta, found),
+        (false, true) => record_kernel::<true, false>(avx2, core, words, em, tiles, delta, found),
+        (false, false) => record_kernel::<false, false>(avx2, core, words, em, tiles, delta, found),
     };
 
-    // The starts and the pauses in the order of the blocks, as the loop over single blocks notes
-    // them.
-    let all_levels = bs_all_levels_mask(pass.max_ring);
+    // The frame that leaves and this frame may share a row of the ring. Its words have been read.
+    let (at, starts, paused) = (
+        at.as_flattened(),
+        starts.as_flattened(),
+        paused.as_flattened(),
+    );
     let mut new_starts = 0_u64;
-    let starts = rise_starts
-        .as_flattened()
-        .iter()
-        .zip(fall_paused.as_flattened());
-    let places = at.as_flattened().iter().zip(starts).take(picked);
-    for (place, (&i, (&ns, &pn))) in places.enumerate() {
-        let i = i as usize;
-        if ns != 0 {
-            bs.start_ring[now_base + i] = ns;
-            new_starts |= 1_u64 << i;
-            if (deep >> place) & 1 != 0 && *newest != all_levels {
-                *newest |= bs_active_levels_mask(&bs.core[pass.blk0 + i].cnt, pass.max_ring);
+    for place in bits(lanes.starts) {
+        let i = at[place] as usize;
+        bs.start_ring[now_base + i] = starts[place];
+        new_starts |= 1_u64 << i;
+    }
+    let all_levels = bs_all_levels_mask(pass.max_ring);
+    for place in bits(lanes.starts & lanes.deep) {
+        if *newest == all_levels {
+            break;
+        }
+        let block = &bs.core[pass.blk0 + at[place] as usize];
+        *newest |= bs_active_levels_mask(&block.cnt, pass.max_ring);
+    }
+    // The pauses in the order of the blocks, as the loop over single blocks notes them.
+    for place in bits(lanes.paused) {
+        let block = pass.blk0 + at[place] as usize;
+        bs.record_paused_block(block, paused[place], pass.now, pass.em, acc);
+    }
+    if WRITE_NS_PN {
+        let picked = pass.tr_blocks.count_ones() as usize;
+        for (&i, (&starts, &paused)) in at.iter().zip(starts.iter().zip(paused)).take(picked) {
+            let i = i as usize;
+            if i < out_ns.len() && i < out_pn.len() {
+                out_ns[i] = starts;
+                out_pn[i] = paused;
             }
-        }
-        if pn != 0 {
-            bs.record_paused_block(pass.blk0 + i, pn, pass.now, pass.em, acc);
-        }
-        if WRITE_NS_PN && i < out_ns.len() && i < out_pn.len() {
-            out_ns[i] = ns;
-            out_pn[i] = pn;
         }
     }
     if new_starts != 0 {
