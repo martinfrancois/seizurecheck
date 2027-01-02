@@ -155,6 +155,10 @@ impl MapPixel {
         }
     }
 
+    /// Where [`Self::bits`] says that the pixel's stripe is light.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) const LIGHT_IN_BITS: u64 = (LIGHT as u64) << 8;
+
     /// The pixel's 8 bytes as they lie in memory on x86-64: from the lowest on the pairs, the flags, the
     /// distances to the start and to the end, and the low bits of the period.
     #[cfg(target_arch = "x86_64")]
