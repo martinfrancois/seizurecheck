@@ -35,12 +35,12 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        10,
+        11,
         "d104cbfc9a10258e61168f3d43c6b8499826ee8b05ad6b0e1c5483a59c386bf5",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        10,
+        11,
         "479efbdfdc2e8cd13dc891cd1f581b77a120d5921e01d8cfd057dff1c6a10ef5",
     ),
     (
@@ -50,7 +50,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        10,
+        11,
         "9588097c6e3bf9f1d9a031a52ea2887dac23185a70b152fa5238f59cc0c8f919",
     ),
     (
@@ -60,7 +60,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        10,
+        11,
         "4ae5ca39ce5ac0a7dd1ff7c497c2f25a734b432faf68a4216ef812e390e704af",
     ),
 ];
