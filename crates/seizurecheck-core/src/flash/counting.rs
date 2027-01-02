@@ -12969,7 +12969,7 @@ impl Counter {
                 let mut total_active = 0_u64;
 
                 let mut handle_block = |blk: usize, row: usize, bx: usize| {
-                    let active = super::counting_bs::cnt_ge_mask(&cnt[blk], thresh);
+                    let active = super::counting_bs::cnt_ge_mask(&cnt.of(blk), thresh);
                     if active == 0 {
                         return;
                     }
@@ -13026,7 +13026,8 @@ impl Counter {
                                 active
                             } else {
                                 active
-                                    & !(paused & super::counting_bs::cnt_eq_mask(&cnt[blk], thresh))
+                                    & !(paused
+                                        & super::counting_bs::cnt_eq_mask(&cnt.of(blk), thresh))
                             };
                             total_active += u64::from(active.count_ones());
                             total_wo += u64::from(wo.count_ones());
@@ -13053,7 +13054,8 @@ impl Counter {
                                 active
                             } else {
                                 active
-                                    & !(paused & super::counting_bs::cnt_eq_mask(&cnt[blk], thresh))
+                                    & !(paused
+                                        & super::counting_bs::cnt_eq_mask(&cnt.of(blk), thresh))
                             };
                             if wo != 0 {
                                 any_wo = true;

@@ -17,6 +17,12 @@ use super::detection::Direction;
 use super::tier::{Flashing, StrengthSlot, TierStrongRef};
 use super::window::COARSE_TILE;
 
+mod counts;
+mod walker;
+
+pub(crate) use counts::BandCounts;
+pub(crate) use walker::BandCntWalker;
+
 /// Power-of-two frame ring width (`slot = (frame as usize) & 63`).
 /// Supports counting windows + batch lookbacks up to 64 frames (covers 24/25/30/50/60 fps
 /// and large batches up to `k <= 38` at 25 fps).
@@ -75,7 +81,6 @@ pub(crate) struct PauseOverwrite {
 #[derive(Clone, Debug)]
 pub(crate) struct BitSlicedBand {
     pub(crate) num_blocks: usize,
-    pub(crate) bmp_words: usize,
     pub(crate) pixels: usize,
     /// Number of 64-pixel blocks per tile in tile-major `start_ring` (`>= 1`).
     /// Matches `batch_all6`'s 2-row tile granularity (`60` blocks at 1080p) so all 64 slots
@@ -1412,7 +1417,7 @@ fn dense_strong_masks(
 struct BandAtFrame<'a> {
     band: &'a BitSlicedBand,
     /// The counts at the frame when a walker has them, else `plan` steps back to them.
-    cnt: Option<&'a [[u64; 6]]>,
+    cnt: Option<&'a BandCounts>,
     pause_cur: Option<&'a [([u64; 6], FrameNumber)]>,
     plan: Option<BandDeltaPlan>,
     close_slots: Option<CloseWindowSlots>,
@@ -1441,7 +1446,7 @@ impl<'a> BandAtFrame<'a> {
     #[inline]
     fn over(&self, blk: usize, thresh: usize) -> Option<([u64; 6], u64)> {
         if let Some(cnt) = self.cnt {
-            let cnt = cnt[blk];
+            let cnt = cnt.of(blk);
             let over = cnt_ge_mask(&cnt, thresh);
             (over != 0).then_some((cnt, over))
         } else {
@@ -1675,172 +1680,6 @@ pub(crate) struct CloseWindowSlots {
     frame: [FrameNumber; BS_RING_W],
 }
 
-/// Incremental `O(K)` backward-walking `cnt` cache for one [`BitSlicedBand`] across a batch's
-/// historical snapshots (replaces `O(K^2)` per-frame `BandDeltaPlan` reconstruction).
-///
-/// Also maintains:
-/// - `blk_ge4`: per-block active bitmap (`(c[2] | c[3] | c[4] | c[5]) != 0`) for blocks `0..1024`,
-///   allowing `thresh >= 4` band snapshots to skip all blocks with `cnt < 4` in O(1).
-/// - `pause_cur`: lazy O(1) amortized `pause_undo` cursor (allocated ONLY when `!bs.pause_undo.is_empty()`),
-///   eliminating O(`pause_undo.len()`) linear scans per block on heavy-pause clips.
-pub(crate) struct BandCntWalker<'a> {
-    bs: &'a BitSlicedBand,
-    cnt: Vec<[u64; 6]>,
-    blk_ge4: [u64; 16],
-    fast_ge4: bool,
-    pause_cur: Vec<([u64; 6], FrameNumber)>,
-    pause_undo_order: Vec<usize>,
-    pause_undo_pos: usize,
-    pause_cur_tf: FrameNumber,
-    cur_tf: FrameNumber,
-    cur_wf: FrameNumber,
-}
-
-impl<'a> BandCntWalker<'a> {
-    #[inline]
-    pub(crate) fn new(bs: &'a BitSlicedBand) -> Self {
-        let fast_ge4 = bs.num_blocks <= 1024;
-        let mut blk_ge4 = [0_u64; 16];
-        let mut cnt = Vec::with_capacity(bs.core.len());
-        for (blk, c) in bs.core.iter().enumerate() {
-            let v = c.cnt;
-            cnt.push(v);
-            if fast_ge4 && (v[2] | v[3] | v[4] | v[5]) != 0 {
-                blk_ge4[blk >> 6] |= 1_u64 << (blk & 63);
-            }
-        }
-        let (pause_cur, pause_undo_order, pause_undo_pos, pause_cur_tf) =
-            if !bs.pause_undo.is_empty() && !bs.pause_blocks.is_empty() {
-                let cur = bs
-                    .pause_blocks
-                    .iter()
-                    .map(|&pb| (pb, bs.band_epoch))
-                    .collect();
-                let mut order: Vec<usize> = (0..bs.pause_undo.len()).collect();
-                order.sort_unstable_by_key(|&i| (bs.pause_undo[i].write_frame, i));
-                let pos = order.len();
-                (cur, order, pos, bs.last_now)
-            } else {
-                (Vec::new(), Vec::new(), 0, bs.last_now)
-            };
-        Self {
-            bs,
-            cnt,
-            blk_ge4,
-            fast_ge4,
-            pause_cur,
-            pause_undo_order,
-            pause_undo_pos,
-            pause_cur_tf,
-            cur_tf: bs.last_now,
-            cur_wf: bs.cur_wf,
-        }
-    }
-
-    #[inline]
-    fn apply_frame_delta<const INC: bool>(&mut self, t: FrameNumber) {
-        let slot = (t as usize) & BS_RING_MASK;
-        if self.bs.slot_frame[slot] != t {
-            return;
-        }
-        let tb = self.bs.tile_blocks;
-        let tbw = self.bs.tile_bmp_words;
-        let fast_ge4 = self.fast_ge4;
-        for tile in 0..self.bs.num_tiles {
-            let tile_blk0 = tile * tb;
-            let ts = tile * BS_RING_W + slot;
-            let bmp_base = ts * tbw;
-            let ring_base = ts * tb;
-            for tw in 0..tbw {
-                let mut m = self.bs.tile_has_start[bmp_base + tw];
-                while m != 0 {
-                    let bit = m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    let t_blk = (tw << 6) + bit;
-                    let s = self.bs.start_ring[ring_base + t_blk];
-                    if s != 0 {
-                        let blk = tile_blk0 + t_blk;
-                        let c = &mut self.cnt[blk];
-                        if INC {
-                            inc_u6(c, s);
-                        } else {
-                            dec_u6(c, s);
-                        }
-                        if fast_ge4 {
-                            let bw = blk >> 6;
-                            let blk_mask = 1_u64 << (blk & 63);
-                            if (c[2] | c[3] | c[4] | c[5]) != 0 {
-                                self.blk_ge4[bw] |= blk_mask;
-                            } else {
-                                self.blk_ge4[bw] &= !blk_mask;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Steps the cached `[cur_wf, cur_tf]` counts and optional `pause_cur` state
-    /// to exact `[target_wf, target_frame]`.
-    #[inline]
-    pub(crate) fn step_to(&mut self, target_frame: FrameNumber, target_wf: FrameNumber) {
-        if target_frame == self.cur_tf && target_wf == self.cur_wf {
-            return;
-        }
-        let from = (self.cur_tf, self.cur_wf);
-        for_changed_frames(from, (target_frame, target_wf), |frame, entering| {
-            if entering {
-                self.apply_frame_delta::<true>(frame);
-            } else {
-                self.apply_frame_delta::<false>(frame);
-            }
-        });
-        // Increment frames entering on the right (rare non-monotonic target_frame > cur_tf).
-        if target_frame > self.cur_tf {
-            let inc_lo = (self.cur_tf + 1).max(target_wf);
-            for t in inc_lo..=target_frame {
-                self.apply_frame_delta::<true>(t);
-            }
-        }
-        if !self.pause_cur.is_empty() && target_frame != self.pause_cur_tf {
-            if target_frame > self.pause_cur_tf {
-                for (dst, &pb) in self.pause_cur.iter_mut().zip(&self.bs.pause_blocks) {
-                    *dst = (pb, self.bs.band_epoch);
-                }
-                self.pause_undo_pos = self.pause_undo_order.len();
-            }
-            while self.pause_undo_pos > 0 {
-                let idx = self.pause_undo_order[self.pause_undo_pos - 1];
-                let u = &self.bs.pause_undo[idx];
-                if u.write_frame <= target_frame {
-                    break;
-                }
-                self.pause_cur[usize::from(u.blk)] = (u.old, u.old_epoch);
-                self.pause_undo_pos -= 1;
-            }
-            self.pause_cur_tf = target_frame;
-        }
-        self.cur_tf = target_frame;
-        self.cur_wf = target_wf;
-    }
-
-    #[inline]
-    pub(crate) fn cnt(&self) -> &[[u64; 6]] {
-        &self.cnt
-    }
-
-    #[inline]
-    pub(crate) fn blk_ge4(&self) -> Option<&[u64; 16]> {
-        self.fast_ge4.then_some(&self.blk_ge4)
-    }
-
-    #[inline]
-    pub(crate) fn pause_cur(&self) -> Option<&[([u64; 6], FrameNumber)]> {
-        (!self.pause_cur.is_empty()).then_some(self.pause_cur.as_slice())
-    }
-}
-
 /// Pre-collected active historical decrement/increment ring slots for one [`BitSlicedBand`]
 /// at a target `(target_frame, target_wf)` window, enabling exact `k_inc` upper-bound block
 /// pruning and tile-local reconstruction across band queries.
@@ -1864,7 +1703,6 @@ impl BitSlicedBand {
 
     pub(crate) fn new_tiled(pixels: usize, tile_blocks: usize) -> Self {
         let num_blocks = pixels.div_ceil(RING_BLOCK);
-        let bmp_words = num_blocks.div_ceil(64);
         let tile_blocks = tile_blocks.max(1).min(num_blocks.max(1));
         let tb_recip = if tile_blocks <= BARRETT_MAX_TB {
             (1_u64 << 32).div_ceil(tile_blocks as u64)
@@ -1875,7 +1713,6 @@ impl BitSlicedBand {
         let tile_bmp_words = tile_blocks.div_ceil(64);
         Self {
             num_blocks,
-            bmp_words,
             pixels,
             tile_blocks,
             tb_recip,
@@ -4210,10 +4047,9 @@ impl BitSlicedBand {
         let blocks_per_row = width / RING_BLOCK;
         // From 4 runs on, the walker knows the blocks that can have a pixel over the limit.
         let candidates = self_walker
-            .and_then(BandCntWalker::blk_ge4)
             .filter(|_| parent.is_none() && width_mul64 && thresh >= 4)
-            .map(|blocks| &blocks[..self.bmp_words]);
-        if candidates.is_some_and(|words| words.iter().all(|&word| word == 0)) {
+            .and_then(BandCntWalker::blk_ge4);
+        if candidates.is_some_and(|words| words == [0; 16]) {
             return None;
         }
 
@@ -6285,11 +6121,20 @@ mod tests {
             for &(tf, twf) in frames.iter().rev() {
                 w_t.step_to(tf, twf);
                 w_f.step_to(tf, twf);
-                assert_eq!(
-                    w_t.cnt(),
-                    w_f.cnt(),
-                    "BandCntWalker cnt mismatch w={width} tf={tf}"
-                );
+                for blk in 0..num_blocks {
+                    let plan = flat.build_delta_plan(tf, twf);
+                    let expected = flat.cnt_at_frame_block_ge_with_plan(blk, &plan, 1);
+                    let expected = expected.map_or([0; 6], |(cnt, _)| cnt);
+                    for walker in [&w_t, &w_f] {
+                        let cnt = walker.cnt().of(blk);
+                        assert_eq!(cnt, expected, "w={width} tf={tf} blk={blk}");
+                        let many = (cnt[2] | cnt[3] | cnt[4] | cnt[5]) != 0;
+                        let marked = walker
+                            .blk_ge4()
+                            .is_none_or(|blocks| (blocks[blk / 64] >> (blk % 64) & 1 != 0) == many);
+                        assert!(marked, "blocks with 4 runs w={width} tf={tf} blk={blk}");
+                    }
+                }
                 assert_eq!(
                     w_t.blk_ge4(),
                     w_f.blk_ge4(),

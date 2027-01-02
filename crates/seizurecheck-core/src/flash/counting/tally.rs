@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use super::{Counter, FrameNumber, RING_BLOCK, SPILL_BASE, SPILL_STARTS, STARTS};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::flash::counting::Bounds;
-use crate::flash::counting_bs::{BS_RING_W, dec_u6, for_changed_frames, ge_u6, inc_u6};
+use crate::flash::counting_bs::{BS_RING_W, BandCounts, bits_from, for_changed_frames, ge_u6};
 use crate::flash::window::{COARSE_TILE, CoarseTiles, Integral};
 use crate::rule_set::{AreaLimit, ISO_UNCOUNTED_RUNS};
 use crate::viewing_condition::Window;
@@ -257,7 +257,7 @@ fn split_by_count(planes: &[u64], mask: u64, exactly: &mut [u32; MOST + 1]) {
 /// all of them are the same in both, so its counts go on as they are.
 #[derive(Clone, Debug, Default)]
 struct Taken {
-    counts: Vec<[u64; 6]>,
+    counts: BandCounts,
     /// The first frame of the window.
     from: FrameNumber,
 }
@@ -375,11 +375,12 @@ impl BandTally {
         if changed {
             let mut exactly = [0; MOST + 1];
             self.near.clear();
-            for (index, counts) in taken.counts.iter().enumerate() {
-                let near = at_least_u6(counts, runs);
+            for index in 0..source.blocks {
+                let counts = taken.counts.of(index);
+                let near = at_least_u6(&counts, runs);
                 if near != 0 {
                     self.near.push(index);
-                    split_by_count(counts, near, &mut exactly);
+                    split_by_count(&counts, near, &mut exactly);
                 }
             }
             fill_at_least(&mut self.at_least, &exactly);
@@ -468,7 +469,7 @@ impl BandTally {
     /// `unsure` also those that can have that many.
     fn members(&self, index: usize, runs: usize, unsure: bool) -> u64 {
         let counted = if let Some(taken) = &self.taken {
-            at_least_u6(&taken.counts[index], runs)
+            at_least_u6(&taken.counts.of(index), runs)
         } else if index < self.counts.blocks {
             self.counts.at_least_in(index, runs)
         } else {
@@ -527,27 +528,29 @@ impl<'a> BandStarts<'a> {
     /// whose starts `counter` holds, the parent or not. Gives whether there were any.
     fn step(
         &self,
-        counts: &mut [[u64; 6]],
+        counts: &mut BandCounts,
         (counter, is_parent): (&Counter, bool),
         frame: FrameNumber,
         adds: bool,
     ) -> bool {
-        let mut changed = false;
-        counter.bs[self.band].for_each_block_with_starts(frame, |block, starts| {
-            if self.parent_of(block).is_some() == is_parent {
-                changed = true;
-                if adds {
-                    inc_u6(&mut counts[block], starts);
-                } else {
-                    dec_u6(&mut counts[block], starts);
-                }
+        // The blocks that left the parent have their starts in the counter itself.
+        let wanted = |first: usize| match self.parent {
+            Some((_, detached)) => {
+                let detached = bits_from(detached, first);
+                if is_parent { !detached } else { detached }
             }
-        });
-        changed
+            None => !0,
+        };
+        let band = &counter.bs[self.band];
+        if adds {
+            counts.step::<true>(band, frame, wanted)
+        } else {
+            counts.step::<false>(band, frame, wanted)
+        }
     }
 
     /// [`Self::step`] with the starts of every block.
-    fn step_every(&self, counts: &mut [[u64; 6]], frame: FrameNumber, adds: bool) -> bool {
+    fn step_every(&self, counts: &mut BandCounts, frame: FrameNumber, adds: bool) -> bool {
         self.counters().fold(false, |changed, counter| {
             self.step(counts, counter, frame, adds) | changed
         })
@@ -555,12 +558,10 @@ impl<'a> BandStarts<'a> {
 
     /// The counts of the window from `from` to `frame`.
     fn take_counts(&self, frame: FrameNumber, from: FrameNumber) -> Taken {
-        let mut counts: Vec<[u64; 6]> = (0..self.blocks)
-            .map(|block| {
-                let source = self.parent_of(block).unwrap_or(self.counter);
-                source.bs[self.band].core[block].cnt
-            })
-            .collect();
+        let mut counts = BandCounts::new((0..self.blocks).map(|block| {
+            let source = self.parent_of(block).unwrap_or(self.counter);
+            source.bs[self.band].core[block].cnt
+        }));
         for counter in self.counters() {
             let band = &counter.0.bs[self.band];
             let stands_at = (band.last_now, band.cur_wf);

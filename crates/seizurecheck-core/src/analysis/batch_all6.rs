@@ -10119,8 +10119,8 @@ fn prepare_fused_snaps_band_plan<'a>(
 fn bounds_at_frame_bs_band(
     bs: &crate::flash::counting_bs::BitSlicedBand,
     parent: Option<(&crate::flash::counting_bs::BitSlicedBand, &[u64])>,
-    self_cnt: Option<&[[u64; 6]]>,
-    parent_cnt: Option<&[[u64; 6]]>,
+    self_cnt: Option<&crate::flash::counting_bs::BandCounts>,
+    parent_cnt: Option<&crate::flash::counting_bs::BandCounts>,
     width: usize,
     first_row: usize,
     rows: usize,
@@ -10141,11 +10141,11 @@ fn bounds_at_frame_bs_band(
         if use_fast_cnt {
             let c = match parent {
                 Some((_, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => {
-                    &parent_cnt.expect("parent cnt")[blk]
+                    parent_cnt.expect("parent cnt").of(blk)
                 }
-                _ => &self_cnt.expect("self cnt")[blk],
+                _ => self_cnt.expect("self cnt").of(blk),
             };
-            crate::flash::counting_bs::cnt_ge_mask(c, thresh)
+            crate::flash::counting_bs::cnt_ge_mask(&c, thresh)
         } else {
             match parent {
                 Some((p, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => p
@@ -10497,7 +10497,7 @@ fn balance_boxes_on_band(
                     add(
                         row,
                         bx,
-                        cnt_ge_mask(&sc[blk], thresh) & cand,
+                        cnt_ge_mask(&sc.of(blk), thresh) & cand,
                         r_mask,
                         f_mask,
                     );
@@ -10528,7 +10528,7 @@ fn balance_boxes_on_band(
                 };
                 let active = match plan {
                     Some(plan) => bs.active_mask_with_plan(blk, plan, thresh),
-                    None => cnt_ge_mask(&cnt.expect("running counts")[blk], thresh),
+                    None => cnt_ge_mask(&cnt.expect("running counts").of(blk), thresh),
                 } & cand;
                 add(row, bx, active, r_mask, f_mask);
             }
