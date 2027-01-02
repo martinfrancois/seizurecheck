@@ -24,10 +24,20 @@
 //! - If rounding leaves the position of an edge uncertain, [`refine_single_edge_q_tie`]
 //!   finds the midpoint from the exact extremes of the two adjacent stripes.
 
+mod runs;
+#[cfg(target_arch = "x86_64")]
+mod sift;
+#[cfg(not(target_arch = "x86_64"))]
+#[path = "scan_q/no_sift.rs"]
+mod sift;
+
 use std::borrow::Borrow;
 use std::iter;
 use std::ops::{BitXor, Range, RangeInclusive};
 use std::sync::Arc;
+
+pub(super) use self::runs::{Reads, Run, Sifted};
+pub(super) use self::sift::SiftRule;
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::scan::{ChainLimits, Direction, SHORTEST_PERIOD_STEPS, within};
@@ -1688,6 +1698,8 @@ pub(super) struct FastRowMajorQ {
     /// sampled ones, because the sampled lines were known to hold no whole pattern. Only for a
     /// group that is not in `valid_groups`: an entry can stay after the group was read whole.
     pub(super) half_read_groups: [Vec<bool>; 4],
+    #[cfg(target_arch = "x86_64")]
+    sift: Option<Box<sift::Sift>>,
 }
 
 /// How many of a line's edges lie inside the frame. A finished line also holds the frame's edge,

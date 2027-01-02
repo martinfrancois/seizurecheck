@@ -5,11 +5,15 @@
 //! is scanned on its own and writes only the samples on it, and every pixel lies on one line of
 //! each direction, so the lines of a direction can be scanned in any order.
 
+mod strong_lines;
+
+use self::strong_lines::{Outcome, PartScratch, Rules, Searched, StrongLines};
+
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::scan_q::CompactWriteMode;
+use super::scan_q::{CompactWriteMode, Reads, SiftRule};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{CriticalDifference, ScanBound};
@@ -2007,7 +2011,12 @@ const fn sampled_weight(dir: Direction, li: usize, width: usize, height: usize) 
 }
 
 #[inline]
-const fn is_sampled_line(dir: Direction, li: usize, width: usize, height: usize) -> bool {
+pub(super) const fn is_sampled_line(
+    dir: Direction,
+    li: usize,
+    width: usize,
+    height: usize,
+) -> bool {
     sampled_weight(dir, li, width, height).is_some()
 }
 
@@ -2301,6 +2310,11 @@ pub(super) fn mark_new_bit_range(bits: &mut [u64], from: usize, to: usize) -> us
     }
     new + set(&mut bits[last_word], last_mask)
 }
+
+/// The lines with a strong run that an [`EdgeCache`] lists before it gives up, and the pixels of
+/// strong runs that it draws.
+const STRONG_LINES_KEPT: usize = 384;
+const CACHED_PIXELS: usize = 16_384;
 
 /// Store at most four MiB of edge positions per rule. Incomplete groups fall back to scanning.
 #[derive(Debug, Default)]
@@ -8110,6 +8124,27 @@ fn mark_touched_tiles_active_rows_cols(
 type SampledHitRun = (u8, u16, u16, u16, u16);
 type SampledBucketCand = (u8, u16, u16, u16, u16, u16, u16);
 
+/// Whether the row `y` may hold a plateau under `rule`.
+fn row_may_hold_plateau(
+    view: super::scan_q::PlaneView<'_>,
+    width: usize,
+    y: usize,
+    rule: CriticalDifference,
+    line_buf: &mut Vec<u32>,
+    rgb_buf: &mut Vec<[u8; 3]>,
+) -> bool {
+    if let Some(pq) = view.plane_q
+        && !super::detector::plateau::has_possible_plateau_run_q(
+            &pq[y * width..(y + 1) * width],
+            rule,
+        )
+    {
+        return false;
+    }
+    let row_slice = view.oracle.row_slice(y, width, line_buf, rgb_buf);
+    super::detector::plateau::has_possible_plateau_run(row_slice, rule)
+}
+
 /// The pixels that some selected chain of [`covered_pixels_bounded`] covers, each counted once
 /// however many directions cover it. Every pixel of the frame map lies under a chain of the
 /// selected pair count whose period lies in the band, so this bounds the mapped pixels and the
@@ -8213,22 +8248,12 @@ pub(super) fn covered_union<const N: usize>(
     };
     let mut oracle_line_buf: Vec<u32> = Vec::new();
     let mut oracle_rgb_buf: Vec<[u8; 3]> = Vec::new();
-    let check_row_plateau = |y: usize,
-                             rule: CriticalDifference,
-                             line_buf: &mut Vec<u32>,
-                             rgb_buf: &mut Vec<[u8; 3]>|
-     -> bool {
-        if let Some(pq) = view.plane_q
-            && !super::detector::plateau::has_possible_plateau_run_q(
-                &pq[y * width..(y + 1) * width],
-                rule,
-            )
-        {
-            return false;
-        }
-        let row_slice = view.oracle.row_slice(y, width, line_buf, rgb_buf);
-        super::detector::plateau::has_possible_plateau_run(row_slice, rule)
-    };
+    let check_row_plateau =
+        |y: usize,
+         rule: CriticalDifference,
+         line_buf: &mut Vec<u32>,
+         rgb_buf: &mut Vec<[u8; 3]>|
+         -> bool { row_may_hold_plateau(view, width, y, rule, line_buf, rgb_buf) };
     let BoundLines {
         all: cached_all,
         spans: cached_spans,
@@ -8253,6 +8278,17 @@ pub(super) fn covered_union<const N: usize>(
         && q_limits_opt.is_some();
     let mut do_full_all4 = !allow_sampled;
     let want_edge_cache = needs_empty_proof && !allow_sampled;
+    // A sift gives the strong runs of a line without its edges. Only the map of the stripes reads
+    // the edges, and the edge cache of a frame with few strong runs, so the lists are filled for
+    // these. Why: `docs/adr/0746-only-the-map-of-the-stripes-reads-lists-of-edges.md`.
+    let sift_rule = |has_peer: bool| {
+        q_limits_opt
+            .filter(|_| sdr_all4_eligible)
+            .and_then(|limits| SiftRule::new(view, width, height, limits, has_peer, band, least))
+    };
+    let mut over = [false; N];
+    // What a sift of part of the lines found, and the groups that it read.
+    let mut part_read = (StrongLines::default(), <[Vec<bool>; 4]>::default());
     let mut three_dirs_scanned = false;
     let mut sampled_layout = false;
     let mut rows_sampled_scanned = false;
@@ -8535,6 +8571,52 @@ pub(super) fn covered_union<const N: usize>(
         if init_all_busted {
             *part_was_too_little = true;
             do_full_all4 = true;
+        } else if let Some(rule) = sift_rule(ql.raw.peer < ql.raw.dark && !finished[1 - wide]) {
+            *step = match skip {
+                Some(_) if left_out => ScanStep::UnchangedLeftOut,
+                Some(_) => ScanStep::UnchangedKnown,
+                None => ScanStep::PartFirst,
+            };
+            let groups = [&rows_s[..], &cols_s, &dr_s, &dl_s];
+            let mut found = StrongLines::default();
+            found.add(rm_q.sift(&rule, Reads::Sampled, groups), width, height);
+            let searched = Searched {
+                rules: Rules {
+                    critical: rules,
+                    wide,
+                    limits: ql,
+                    has_peer: ql.raw.peer < ql.raw.dark && !finished[1 - wide],
+                },
+                view,
+                width,
+                height,
+                lines: cached_all,
+                block_ranges,
+                skip,
+                groups,
+                every_line: false,
+                most_edges: &ub_rows_val,
+                may_hold_plateau: any_active_col_plat,
+                found,
+            };
+            let scratch = PartScratch {
+                side: usize::try_from(band.tile).unwrap_or(1).max(1),
+                most: &mut cached_tile_ub[0],
+                masks: &mut cached_tile_masks[0],
+                touched: &mut cached_tile_touched[0],
+                marks: &mut bitmaps[0],
+            };
+            let outcomes = Outcome::each(
+                &mut results,
+                &mut sum,
+                &mut finished,
+                &mut clean_out,
+                edge_cache,
+            );
+            over = searched.judge_part(init_strong_w, rm_q, scratch, outcomes, exceeds);
+            do_full_all4 = over.contains(&true) || finished.contains(&false);
+            *part_was_too_little = do_full_all4;
+            part_read = (searched.found, [rows_s, cols_s, dr_s, dl_s]);
         } else {
             *step = match skip {
                 Some(_) if left_out => ScanStep::UnchangedLeftOut,
@@ -9511,8 +9593,78 @@ pub(super) fn covered_union<const N: usize>(
         let scan_cols = cols.iter().any(|&v| v);
         let scan_right = dr.iter().any(|&v| v);
         let scan_left = dl.iter().any(|&v| v);
-        let need_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
-        if scan_rows || scan_cols || scan_right || scan_left {
+        let mut need_peer = ql.raw.peer < ql.raw.dark && (!finished[1 - wide] || over[1 - wide]);
+        let mut fill_lists = true;
+        if !over.contains(&true)
+            && let Some(rule) = sift_rule(need_peer)
+        {
+            let groups = [&rows[..], &cols, &dr, &dl];
+            let (mut found, in_part) = part_read;
+            // The sampled lines of a group are known if a sift read them, or if an earlier search
+            // found no strong run on them. That says nothing about plateaus, which only rows have.
+            let knows_sampled = |at: usize, group: usize| {
+                in_part[at].get(group).is_some_and(|&read| {
+                    read || (at != 0 && skip.is_some_and(|skip| skip.sampled[at][group]))
+                })
+            };
+            for (reads, sampled_known) in [(Reads::Rest, true), (Reads::EveryLine, false)] {
+                let groups: [Vec<bool>; 4] = std::array::from_fn(|at| {
+                    let groups = groups[at].iter().enumerate();
+                    groups
+                        .map(|(group, &read)| read && knows_sampled(at, group) == sampled_known)
+                        .collect()
+                });
+                if groups.iter().flatten().any(|&read| read) {
+                    let groups = groups.each_ref().map(Vec::as_slice);
+                    found.add(rm_q.sift(&rule, reads, groups), width, height);
+                }
+            }
+            let searched = Searched {
+                rules: Rules {
+                    critical: rules,
+                    wide,
+                    limits: ql,
+                    has_peer: need_peer,
+                },
+                view,
+                width,
+                height,
+                lines: cached_all,
+                block_ranges,
+                skip,
+                groups,
+                every_line: true,
+                most_edges: &ub_rows_val,
+                may_hold_plateau: any_active_col_plat_all4,
+                found,
+            };
+            let outcomes = Outcome::each(
+                &mut results,
+                &mut sum,
+                &mut finished,
+                &mut clean_out,
+                edge_cache,
+            );
+            over = searched.judge_every_line(rm_q, &mut bitmaps[0], outcomes, exceeds);
+            for j in (0..N).filter(|&j| want_edge_cache && !pre_full_finished[j]) {
+                if (1..=CACHED_PIXELS).contains(&sum[j])
+                    && results[j].covered > 0
+                    && !over[j]
+                    && edge_cache[j].can_show_presence(band, width, height)
+                {
+                    results[j] = CoveredBounds {
+                        unsampled_exact: false,
+                        ..CoveredBounds::nothing(width, height)
+                    };
+                    sum[j] = 0;
+                    finished[j] = false;
+                    edge_cache[j].strong.clear();
+                }
+            }
+            fill_lists = over.contains(&true) || finished.contains(&false);
+            need_peer = need_peer && (over[1 - wide] || !finished[1 - wide]);
+        }
+        if fill_lists && (scan_rows || scan_cols || scan_right || scan_left) {
             super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                 need_peer,
                 view,
@@ -9533,21 +9685,23 @@ pub(super) fn covered_union<const N: usize>(
                 rm_q,
             );
         }
-        let (plane_ptr, plane_is_q) = view.cache_key();
-        rm_q.valid_plane_ptr = plane_ptr;
-        *pair_identical_valid = true;
-        rm_q.valid_plane_is_q = plane_is_q;
-        rm_q.valid_plane_len = plane_len;
-        rm_q.valid_width = width;
-        rm_q.valid_change = a.0;
-        rm_q.valid_wide_dark = a.1.max(b.1);
-        rm_q.valid_peer_dark = a.1.min(b.1);
-        rm_q.valid_has_peer = need_peer;
-        rm_q.valid_least = least;
-        rm_q.valid_groups[0].clone_from(&rows);
-        rm_q.valid_groups[1].clone_from(&cols);
-        rm_q.valid_groups[2].clone_from(&dr);
-        rm_q.valid_groups[3].clone_from(&dl);
+        if fill_lists {
+            let (plane_ptr, plane_is_q) = view.cache_key();
+            rm_q.valid_plane_ptr = plane_ptr;
+            *pair_identical_valid = true;
+            rm_q.valid_plane_is_q = plane_is_q;
+            rm_q.valid_plane_len = plane_len;
+            rm_q.valid_width = width;
+            rm_q.valid_change = a.0;
+            rm_q.valid_wide_dark = a.1.max(b.1);
+            rm_q.valid_peer_dark = a.1.min(b.1);
+            rm_q.valid_has_peer = need_peer;
+            rm_q.valid_least = least;
+            rm_q.valid_groups[0].clone_from(&rows);
+            rm_q.valid_groups[1].clone_from(&cols);
+            rm_q.valid_groups[2].clone_from(&dr);
+            rm_q.valid_groups[3].clone_from(&dl);
+        }
         rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
         rows_full_scanned = true;
         full_all4_scanned = true;
@@ -12543,7 +12697,11 @@ fn scan_next_line(
 }
 
 /// The first pixel, the step between pixels and the length of each line of a direction.
-fn lines(direction: Direction, width: usize, height: usize) -> impl Iterator<Item = Line> {
+pub(super) fn lines(
+    direction: Direction,
+    width: usize,
+    height: usize,
+) -> impl Iterator<Item = Line> {
     let (count, line): (usize, Box<dyn Fn(usize) -> Line>) = match direction {
         Direction::Rows => (
             height,
@@ -13553,6 +13711,16 @@ impl EdgeCache {
         );
         Some(())
     }
+    /// Whether the strong lines are few enough, and the frame is of a kind, for
+    /// [`Self::sparse_presence`].
+    fn can_show_presence(&self, band: &Band, width: usize, height: usize) -> bool {
+        self.strong.len() <= STRONG_LINES_KEPT
+            && short_periods(band)
+            && band.tile == 16
+            && width <= 1920
+            && height <= 1080
+    }
+
     pub(super) fn sparse_presence(
         &self,
         lines: &BoundLines,
@@ -13561,16 +13729,11 @@ impl EdgeCache {
         raster: &mut Vec<[u16; 4]>,
         touched: &mut Vec<usize>,
     ) -> Option<bool> {
-        if self.strong.len() > 384
-            || !short_periods(band)
-            || band.tile != 16
-            || lines.width > 1920
-            || lines.height > 1080
-        {
-            return None;
-        }
         let width = lines.width;
         let height = lines.height;
+        if !self.can_show_presence(band, width, height) {
+            return None;
+        }
         for p in touched.drain(..) {
             raster[p] = [0; 4];
         }
@@ -13607,7 +13770,7 @@ impl EdgeCache {
                 }
             });
             for &(from, to, v) in &ranges {
-                if touched.len() + to - from > 16384 {
+                if touched.len() + to - from > CACHED_PIXELS {
                     return None;
                 }
                 for k in from..to {

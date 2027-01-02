@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Quantized row-major pattern bounding and compact frame-map construction
 
+Narrowed by [ADR 0746](0746-only-the-map-of-the-stripes-reads-lists-of-edges.md): with AVX2 the area of the strong
+runs is worked out without lists of edges, and only the map reads the lists.
+
 ## Context and Problem Statement
 
 [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md) bounds pattern area before
