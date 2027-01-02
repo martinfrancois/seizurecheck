@@ -199,7 +199,32 @@ pub(crate) struct BandTurns {
     pub(crate) falling: Vec<u64>,
 }
 
+/// The strong transitions of 64 pixels of a band. Hardly any frame has enough of them to be looked
+/// at, and most blocks have none, so a frame keeps only the blocks that have one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StrongBlock {
+    pub(crate) block: u32,
+    pub(crate) rising: u64,
+    pub(crate) falling: u64,
+}
+
 impl BandTurns {
+    /// The transitions of a band of `blocks` blocks, without words where no block has one.
+    fn of_blocks(blocks: usize, strong: &[StrongBlock]) -> Self {
+        if strong.is_empty() {
+            return Self::default();
+        }
+        let mut turns = Self {
+            rising: vec![0; blocks],
+            falling: vec![0; blocks],
+        };
+        for of_block in strong {
+            turns.rising[of_block.block as usize] = of_block.rising;
+            turns.falling[of_block.block as usize] = of_block.falling;
+        }
+        turns
+    }
+
     /// The transitions of one band that are stronger than `strength`.
     fn of(
         strength: StrengthLimit,
@@ -249,6 +274,20 @@ impl BandTurns {
 }
 
 impl StrongTurns {
+    /// The transitions of a frame from the blocks of each band that have one. `blocks_of` gives the
+    /// number of blocks of a band.
+    pub(crate) fn of_blocks(
+        strong: &[Vec<StrongBlock>],
+        blocks_of: impl Fn(usize) -> usize,
+    ) -> Self {
+        let bands = strong.iter().enumerate();
+        Self {
+            bands: bands
+                .map(|(band, strong)| BandTurns::of_blocks(blocks_of(band), strong))
+                .collect(),
+        }
+    }
+
     /// The pixels that rise and those that fall.
     fn counts(&self) -> [u64; 2] {
         let ones =
@@ -582,6 +621,35 @@ fn whole_frame() -> Bands {
 mod tests {
     use super::*;
     use crate::rule_set::NHK_JBA_2020;
+
+    #[test]
+    fn the_blocks_with_strong_turns_make_the_words_of_their_bands() {
+        let of_block = |block, rising, falling| StrongBlock {
+            block,
+            rising,
+            falling,
+        };
+        let strong = [
+            vec![of_block(1, 5, 2), of_block(2, 0, 1 << 63)],
+            vec![],
+            vec![of_block(0, 1, 0)],
+        ];
+        // The last band has fewer rows.
+        let turns = StrongTurns::of_blocks(&strong, |band| [3, 3, 1][band]);
+        let band = |rising: &[u64], falling: &[u64]| BandTurns {
+            rising: rising.to_vec(),
+            falling: falling.to_vec(),
+        };
+        assert_eq!(
+            turns.bands,
+            [
+                band(&[0, 5, 0], &[0, 2, 1 << 63]),
+                BandTurns::default(),
+                band(&[1], &[0]),
+            ]
+        );
+        assert_eq!(turns.counts(), [3, 2]);
+    }
 
     #[test]
     fn a_slow_change_before_a_later_scene_change_is_not_counted_afterwards() {

@@ -226,7 +226,7 @@ use crate::flash::map::{Grid, RunStarts, Started, Tally, Waiting};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
-use crate::flash::scene::{BandTurns, SceneChanges, StrongTurns};
+use crate::flash::scene::{SceneChanges, StrongBlock, StrongTurns};
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::RedTest;
@@ -412,9 +412,9 @@ struct All6BandFrameOut {
     near_areas: Vec<(u8, FlashArea)>,
     over_snaps: Vec<(u8, BatchOverSnap)>,
     scene_counts: [(u64, u64); 4],
-    /// The strong transitions between turning points, where a rule set
-    /// counts slow inversions and the band has any.
-    strong_turns: Option<BandTurns>,
+    /// The blocks with strong transitions between turning points, where a rule set counts slow
+    /// inversions.
+    strong_turns: Vec<StrongBlock>,
     /// The pixels in `strong_turns`.
     strong_turn_pixels: u64,
     /// The transitions of each detection stage in cells, where a rule set
@@ -2307,7 +2307,7 @@ fn run_all6_p1_parts(
                                 near_areas: Vec::new(),
                                 over_snaps: Vec::new(),
                                 scene_counts: [(0, 0); 4],
-                                strong_turns: None,
+                                strong_turns: Vec::new(),
                                 strong_turn_pixels: 0,
                                 cells: [const { None }; 7],
                                 red_cells: Vec::new(),
@@ -4388,23 +4388,19 @@ fn run_all6_p1_parts(
                                     fo.scene_counts[t_idx].1 += res.turns_scene[1];
                                 }
                                 if count_slow_inversions && res.any_strong_turns {
-                                    let blocks = job.split.len();
-                                    let turns =
-                                        fo.strong_turns.get_or_insert_with(|| BandTurns {
-                                            rising: vec![0; blocks],
-                                            falling: vec![0; blocks],
-                                        });
                                     let strong = &scratch.strong_turns_all[..t_blocks];
-                                    let rising = &mut turns.rising[t_blk0..t_blk1];
-                                    let falling = &mut turns.falling[t_blk0..t_blk1];
-                                    let mut pixels = 0;
-                                    for (block, &strong) in strong.iter().enumerate() {
-                                        rising[block] = strong & r_tall[block];
-                                        falling[block] = strong & f_tall[block];
-                                        pixels += rising[block].count_ones()
-                                            + falling[block].count_ones();
+                                    let strong = strong.iter().enumerate();
+                                    for (block, &strong) in strong.filter(|(_, strong)| **strong != 0)
+                                    {
+                                        fo.strong_turns.push(StrongBlock {
+                                            block: u32::try_from(t_blk0 + block)
+                                                .expect("blocks fit u32"),
+                                            rising: strong & r_tall[block],
+                                            falling: strong & f_tall[block],
+                                        });
                                     }
-                                    fo.strong_turn_pixels += u64::from(pixels);
+                                    fo.strong_turn_pixels +=
+                                        res.turns_scene[0] + res.turns_scene[1];
                                 }
                                 if let Some(s_idx) = joint_scene_idx {
                                     fo.scene_counts[s_idx].0 += res.joint_scene[0];
@@ -11488,11 +11484,16 @@ impl Analyzer {
                 if let Some(scene) = self.rules[smeta.rule_idx].scene.as_mut() {
                     scene.fused_counts = Some((number, rising, falling));
                     if scene.turns.is_some() {
-                        // Hardly any frame has enough of them, so the bits are rarely copied.
+                        // Hardly any frame has enough of them, so the words are rarely made.
                         let enough = scene
                             .changes
                             .is_most_of_the_frame(strong_turn_pixels, frame_px);
-                        let turns = strong_turns.as_ref().filter(|_| enough).cloned();
+                        let turns = (enough && !strong_turns.is_empty()).then(|| {
+                            StrongTurns::of_blocks(&strong_turns, |band| {
+                                let rows = self.frame.height - crate::bands::Bands::first_row(band);
+                                (rows.min(BAND_ROWS) * self.frame.width).div_ceil(64)
+                            })
+                        });
                         scene.fused_turns = Some((number, turns));
                     }
                 }
@@ -11959,7 +11960,8 @@ struct ReducedBatchFrame {
     near_present: Vec<bool>,
     over_totals: Vec<Option<BatchOverSnap>>,
     scene_totals: Vec<(u64, u64)>,
-    strong_turns: Option<StrongTurns>,
+    /// The blocks with strong transitions of each band, empty when no band has one.
+    strong_turns: Vec<Vec<StrongBlock>>,
     /// The pixels in `strong_turns`.
     strong_turn_pixels: u64,
     /// For each rule set, the parts of the frame that its counts of luminance flashes and of red
@@ -12125,7 +12127,7 @@ fn reduce_single_frame_bands_ref(
         near_present: vec![false; num_batch_counts],
         over_totals: (0..num_batch_counts).map(|_| None).collect(),
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
-        strong_turns: None,
+        strong_turns: Vec::new(),
         strong_turn_pixels: 0,
         moving: Vec::new(),
         tier_red_cells: Vec::new(),
@@ -12335,11 +12337,11 @@ fn reduce_single_frame_bands_ref(
             rf.scene_totals[s_idx].0 += r;
             rf.scene_totals[s_idx].1 += fl;
         }
-        if let Some(turns) = f_out.strong_turns.take() {
-            let whole = rf.strong_turns.get_or_insert_with(|| StrongTurns {
-                bands: vec![BandTurns::default(); num_bands],
-            });
-            whole.bands[band_idx] = turns;
+        if !f_out.strong_turns.is_empty() {
+            if rf.strong_turns.is_empty() {
+                rf.strong_turns.resize_with(num_bands, Vec::new);
+            }
+            rf.strong_turns[band_idx] = core::mem::take(&mut f_out.strong_turns);
             rf.strong_turn_pixels += f_out.strong_turn_pixels;
         }
     }
@@ -15273,10 +15275,15 @@ mod tests {
                                     (0, 0),
                                     (0, 0),
                                 ],
-                                strong_turns: (b + f).is_multiple_of(3).then(|| BandTurns {
-                                    rising: vec![u64::from(seed); 2],
-                                    falling: vec![!u64::from(seed); 2],
-                                }),
+                                strong_turns: if (b + f).is_multiple_of(3) {
+                                    vec![StrongBlock {
+                                        block: 1,
+                                        rising: u64::from(seed),
+                                        falling: !u64::from(seed),
+                                    }]
+                                } else {
+                                    Vec::new()
+                                },
                                 strong_turn_pixels: u64::from(seed),
                                 cells: [const { None }; 7],
                                 red_cells: Vec::new(),
