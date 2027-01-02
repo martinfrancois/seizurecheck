@@ -609,6 +609,13 @@ fn should_reopen_replay_decoder(
             && last.saturating_sub(first) >= seek_threshold)
 }
 
+/// Whether the decoder of a replay worker, which is at picture `position`, seeks to picture `first`. A seek
+/// needs a picture before the one it is for, so the first picture of a file is only reached by opening the
+/// file again. A seek that fails would end all seeks of the worker.
+const fn seeks_in_replay(first: u64, position: u64, seek_threshold: u64) -> bool {
+    first > 0 && (first < position || first - position >= seek_threshold)
+}
+
 /// The frames that hold every picture of a file whose picture size changes, up to the first picture
 /// after the margin of the time range, which the analysis reads to learn that the range ended. Found
 /// before the analysis starts again, so that a file whose size changes many times is analysed again
@@ -1104,10 +1111,8 @@ fn check_using(
                         continue;
                     };
                     let mut sought_frame = None;
-                    let needs_seek =
-                        first < position || first.saturating_sub(position) >= SEEK_THRESHOLD;
                     if can_seek
-                        && needs_seek
+                        && seeks_in_replay(first, position, SEEK_THRESHOLD)
                         && let Some(target) = first_ts
                     {
                         if let Some(frame) = vid.seek_replay_to(target) {
@@ -4411,6 +4416,25 @@ mod tests {
         // Single-threaded / `--jobs 1` cap stays strictly 1.
         assert_eq!(super::replay_decode_threads(1, 1), 1);
         assert_eq!(super::replay_decode_threads(4, 1), 1);
+    }
+
+    #[test]
+    fn a_replay_worker_goes_back_to_the_first_picture_without_a_seek() {
+        for (first, position, seeks) in [
+            (0, 0, false),
+            (0, 300, false),
+            (1, 300, true),
+            (299, 300, true),
+            (300, 300, false),
+            (549, 300, false),
+            (550, 300, true),
+        ] {
+            assert_eq!(
+                super::seeks_in_replay(first, position, 250),
+                seeks,
+                "from {position} to {first}"
+            );
+        }
     }
 
     #[test]
