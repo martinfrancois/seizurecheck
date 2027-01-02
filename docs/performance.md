@@ -3923,6 +3923,22 @@ future work does not repeat dead ends unless the listed assumptions change.
     whole planes for each batch in `flash/counting.rs`, `flash/admission.rs`, `flash/detection.rs` and
     `analysis/lazy_red_share.rs`.
 
+* **Frame fingerprint mixed row by row inside the copy of the decoded picture.**
+  * *Tried:* On 2027-01-02, by a temporary switch: the fingerprint threads return nothing, and the copy of each plane
+    runs the same two chains of keyed steps over every row right after copying it, which is what a fingerprint carried
+    by the frame would cost. Controls: no fingerprint, and the fingerprint on the reader thread after the copy. Two
+    one-minute passages of a 1080p feature film, all six rule sets, 16 threads on 16 processors, whole check, two
+    rounds.
+  * *Measured outcome:* Reports identical in all 16 runs. Cycles against the program as it is, mean of the rounds: in
+    the copy -0.4% and -1.2%, on the reader after the copy -1.1% and -0.1%, no fingerprint at all -2.4% and -1.8%.
+    First pass with the mix in the copy: +4.2% and +0.8%. Two runs of one form differ by 1 to 3%.
+  * *Root cause:* The fingerprint is 0.7 to 0.9% of the processor time, and half of that is the multiplications
+    themselves: 2 million cycles a frame even when the picture is in the first-level cache, because each step waits
+    for the one before. Only the waiting for memory moves into the copy (0.3 to 0.45% of the check), and the reader
+    thread then takes 0.9 ms a frame instead of 0.45 ms.
+  * *Revisit criteria:* A mix with at most a quarter of today's work, or a profile of a film in which the fingerprint
+    takes more than 2% of the processor time.
+
 ### Y'CbCr conversion and photometry
 
 * **Fused Y'CbCr 4:2:0 to RGB, change/single-channel masks, and dual photometry kernels.**
@@ -4070,6 +4086,22 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* A way to get the place of a table entry in two simple instructions without a read of memory
     (about 250 instructions for 16 pixels), or a strip that has to give less: one photometer at a time, or no 32-bit
     planes.
+
+* **The place of a table entry from a vector instead of from a register, in the AVX2 kernel for the luminance.**
+  * *Tried:* On 2027-01-02, in a timing program outside the repository (240 groups of 16 random pixels, 20,000 passes,
+    `perf stat` in user space, on E-cores of the Core Ultra 9 285). The kernel takes eight codes as one 64-bit number
+    and cuts each out with a shift and a mask. Tried instead: four codes in a 32-bit number, and the codes widened in
+    a vector to 16-bit fields that already hold the code times 16 (`vpmovzxbw`, `vpsllw`), taken out of the vector as
+    64-bit pieces, as 32-bit pieces or one 16-bit piece for each place.
+  * *Measured outcome:* Instructions and cycles for 16 pixels: the kernel 338 and 54.8 to 55.7, 32-bit numbers 335 and
+    54.0, fields from 64-bit pieces 289 and 64.3 to 65.2 (313 and 64.2 as safe code can index the table), from 32-bit
+    pieces 257 and 66.0, from 16-bit pieces 293 and 76.6. Fewer instructions, 17% to 40% more cycles. Every form gave
+    the same planes and ranges.
+  * *Root cause:* A move from a vector to a general register costs an E-core more than the three instructions it
+    saves: the forms with fields run 3.8 to 4.9 instructions a cycle where the form with a register runs 6.2. The
+    place of a table entry is bound by the reads and by those moves, not by the number of instructions.
+  * *Revisit criteria:* A processor family whose gathers beat 48 scalar reads of 16-byte entries, in a build that may
+    use them.
 
 ### Flash detection and bit-sliced counting
 
@@ -4453,6 +4485,103 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Video with large still areas (screen recordings, animation), where skipping unchanged tiles
     could pay; or a detection that makes plong and pshort agree.
 
+* **Red cells of moving flashes only when a frame asks for them (counted, not built).**
+  * *Tried:* The cells of the red transitions are counted for every tile, whether a rule reads them or not. Temporary
+    counters on 1,400 frames each of three one-minute passages of a 1080p feature film, two light and one heavy,
+    showed on 2027-01-02 how often they are read. The idea was to keep the bits of the transitions and to count the
+    cells later.
+  * *Measured outcome:* The red cells are needed in 14 of 5,781 and 204 of 4,446 pairs of a frame and a rule in the
+    light passages, and in 377 of 5,587 in the heavy one. Counting the cells of a tile takes 68 ns with AVX2, 180 ns
+    before.
+  * *Root cause:* The bits take 7.7 KB for a band and frame, the cells 1 KB. Writing and keeping the bits would, by
+    estimate, cost most of the 68 ns again.
+  * *Revisit criteria:* When the bits of the red transitions stay in memory until the end of a batch for another
+    reason.
+* **Counts of 32 bits for the columns in the window test of the synchrony gate.**
+  * *Tried:* The test slides a window down the picture with one count for each column. On 2027-01-02 an AVX2 form kept
+    these counts in 32 bits, so that one form served every height. It was timed in a small program on made-up 1080p
+    sets with 10% to 70% of the pixels set, one thread, two runs.
+  * *Measured outcome:* 0.47 to 0.84 ms for a direction, against 0.27 to 0.51 ms with 16 bits. The computer was slower
+    during the runs with 32 bits, so both were also compared with the tables of sums timed in the same run: 32 bits
+    take 30% to 70% longer.
+  * *Root cause:* Not proven. A register holds 8 counts in place of 16, so each step over the columns takes twice the
+    instructions.
+  * *Revisit criteria:* None for pictures of up to 65,535 rows. Higher windows, and processors without AVX2, take a
+    plain form with 32 bits ([ADR
+    0741](adr/0741-windows-are-tested-64-positions-at-a-time-from-counts-of-the-columns.md)).
+* **Fine patterns: four strips side by side in one vector, and a loop over the widths.**
+  * *Tried:* On 2027-01-02 two AVX2 forms of the filter for fine patterns were timed against the plain one in a small
+    program, one thread, the best of 60 runs on a made-up 1080p frame. 30% to 60% of its regions of 96 by 64 pixels
+    held changes. The first form puts four strips of 48 columns next to each other and counts the boxes in binary
+    digits, by rows that come and go. The second takes four rows of one strip, once with its steps in a loop over the
+    widths and once with the steps written out.
+  * *Measured outcome:* Microseconds for the frame, by the share of changed pixels in these regions. Each form ran
+    with the plain one.
+
+    | Form | 2% | 10% | 30% | 60% |
+    | --- | ---: | ---: | ---: | ---: |
+    | Four strips side by side | 758 | 1,261 | 1,363 | 1,440 |
+    | Plain, same run | 169 | 979 | 2,374 | 4,921 |
+    | Four rows of a strip, steps in a loop | 276 | 1,332 | 1,876 | 2,191 |
+    | Plain, same run | 230 | 1,190 | 2,813 | 5,639 |
+    | Four rows of a strip, steps written out (in use) | 148 | 534 | 683 | 764 |
+    | Plain, same run | 181 | 1,088 | 2,673 | 5,233 |
+
+  * *Root cause:* Read from the code, not measured apart. With strips side by side the sums along a row come before
+    those along a column, so every addition has the most digits, and no strip can stop early. In the loop the compiler
+    didn't know how many digits a sum has and kept all eleven in memory.
+  * *Revisit criteria:* None for the strips side by side. The loop again when a compiler unrolls it: the function then
+    has no array of eleven vectors on the stack.
+
+* **Reading the states of the turning points ahead, one value per cache line.**
+  * *Tried:* On 2027-01-02 a trial build read one value of every cache line in a tight loop before the frames of a
+    tile, so that the waits for memory overlap: once only the states of both detectors, once also the luminance of the
+    two frames before. A prefetch instruction needs `unsafe`, which the core forbids.
+  * *Measured outcome:* Whole checks of two one-minute passages of a 1080p feature film, all six rule sets, 4 threads,
+    `--memory 5GB`, two rounds, same reports. Quiet passage: +0.9% cycles (states) and +2.4% (states and luminance),
+    while a switch that changes nothing in this form gave +1.8%. Dense passage: -0.2% and -2.1%, and the switch
+    without effect -2.0%. So no gain beyond the noise. In a timing program with four copies at once a call had taken
+    10% to 23% less.
+  * *Root cause:* Not proven. 27% of the cycles of the turning points and 40% of those of the short turns are stalls
+    on main memory, but together that is 2.0% of a whole check, and the states are only part of what a tile loads.
+  * *Revisit criteria:* When the core may use a prefetch instruction, and the stalls of both detectors are above 4% of
+    the cycles of a check (`memory_stalls.mem`).
+* **A state of the turning points in a 16-bit and an 8-bit array (worked out, not built).**
+  * *Tried:* On 2027-01-02, instruction by instruction for 32 pixels with AVX2: the high 16 bits of the newest
+    extreme, its low 8 bits and the direction in three arrays, in place of the 8 bytes per pixel of today. This is not
+    the layout with bit planes and a range for each block that is listed here as "A narrower state of the turning
+    points".
+  * *Measured outcome:* At best a third fewer instructions in the kernel, and 7 bytes per pixel instead of 8. The low
+    bits decide in 7.5% to 19% of the blocks of 64 pixels (calls recorded from eight passages of a 1080p feature
+    film).
+  * *Root cause:* Where the high bits differ by exactly 0 or 20 cd/m2, the low ones decide. That is too often for a
+    rare way of its own, so each comparison has to read both arrays. Luminance above 255.99 cd/m2 would need a second
+    format.
+  * *Revisit criteria:* When the luminance itself is kept in 24 bits or fewer everywhere.
+* **Other forms of the AVX2 kernels for turning points.**
+  * *Tried:* On 2027-01-02, beside the kernels in the program, which take 32 pixels at a time without a branch for
+    single pixels: 64 pixels at a time, the 13 mask words and the counters written after every 32 pixels, blends out
+    of xor and and (or subtract and add) instead of `vpblendvb`, and a branch around groups without a joint or a
+    strong transition (only counted).
+  * *Measured outcome:* On recorded calls, efficient cores of a Core Ultra 9 285: 64 pixels 10% to 15% slower. Masks
+    after every 32 pixels 5% to 8% slower. The blends no gain and 6% slower. The branch would save less than 3% of the
+    kernel.
+  * *Root cause:* With 64 pixels the results of the first step went through memory, and only 10% to 56% of the blocks
+    are quiet, against 44% to 76% of their halves. LLVM turns both other blends back into `vpblendvb`. Of the groups
+    with a transition 20% to 66% have a joint one, and 25% to 64% of all groups have a strong one, so the branch can't
+    be predicted.
+  * *Revisit criteria:* 64 pixels with registers of 512 bits. The blends on a processor where `vpblendvb` costs more
+    than four additions, in a form that LLVM doesn't recognise. Worth at most 4% of the kernel.
+* **AVX2 forms of the detectors that only the detailed replay calls (counted, not built).**
+  * *Tried:* On 2027-01-02 the profiles were searched for `detect_short_turns`, `detect_extrema_band_sparse_counted`
+    and `detect_lookback`, which have no AVX2 form.
+  * *Measured outcome:* About 45 of 2,219 core-s over ten one-minute passages of a 1080p feature film (24 threads),
+    which replay far more than the film as a whole. In a cut of three minutes whose replay has the form of the film's:
+    10.1 of the 318 core-s of the replay.
+  * *Root cause:* The detailed replay is 7.4% of the whole film, and its time is in the search for stripes. So these
+    detectors are about 0.2% of a check of the film.
+  * *Revisit criteria:* When they are above 1% of the profile of a whole film.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
@@ -4650,6 +4779,54 @@ future work does not repeat dead ends unless the listed assumptions change.
     the relaxed tier.
   * *Revisit criteria:* With a cheap proof for whole windows that rules out 90% of these frames.
 
+* **Other tests for a pixel that is still near its last red (counted, not built).**
+  * *Tried:* On 2027-01-01 recorded tiles of three one-minute passages of a 1080p feature film, two light and one
+    heavy, were replayed through the red check. It was counted how many pixels each test would settle without the
+    distance on the diagram: one or two limits for each pixel on a weighted sum of green and blue against red, with
+    nine weights; a box of `g / r` and `b / r` for each pixel that grows with the picture; and a fixed area that is
+    near every red, which needs no state.
+  * *Measured outcome:* Of the pixels near their last red the best single limit settles 48% and 60% in the light
+    passages and 42% in the heavy one, the best two 54%, 64% and 47%, the fixed area 10% to 17%. The box leaves 4.1%,
+    9.0% and 6.2% of the changed pixels open, and at least one in 24%, 38% and 49% of the blocks of 64. The three
+    straight lines for each cell of the diagram that the program uses now settle 99.0% of the near pixels.
+  * *Root cause:* One or two limits follow the edge of the area near a red badly. With so many open pixels most blocks
+    would need the whole test as well. A pixel outside its box also has to work out a new box; what that costs was not
+    measured.
+  * *Revisit criteria:* A test with at most two limits that settles over 98% of the near pixels on recorded tiles, or
+    a box that leaves a pixel open in under 5% of the blocks.
+* **The distance from the last red worked out in 16 bits.**
+  * *Tried:* On 2027-01-01 an AVX2 kernel took the light from the codes with a polynomial for `x^2.4` and compared the
+    distance with the limit, all in 16-bit numbers. It was built and timed on the recorded tiles of the entry above,
+    with one thread.
+  * *Measured outcome:* It settles 99.5% of the near pixels, the three straight lines 99.0%. The pass over the blocks
+    took 19.6 million cycles a tile against 13 with the lines in a light passage, and 18.1 against 12.5 in the heavy
+    one.
+  * *Root cause:* Read from the two loops, not measured apart: a register holds 16 pixels in place of 32, and the
+    polynomial is a chain of multiplications that wait for each other. The half percent more that it settles doesn't
+    pay for that.
+  * *Revisit criteria:* A rule whose distance the straight lines hold badly, under about 95% of the near pixels, or
+    vectors of 512 bits.
+* **One limit for a whole block, or for a quarter of it, before a red (counted, not built).**
+  * *Tried:* On 2027-01-01, on the same recorded tiles, the strictest limit of the pixels in a block of 64 took the
+    place of the limit of each pixel, and the same for halves and quarters of a block. A group with a pixel after a
+    red can't be settled this way. The idea was to leave the state of the pixels in a settled group unread.
+  * *Measured outcome:* Of the groups with a changed pixel, whole blocks settled: 53% and 24% in the two light
+    passages, 28% in the heavy one. Halves: 65%, 34% and 41%. Quarters: 75%, 45% and 55%.
+  * *Root cause:* In the second light passage and the heavy one 64% and 58% of these blocks hold a pixel after a red.
+    The groups that stay open would pay for both tests, and the test of each pixel handles 32 of them at a time
+    already.
+  * *Revisit criteria:* Pictures in which over 80% of the blocks can be settled, or a profile that shows most of the
+    time of this pass in reading the state of the pixels.
+* **The first test of the sampled red detectors for several pairs of colours at once (counted, not built).**
+  * *Tried:* On 2027-01-02, on the same recorded tiles, the pairs of colours that `detect_sampled_fifth_8_soa` and
+    `detect_pair_fifth_8_soa` look at one by one were counted, and how each pair is settled.
+  * *Measured outcome:* The pairs are 0.02% and 0.39% of the pixels in the two light passages and 0.70% in the heavy
+    one, in 0.6%, 3.5% and 7.4% of the blocks. The first test, whether a colour is near every red, settles 62%, 73%
+    and 50% of them. 17%, 2% and 25% are real transitions. A pair costs about 115 cycles by estimate, so the first
+    test for many pixels at once would save at most about 0.15% of the whole check.
+  * *Root cause:* There are few pairs, they lie far apart, and the test that vectors would speed up is the cheap one.
+  * *Revisit criteria:* When the two functions are above 3% of the first pass in a profile (1.3% on 2027-01-02).
+
 ### Pattern scanning, probing and compaction
 
 * **Keeping the proof that a line or block holds no stripes while it hardly changes (counted, not built).**
@@ -4662,6 +4839,59 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* A line crosses the whole picture, so one moving thing ends its proof. The camera moves and grain
     changes the rest.
   * *Revisit criteria:* Drawn pictures and recordings of a screen, where whole lines stay as they are.
+
+* **Writing lists of edges from a log, for the lines that may hold a strong run.**
+  * *Tried:* A kernel with AVX2 read 16 neighbouring lines at a time and tested with brackets for the place of each
+    edge whether a line may hold a strong run. It kept no lists. It wrote every step with an edge to a log (38 bytes),
+    and after each group of lines it built the lists of the lines that had passed the test. Two forms: for the part of
+    the lines that is read first, and for the searches of every line too.
+  * *Measured outcome:* Three one-minute passages of a 1080p feature film (dense, sparse and with the most stripes),
+    all six rule sets, 4 threads on reserved performance cores, same reports. Instructions fell by 7.4%, 6.9% and 1.8%
+    with the second form. Clock cycles fell by 5.0%, 3.9% and 4.1% in the first round and rose by 4.6%, 3.8% and 5.7%
+    in the second one with the programs in reverse order: -0.3%, -0.1% and +0.7% on average. Misses of the last cache
+    rose by 1% to 16%.
+  * *Root cause:* An edge in a list needs two samples of the plane. At the end of a group their rows have left the
+    caches again. Building the lists caused 225 of the 1,181 million misses of the whole stripe search on the dense
+    passage and was the largest single source in the profile.
+  * *Revisit criteria:* When a reader of the lists needs neither the exact place nor the extreme of an edge, so that
+    the log alone is enough.
+* **Filling the lists of all lines in the kernel, strip by strip, with every edge at its exact place.**
+  * *Tried:* As above, but after each strip of rows the kernel pushed the strip's edges to the lists of their lines
+    and settled the place of each edge while its samples were still in the cache. So the probes afterwards had little
+    to do, and a line without a strong run was known at once.
+  * *Measured outcome:* The same three passages, 4 threads on reserved processors, one round, same reports:
+    instructions -10.3%, -6.3% and -4.4%, clock cycles +0.3%, +1.0% and +2.6%. Peak memory stayed within 0.1 GiB.
+    There was no second round, because fewer instructions without fewer cycles were no gain.
+  * *Root cause:* Pushing the edges took the most time of all functions: 7.3 of the 31.3 thousand million cycles of
+    the stripe search on the dense passage, with 332 of its 1,408 million cache misses. The ends of about 8,000 lists
+    are spread over more memory than the second cache holds. The probes did shrink as planned, from 8.8 to 2.4
+    thousand million cycles.
+  * *Revisit criteria:* None for filling lists faster. A new attempt has to leave out the lists of lines that nobody
+    reads afterwards.
+* **Reading again only the groups of 16 lines that hold a line with a possible strong run (counted, not built).**
+  * *Tried:* The same test with brackets was to switch off whole groups of 16 columns or diagonals, and the old scan
+    was to read only the groups that were left. A count on planes of three passages of a feature film showed how many
+    stay.
+  * *Measured outcome:* 52%, 45% and 61% of the groups of columns and diagonals stay (dense, sparse, most stripes),
+    but only 34%, 22% and 41% of their lines. With one dark limit at 160 cd/m2 47%, 44% and 60% of the groups stay.
+  * *Root cause:* One line in 16 is enough to keep a group, and such lines are spread over the picture. So half of the
+    plane would be read twice, the second time by the slower scan.
+  * *Revisit criteria:* When the test lets so few lines pass that under a fifth of the groups stay. With exact places
+    17% to 22% of the columns and diagonals held a strong run on the dense passage, so no test of lines can reach that
+    there.
+* **Bounding the striped area from brackets, without the exact places of the edges (counted, not built).**
+  * *Tried:* The idea was to take every run that could be strong within the brackets of its edges, at its greatest
+    length, and to skip the exact places if even that area stays within the limit of 25% of the picture. Counted on 39
+    planes from three passages of a feature film, with the lines of the first part of the search and the bound by
+    tiles that the search uses.
+  * *Measured outcome:* With brackets the bound stays within the limit in 11 of the 39 planes, with exact places in
+    26, and the exact area alone in 36. The other planes reach 29% to 90% with brackets. The 11 are mostly the quiet
+    planes that are cheap already.
+  * *Root cause:* Grain makes many short, nearly regular runs. A bracket a few samples wide is as wide as their
+    stripes, so the test for equal periods lets them pass: 23% to 43% of the lines stay, against 3% to 19% with exact
+    places.
+  * *Revisit criteria:* When brackets are exact for nearly all edges, for example where the plane is read without
+    steps of several samples, or for content without grain.
 
 #### Mathematically unsound approaches and theoretical dead ends (not shipped)
 
@@ -5460,6 +5690,157 @@ future work does not repeat dead ends unless the listed assumptions change.
     two worked.
   * *Revisit criteria:* When a worker needs less than 150 MiB.
 
+* **Band jobs of a batch taken from one queue, the longest of the batch before first.**
+  * *Tried:* On 2027-01-02 the 68 band jobs of a batch were taken from one queue instead of the parallel iterator: in
+    picture order, by the time each band took in the batch before, and by that time smoothed. The aim was the end of
+    the band phase, where threads have no band job left. Three one-minute passages of a 1080p feature film (a dense
+    one with short batches, a quiet one with full batches, one with many stripes), all six rule sets, 16 threads on 16
+    processors, two rounds.
+  * *Measured outcome:* Reports identical. First pass against the parallel iterator, mean of the rounds, in the order
+    of the passages: picture order -1.9%, +1.3%, +10.2%; longest first +3.4%, +1.4%, +0.1%; smoothed -0.4%, +1.9%,
+    +0.5%. A model that replays the traced job times on 24 threads gives -5 to -11% when the real time of every job is
+    known in advance.
+  * *Root cause:* A band's time does not predict its next one: the correlation of the time per frame with the batch
+    before is 0.24, 0.33 and 0.43 (0.20, 0.32 and 0.44 divided by the speed of the core). The same job in two runs
+    agrees only to 0.72, 0.57 and 0.51, and the longest job of a batch takes 2.4 to 3.1 times its band's usual time,
+    so no count from the batch before can do better. Why picture order costs 10% on the passage with many stripes is
+    not proven.
+  * *Revisit criteria:* A forecast of a band job's time that reaches a rank correlation of 0.8 inside a batch on
+    traces.
+
+* **Band chains across batches: every band runs on into the next batch (modelled, not built).**
+  * *Tried:* On 2027-01-02 every band job, pattern job and step of the first pass was timed on the three passages
+    above (16 threads, two rounds), and a model replayed those times on 24 threads (8 fast cores, 16 slow ones) with
+    the pattern jobs at a third of their cost. In the ideal form a band starts its job of the next batch as soon as
+    its own job is done, while folding, the second phase and the commit of consecutive batches overlap on other
+    threads.
+  * *Measured outcome:* The model is within -5.0 to +1.7% of the six measured passes. Ideal chains against today's
+    order, two rounds: -2.6% and +3.0% on the dense passage, -13.9% and -14.1% on the quiet one, -4.9% and -6.1% on
+    the one with many stripes. Peak memory +6 to 9% against batches of 20 frames and +23 to 28% against batches of 12.
+  * *Root cause:* The barrier between batches is not only waiting. The snapshots a band takes for a batch are decided
+    from every band's folded figures and from the tiers after the commit of the batch before (in 21 to 41% of the
+    batches of two passages, 90% of the third) and must be taken before the band changes. Where batches are short (80
+    of 140 with at most 8 frames on the dense passage) the steps per batch take longer than the band phase, so a band
+    gains nothing.
+  * *Revisit criteria:* Band phases above 85% of the first pass at 24 threads with full batches on most of a film,
+    snapshots that can be taken one batch late without copies, and room in the memory goal for one more batch in
+    flight.
+
+* **Commit of the batch before and folding beside the band phase (bounded by the model, not built).**
+  * *Tried:* On 2027-01-02, in the model of the entry above (traced times of three one-minute passages of a 1080p
+    feature film, replayed on 24 threads with pattern jobs at a third of their cost): the commit of the batch before
+    runs beside the band phase instead of after it, and folding, applying and the set-up of the band phase take half
+    their time.
+  * *Measured outcome:* First pass, two rounds, three passages. Commit beside: -0.8 to -3.4%. Folding and applying in
+    half the time: -1.4 to -4.5%. Both with the set-up in half the time: -3.0 to -7.8% with batches of up to 20 frames
+    and -3.3 to -7.2% with batches of up to 12; at 16 threads with today's pattern jobs -0.9 to -4.5%.
+  * *Root cause:* These steps are 6 to 10% of the capacity of 24 threads, and the model is an upper bound: it takes
+    the work of a job as fixed, while measured jobs get slower when more of them run at once. Halving the folding is
+    an assumption, not a design. At 16 threads the gain is inside the spread between two runs (1 to 3%).
+  * *Revisit criteria:* A run of a whole film at 24 threads in which folding, applying and commit together take more
+    than 8% of the wall time of the first pass.
+
+* **More steady pattern workers at 16 threads (7 or 9 instead of 5).**
+  * *Tried:* On 2027-01-02 the number of steady pattern workers was raised by a temporary switch (the burst workers
+    follow from it). Three one-minute passages of a 1080p feature film, all six rule sets, 16 threads on 16
+    processors, whole check, one run each, then a second job with two runs of 7 workers and three unchanged runs on
+    the dense passage.
+  * *Measured outcome:* Dense passage, first pass: 7.95 s with 7 workers and 8.34 s with 9 against 8.25 and 8.43 s;
+    second job 8.11 and 8.20 s with 7 against 8.27, 8.34 and 8.49 s, about 2% faster, cycles the same. With 9 workers
+    +1.4% instructions and 8% more time inside pattern jobs. With 9 workers the quiet passage took 6.88 s against 6.97
+    s and the one with many stripes 17.2 s against 16.2 s.
+  * *Root cause:* The workers take their threads from the band jobs: the wait for pattern results falls from 0.52 s to
+    0.10 s and the band phases grow by as much (6.82 s to 7.41 s). 14.1 of 16 processors were busy before.
+  * *Revisit criteria:* Only for runs with 16 threads, where the rule gives 5 workers: 6 or 7 may be better there. At
+    24 threads the rule gives 8, which earlier entries settled.
+
+* **Fewer analysis threads than processors, to leave the decoder a processor.**
+  * *Tried:* On 2027-01-02, 15 and 14 analysis threads on 16 reserved processors instead of 16, with batches of at
+    most 12 frames. The question was if the longest band jobs come from the decoder's threads taking processors. Two
+    one-minute passages of a 1080p feature film (a dense one, a quiet one), all six rule sets, whole check, two
+    rounds.
+  * *Measured outcome:* Reports identical. First pass of the dense passage: 9.16 and 8.75 s with 16 threads, 10.30 and
+    10.57 s with 15, 11.18 and 11.37 s with 14. Quiet passage: 6.82 s with 16 (its other round was disturbed: 8.62 s
+    at the same processor time), 7.36 and 7.28 s with 15, 7.39 and 7.26 s with 14.
+  * *Root cause:* On the quiet passage the band phases take 6.16 and 6.18 s with 15 threads against 5.80 s: they use
+    every thread. On the dense passage the pattern jobs get fewer threads, and the analysis waits for room under the
+    limit of pattern frames in flight for 2.23 and 2.35 s (15 threads) and 3.67 and 3.97 s (14) against 0.28 s.
+  * *Revisit criteria:* None while the decoder's threads take less than one processor during the first pass.
+
+* **Replaying only the detectors whose bounds are open (counted, not built).**
+  * *Tried:* A frame is replayed with all detectors of both photometric models as soon as one of them is open. On
+    2027-01-02 a trace counted for the needed frames of three cuts of a 1080p feature film, all six rule sets, which
+    detectors were open.
+  * *Measured outcome:* A three-minute cut: of 156 frames 70 had no bound at all, 58 had all three detectors open and
+    28 had one. Two one-minute passages: 10 with all and 3 with one; 55 without a bound, 4 with all and 13 with one.
+    So 18% to 23% of the needed frames could leave a detector out.
+  * *Root cause:* A frame without a bound needs every detector. The frames before the needed ones build the history,
+    and in the three-minute cut every stretch had frames that need all detectors, so each history has to be complete.
+  * *Revisit criteria:* A video where one detector alone is open from the beginning to the end of a long stretch.
+
+* **Counting the shown stripes with a lookup of each stripe's level, in AVX2.**
+  * *Tried:* On 2027-01-02 two forms of a kernel for the count of a row of tiles in the motion stage. (a) Eight pixels
+    of both maps at once, with the level of a stripe from the row above. (b) The level kept for the last stripe of
+    each line, with larger shifts left to the plain code.
+  * *Measured outcome:* The kernel alone against the plain code. (a) 1.1 to 1.5 times as fast on made-up maps. (b) 1.5
+    times and more on made-up maps, but 10% slower on maps taken from a 1080p feature film.
+  * *Root cause:* Patterns of a film are sparse (0.1% to 8% of the tiles), they move and their stripes are wide. For
+    76% to 88% of the shown pixels a larger shift is tried, nearly always in vain because the two ends of the stripe
+    differ in luminance.
+  * *What was kept in its place:* The kernel also keeps whether the two ends have one luminance, and tries a larger
+    shift only then. That form is 1.07 to 1.73 times as fast on the same maps.
+  * *Revisit criteria:* None for these two forms. Time a kernel of the replay on maps of real video.
+
+* **Pattern jobs held back for the end of the band phase, taken inside the parallel iterator.**
+  * *Tried:* On 2027-01-02 the pattern pool woke no worker when frames were handed over: the band phase told it when
+    its last band job was taken, and only then up to 15 workers started, until the next band phase began. The aim was
+    the threads that have no band job left. Three one-minute passages of a 1080p feature film (dense, quiet, many
+    stripes), all six rule sets, 16 threads on 16 processors, batches of at most 12 frames, whole check, two rounds in
+    opposite order.
+  * *Measured outcome:* Reports identical. First pass against the unchanged form: +37% on the dense passage, +20% on
+    the quiet one (one valid pair) and +19 to +45% on the one with many stripes, at 9 busy processors instead of 13 to
+    14. A model of the traced job times had given -5 to -10%.
+  * *Root cause:* A thread that takes a pattern job while it waits inside the parallel iterator of the band jobs keeps
+    the band phase from ending: 113 to 127 of about 130 band phases ended within 0.3 ms of such a job, a median of 19
+    to 63 ms after their last band job. The unchanged form has this in 5 to 11% of the band phases, at most 0.3 s a
+    pass.
+  * *Revisit criteria:* None in this form. Other work for threads inside the band phase needs band jobs that are tasks
+    of their own (next entry).
+
+* **The same with every band job as a task of its own.**
+  * *Tried:* On 2027-01-02 the band jobs of a batch ran as tasks of a scope, so that a thread is free after each,
+    alone and with the held-back pattern jobs of the entry above, and with no pattern job on the threads of Phase 1
+    and Phase 1b. Same passages, threads and rounds.
+  * *Measured outcome:* Reports identical. Tasks alone: +4.2% and -7.6%, -0.3% and -5.6%, +0.1% and -0.9% (the second
+    round was disturbed). With held-back pattern jobs: +19.8% and +1.0%, +6.0% and +5.3%, +7.1% and +5.1%, peak memory
+    +100 to 280 MiB.
+  * *Root cause:* The band phases get 19 to 23% shorter, but the pattern work does not fit behind them: a pattern job
+    takes 15 to 50 ms and the next band phase begins 9 to 25 ms after the release, so 5 to 6 of the 8 to 11 jobs of a
+    batch start there and the rest runs while the analysis waits for room (+0.5 to +1.2 s). Phase 1 then waits for
+    Phase 1b of the batch before (+0.4 to +2.4 s), and pattern jobs take 10 to 21% more thread time when 15 run at
+    once. The experiment also dropped released tasks that an excluded thread took; their share of the loss is not
+    proven.
+  * *Revisit criteria:* Pattern jobs at a third of today's cost, a trace on 24 processors with more than 10% of the
+    threads without a band job inside the band phases, and a Phase 1b that is no longer one thread's work per batch.
+
+* **Starting each replay shortly before the frames it is for, and following what older frames leave open.**
+  * *Tried:* On 2027-01-02 a replay started 64 frames before its first needed frame, or 192, 400 and 900 if that gave
+    up. It marked what only older frames could tell, kept a second count with everything that is possible, and gave up
+    when a rule could find something else. Together with it the replay ran on two workers in place of three.
+  * *Measured outcome:* The reports were the same. A three-minute cut with two long stretches took 14% fewer cycles,
+    and ten one-minute passages 10% less time. The whole 1080p *Dominion*, all six rule sets, 24 threads, took 908 s
+    in place of 900 s, although its first pass took about 25 s less. In a clip of the film's 12 stretches the replay
+    took 120.5 s with 1,347 core-s in place of 85.5 s with 1,293 core-s. Its highest memory fell from 3,883 to 3,306
+    MiB, because of the two workers.
+  * *Root cause:* A trace of the whole film: 7 of 15 first starts gave up, nearly all because a pattern over a limit
+    was on screen already at the start, so the time since when was unknown. The first start of a stretch also has to
+    know in which frames a pattern was on screen since the stretch began, and decoded all of them for that, together
+    about 21,800 frames against the 5,893 frames that the whole replay reads without late starts. One decoder can't
+    feed 12 threads, so only 11.2 threads were busy, not 15.1.
+  * *Revisit criteria:* When the first pass keeps for each frame whether a pattern was on screen for sure, and since
+    when a pattern over a limit has been there. Then about 1,600 frames would do for 649 needed ones. Measure it on
+    the film's own stretches, not on passages of a minute.
+
 ### Batching, memory and cache architecture
 
 * **Raising `ALL6_MAX_BATCH_FRAMES` past the L2 / temporal-staleness sweet spot (`k = 12` pre-bit-sliced;
@@ -5863,6 +6244,155 @@ future work does not repeat dead ends unless the listed assumptions change.
     cycles. The system has to clear and find 2 MiB at a time, for buffers that come and go with every group of frames.
   * *Revisit criteria:* When the large planes stay allocated for a whole check, for those planes alone, and only if a
     profile shows a large share of page walks.
+
+* **Less work once per batch in the first pass (measured, not built).**
+  * *Tried:* On 2027-01-02 a trial build limited a batch to 10 frames in place of 20 and timed the start of the bands,
+    the start and end of the tiles and every frame of a tile. The question was whether loading the states and the two
+    earlier pictures, once per batch, is worth making smaller.
+  * *Measured outcome:* Whole checks of two one-minute passages of a 1080p feature film, all six rule sets, `--threads
+    24 --memory 32GB` on 16 reserved processors, two rounds, same reports. Dense passage: 113 batches 453.1 G cycles,
+    151 batches 456.2 G. Quiet passage: 77 batches 330.9 G, 150 batches 337.1 G. That is 0.08 G cycles a batch, so
+    2.0% of a check with 113 and with 77 batches. With a limit of 12 frames (125 batches) it works out to 2.3% and
+    3.1%. By the timers the first frame of a tile takes 1.2 to 1.6 core-s more than a later one, of 152 and 110
+    core-s.
+  * *Root cause:* The states come from main memory once per batch, and up to 20 frames share that.
+  * *Revisit criteria:* When batches are shorter than 8 frames in a pass that decides the run time. With 4 frames a
+    batch the same work weighs up to five times as much ([ADR
+    0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md)).
+
+* **Tiles of 1 row or of 4 rows instead of 2 inside the band jobs.**
+  * *Tried:* On 2027-01-02 the height of a tile in the band jobs was set to 1 row and to 4 rows by a temporary switch,
+    to fit the hot state of a tile into the slow cores' share of the second-level cache. Two one-minute passages of a
+    1080p feature film, all six rule sets, 16 threads on 16 processors, whole check, one run each against two
+    unchanged runs.
+  * *Measured outcome:* Reports identical. 1 row: +13.0% and +16% instructions, +5.7% and +10% cycles, missed cache
+    lines per pixel and frame unchanged (67.9 B against 68.3 and 70.3 B), first pass 8.40 s against 8.25 and 8.43 s on
+    the dense passage and +5.5% on the quiet one. 4 rows on the dense passage: +2.5% instructions, +2.6% cycles, 71.3
+    B.
+  * *Root cause:* The hot state of a tile of 2 rows fits well enough: halving it saves no misses. A tile of 1 row
+    cannot use the conversion that skips unchanged blocks of 16 by 2 pixels, which needs an even number of rows for
+    4:2:0, so every tile takes the full conversion. Why 4 rows cost more is not proven (presumably tiles that are
+    skipped whole get rarer).
+  * *Revisit criteria:* A measurement that shows the misses inside band jobs rising with the number of threads. 1 row
+    only for input that is not 4:2:0.
+
+* **Less work on the state that is read and written once per batch.**
+  * *Tried:* On 2027-01-02 the cost of the work per batch (state of the bands read and written, planes kept for the
+    next batch, the sweep that attaches tiles again, set-up) was measured before any restructuring, by limiting a
+    batch to 10 frames and by leaving the sweep out. A dense one-minute passage of a 1080p feature film, all six rule
+    sets, 16 threads on 16 processors, whole check.
+  * *Measured outcome:* Reports identical. 132 batches of 11.4 frames: 1,062.4 and 1,063.9 thousand million
+    instructions, 420.5 and 424.9 thousand million cycles, 68.3 and 70.3 B of missed cache lines per pixel and frame.
+    177 batches of 8.5 frames: +0.2% instructions, +1% cycles, 72.3 B. Without the sweep nothing measurable.
+  * *Root cause:* The misses fit 60 B plus 100 B divided by the frames in a batch. With 12 to 20 frames a batch the
+    work per batch is 5 to 8 B of 65 to 68 B and under 1% of the instructions: the state of a band is read and written
+    once for that many frames of work on it.
+  * *Revisit criteria:* A pass with batches under 8 frames that decides the run time of a film.
+
+* **Cold planes written through a copy from hot scratch, to avoid the read of the target lines.**
+  * *Tried:* On 2027-01-02 a stand-alone program wrote 48 planes of 4.1 MB (`i16`, together more than the third-level
+    cache) 6 times in pieces of 7,680 bytes on one reserved fast core of the Core Ultra 9 285, two jobs of 3 runs.
+    Each piece was computed straight into the plane, or computed into a scratch that stays in the cache and then moved
+    by `copy_from_slice`, `rep movsb`, `rep movsq` or non-temporal stores.
+  * *Measured outcome:* Missed bytes per byte written and cycles per byte: straight 1.00 and 0.48; `copy_from_slice`
+    0.91 to 0.99 and 0.59 to 0.61; `rep movsb` 0.81 to 0.97 and 0.59 to 0.63; `rep movsq` 0.85 to 0.98 and 0.60 to
+    0.68; non-temporal stores 0.00 and 0.30 to 0.31; computing alone 0.00 and 0.20.
+  * *Root cause:* On this core a string copy loads the target lines as plain stores do, so the extra copy only costs
+    0.12 to 0.2 cycles a byte. Non-temporal stores remove the read, worth about 1.5 million cycles a frame for the
+    luminance planes (half a percent of a film's cycles), but need `unsafe`, which the core crate forbids. Not
+    measured on a slow core.
+  * *Revisit criteria:* A store that does not read the line first in `fearless_simd` or another established crate, or
+    a profile in which these writes wait for more than 3% of the cycles.
+
+* **Making the 16-bit planes of a frame only when its stripe scan starts, counted with cycles.**
+  * *Tried:* On 2027-01-02 a job for the pattern check held the decoded frame alone, about 3 MiB in HD, and not its
+    two 16-bit luminance planes of 4 MiB each. The worker that scanned the frame converted it for both photometric
+    models. This is the trial named in the entry on the second photometric model's luminance, which gives its
+    processor time.
+  * *Measured outcome:* Two one-minute passages of a 1080p feature film, a dense and a calm one, all six rule sets, 4
+    threads, two rounds in turn with the program without the change, in the small parallel pass because of `--memory
+    5GB`. Instructions +5.4% and +5.9%, cycles +3.0% and +2.5%, peak memory -327 and -335 MiB. The reports were the
+    same. So the 3.5% and 9.7% more processor time of the single round before were too high, but the cost is real.
+  * *Root cause:* Nearly every frame is scanned, so nearly every frame is converted a second time.
+  * *What was kept in its place:* Only a frame that waits behind many others gives up its planes, and a scanned frame
+    does ([ADR 0744](adr/0744-a-frame-far-back-in-the-pattern-queue-waits-without-its-planes.md)). That saves more and
+    costs less than 1% of the cycles.
+  * *Revisit criteria:* When converting a whole HD frame for both models takes less than 1 ms on one thread.
+
+* **Fewer frames on their way through the pattern check, without shorter batches.**
+  * *Tried:* On 2027-01-02 at most 48 or 40 frames in place of 64 between the batched pass and the detectors, with
+    batches of up to 20 frames. Then, with batches of 12 frames, 38 in place of 48 frames, and batches of 10 frames
+    with 32.
+  * *Measured outcome:* A 580-second passage of a 1080p feature film, all six rule sets, 24 threads on 16 reserved
+    processors, one run each, the same reports. The first pass peaked at 3,535 MiB with 48 frames and 3,539 MiB with
+    40, against 3,551 and 3,598 MiB without the change. With batches of 12 frames it peaked at 3,268 MiB with 48
+    frames and at 3,374 MiB with 38. Batches of 10 frames with shorter queues took it to 3,146 MiB, but cost 1 to 3%
+    of the cycles on two one-minute passages with 16 threads.
+  * *Root cause:* A count in the running program shows that the queue is full only at times, when one frame takes
+    long. Most of the time 20 frames were in it, or 12 with the shorter batches. The two batches in work and the 32
+    frames that the detectors keep behind the queue stay as they are.
+  * *Revisit criteria:* When a count shows that frames waiting in this queue make up the highest use of the first
+    pass.
+
+* **A window of recent frames a third as long.**
+  * *Tried:* On 2027-01-02 the frames kept for a short detailed replay got 32 in place of 96 bytes for each pixel,
+    first without the count of the marked pixels beside the replay, then together with at most 40 frames in the
+    pattern check.
+  * *Measured outcome:* The same 580-second passage, threads and processors, one run each, the same reports. First
+    pass 3,492 and 3,668 MiB, against 3,551 and 3,598 MiB without the change. With 40 frames it also took 143.0 s in
+    place of 125.4 and 129.1 s. The replay after it peaked at 3,818 MiB, against 3,822 and 3,830 MiB.
+  * *Root cause:* Not proven. The same frames are also held by the pattern check and the detectors while the first
+    pass runs, so the window alone frees few of them.
+  * *Revisit criteria:* When the pattern check and the detectors hold fewer frames than this window.
+
+* **Fewer sets of worker buffers for three replay workers, and fewer shared maps.**
+  * *Tried:* On 2027-01-02 the replay kept 6 or 4 sets of worker buffers in place of 12, and in two runs 3 shared map
+    buffers in place of 6. A set holds the planes and edge lists for scanning one frame, about 50 MiB in HD. A set
+    above the limit is made for its frame and freed.
+  * *Measured outcome:* The same passage, threads and processors, the same reports. With 6 sets in two rounds the peak
+    of the replay fell from 3,779 and 3,708 MiB to 3,319 and 3,254 MiB. But the replay took 498 and 489 core-s in
+    place of 473 and 467, about 1.2% of the whole check, with 31 to 33 s of system time in place of 21 to 22 s and
+    13.3 to 14.0 million page faults in place of 8.8 million. With 4 sets: 3,224 in place of 3,840 MiB, 506 in place
+    of 458 core-s and 17.8 in place of 9.0 million page faults. With 3 shared maps and 12 sets the peak didn't fall
+    (3,869 MiB).
+  * *Root cause:* Up to 17 sets were in use at the same time, so each one above the limit was asked for and cleared by
+    the system again for the next frame. The entry on a limit of 8 sets found the same.
+  * *Revisit criteria:* When fewer frames are scanned at the same time. The limit can then follow their number.
+
+* **Giving freed memory back to the system at once in the first pass too.**
+  * *Tried:* On 2027-01-02 the delay after which mimalloc 3.7.3 gives freed pages back was 0 or 10 ms in the first
+    pass, not 25 ms. In the replay it is 0 already ([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)).
+  * *Measured outcome:* The same passage, threads and processors, the same reports. With 0 ms, two rounds beside the
+    program without the change: 3,608 to 3,420 MiB and 3,575 to 3,451 MiB, core-s 1,543 to 1,613 and 1,527 to 1,560,
+    system time 41 to 61 s and 40 to 58 s, and in the first of them 15.2 to 23.6 million page faults. With 10 ms, one
+    run: 3,595 MiB, no less than before.
+  * *Root cause:* Each batch frees buffers that the next one needs, and the system clears every page it hands out
+    again.
+  * *Revisit criteria:* When the first pass causes fewer than 5 million page faults on ten minutes of HD, so that few
+    buffers come and go.
+
+* **Cleared pages from the system for new scan planes, so that rows without stripes take no memory.**
+  * *Tried:* On 2027-01-02 new compact planes of the stripe scan and the planes of first and last frame numbers were
+    asked for as cleared memory. The system backs such a page only once something is written to it.
+  * *Measured outcome:* The same passage, threads and processors, one run each, the same reports: 2,916 against 2,827
+    MiB in the first pass and 2,805 against 2,681 MiB in the replay, so no gain.
+  * *Root cause:* The planes of frame numbers are written in full. The scan planes live through the whole pass, and
+    after some frames each of their rows has held a stripe once.
+  * *Revisit criteria:* For planes that are made new for each frame. For the detailed maps, a layout by tile could
+    save more: of their pages, 37% hold anything on average.
+
+* **Batches of at most 12 frames in the first pass, with shorter queues.**
+  * *Tried:* On 2027-01-02 a batch of the first pass had at most 12 frames in place of 20, the queue in front of it 16
+    in place of 24, and the pattern check 48 in place of 64.
+  * *Measured outcome:* The reports were the same. 12 pieces of 50 seconds, spread evenly over the 1080p *Dominion*,
+    all six rule sets, 24 threads on the whole Core Ultra 9 285, two rounds: the first pass took 64.4 s in place of
+    62.0 s (+3.9%) and peaked at 3,010 MiB in place of 3,339 MiB. On 16 of the processors it had cost no time. The
+    peak of the whole film didn't fall, because it comes from the replay.
+  * *Root cause:* Not proven. The state of a band comes from memory once per batch, and with every processor at work
+    the programs wait for memory the longest. Shorter batches also end more often with threads that have nothing to
+    do.
+  * *Revisit criteria:* When the replay holds less memory than the first pass. Then 12 frames save about 330 MiB for
+    4% of its time. 10 and 8 frames cost 2% and 4% more on 16 processors.
 
 ### Compiler, target codegen and SIMD dispatch
 
