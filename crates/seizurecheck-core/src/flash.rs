@@ -16,6 +16,8 @@ pub(crate) mod clock;
 pub(crate) mod code_share;
 pub(crate) mod concurrent;
 pub(crate) mod counting;
+#[cfg(target_arch = "x86_64")]
+mod counting_avx2;
 pub(crate) mod counting_bs;
 pub(crate) mod detection;
 #[cfg(target_arch = "x86_64")]

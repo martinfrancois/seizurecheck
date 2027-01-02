@@ -13447,7 +13447,7 @@ impl DirectionWords {
     clippy::inline_always,
     reason = "branchless 2-op level saturation mask"
 )]
-const fn bs_all_levels_mask(max_ring: usize) -> u16 {
+pub(super) const fn bs_all_levels_mask(max_ring: usize) -> u16 {
     if max_ring > 7 {
         (1_u16 << 5) | (1_u16 << 6) | (1_u16 << 7) | (1_u16 << 8) | (1_u16 << 9) | (1_u16 << 10)
     } else {
@@ -13486,6 +13486,9 @@ fn bs_tile_blocks_for_band(width: usize, band_len: usize) -> usize {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+use super::counting_avx2::{QuietPass, TilePass, record_leaving_runs, record_tile_pass};
+
 /// Shared bitmask-driven transition loop for tile-major bit-sliced counters.
 /// Outlining this single loop keeps `record_twin_pair_mixed_bs` compact in E-core L1I
 /// instead of inlining 3 copies of `record_block_tile_with_exp_em_acc`.
@@ -13494,7 +13497,7 @@ fn bs_tile_blocks_for_band(width: usize, band_len: usize) -> usize {
     reason = "shared bitmask transition loop keeping mixed twin-pair L1I footprint compact"
 )]
 #[inline(never)]
-fn run_bs_masked_tr<const WRITE_NS_PN: bool>(
+pub(super) fn run_bs_masked_tr<const WRITE_NS_PN: bool>(
     bs: &mut super::counting_bs::BitSlicedBand,
     blk0: usize,
     local0: usize,
@@ -13664,6 +13667,19 @@ fn record_bs_tile_inner<const WRITE_NS_PN: bool, const TRACK_TILE: bool>(
         let mut em = bs.ensure_tile_epoch(tile0, now, new_wf);
         let old_slot = (old_wf as usize) & super::counting_bs::BS_RING_MASK;
         let has_old_slot = single_exp && bs.slot_frame[old_slot] == old_wf;
+        // The form for four blocks at once takes the words of each chunk of blocks as slices, so it
+        // needs words for every block. A counter with a histogram of tiles keeps the loops over
+        // single blocks.
+        #[cfg(target_arch = "x86_64")]
+        let four_at_once = if !TRACK_TILE
+            && rise.len() >= n
+            && fall.len() >= n
+            && (!WRITE_NS_PN || (out_ns.len() >= n && out_pn.len() >= n))
+        {
+            crate::simd::avx2()
+        } else {
+            None
+        };
         // Sparse-write contract: consumers (`tier.rs`) read `out_ns[b]` / `out_pn[b]` only for
         // blocks `b` in `tr_mask` (`(rise[b] | fall[b]) != 0`), each written unconditionally below.
         for tile in tile0..=tile1 {
@@ -13706,6 +13722,41 @@ fn record_bs_tile_inner<const WRITE_NS_PN: bool, const TRACK_TILE: bool>(
                     }
                     m
                 };
+                #[cfg(target_arch = "x86_64")]
+                {
+                    if let Some(avx2) = four_at_once {
+                        let chunk = slice_off..slice_off + chunk_n;
+                        let pass = TilePass {
+                            blk0: chunk_blk0,
+                            local0,
+                            blocks: chunk_n,
+                            old_ring_base,
+                            tr_blocks: tr_mask,
+                            exp_blocks: old_exp_mask,
+                            rise: &rise[chunk.clone()],
+                            fall: &fall[chunk.clone()],
+                            now,
+                            em: &em,
+                            max_ring,
+                        };
+                        let (starts, paused) = if WRITE_NS_PN {
+                            (&mut out_ns[chunk.clone()], &mut out_pn[chunk])
+                        } else {
+                            (&mut out_ns[..0], &mut out_pn[..0])
+                        };
+                        record_tile_pass::<WRITE_NS_PN>(
+                            avx2,
+                            bs,
+                            &pass,
+                            &mut acc,
+                            &mut newest_mask,
+                            starts,
+                            paused,
+                        );
+                        sub_off += chunk_n;
+                        continue;
+                    }
+                }
                 let mut pure_exp = old_exp_mask & !tr_mask;
                 while pure_exp != 0 {
                     let i = pure_exp.trailing_zeros() as usize;
@@ -14027,9 +14078,60 @@ fn record_twin_pair_mixed_bs(
     };
 
     let shared_ring = p_ring.max(c_ring);
+    #[cfg(target_arch = "x86_64")]
+    let four_at_once = crate::simd::avx2();
     if any_shared {
         let mut shared_acc = super::counting_bs::BsDeltaAcc::ZERO;
         let mut shared_newest = 0_u16;
+        #[cfg(target_arch = "x86_64")]
+        let mut shared_tr = shared_tr;
+        #[cfg(target_arch = "x86_64")]
+        {
+            if let Some(avx2) = four_at_once {
+                if let Some(em) = p_em.as_ref() {
+                    let pass = TilePass {
+                        blk0,
+                        local0,
+                        blocks: n,
+                        old_ring_base,
+                        tr_blocks: shared_tr,
+                        exp_blocks: shared_mask & p_exp_mask,
+                        rise: parent_rise,
+                        fall: parent_fall,
+                        now,
+                        em,
+                        max_ring: shared_ring,
+                    };
+                    let (acc, newest) = (&mut shared_acc, &mut shared_newest);
+                    if let Some((out_ns, out_pn)) = out_child_ns_pn.as_mut() {
+                        record_tile_pass::<true>(avx2, parent, &pass, acc, newest, out_ns, out_pn);
+                    } else {
+                        record_tile_pass::<false>(
+                            avx2,
+                            parent,
+                            &pass,
+                            acc,
+                            newest,
+                            &mut [],
+                            &mut [],
+                        );
+                    }
+                    shared_tr = 0;
+                } else {
+                    // No transition of the parent in the tile, so no masks of the frame: the
+                    // runs that leave are all there is.
+                    let quiet = QuietPass {
+                        blk0,
+                        blocks: n,
+                        old_ring_row: old_ring_base + local0,
+                        exp_blocks: shared_pure_exp,
+                        max_ring: shared_ring,
+                    };
+                    record_leaving_runs(avx2, parent, &quiet, &mut shared_acc);
+                }
+                shared_pure_exp = 0;
+            }
+        }
         while shared_pure_exp != 0 {
             let i = shared_pure_exp.trailing_zeros() as usize;
             shared_pure_exp &= shared_pure_exp - 1;
@@ -14098,6 +14200,48 @@ fn record_twin_pair_mixed_bs(
 
     if any_parent_det {
         let mut p_acc = super::counting_bs::BsDeltaAcc::ZERO;
+        #[cfg(target_arch = "x86_64")]
+        let mut p_det_tr = p_det_tr;
+        #[cfg(target_arch = "x86_64")]
+        {
+            if let Some(avx2) = four_at_once {
+                if let Some(em) = p_em.as_ref() {
+                    let pass = TilePass {
+                        blk0,
+                        local0,
+                        blocks: n,
+                        old_ring_base,
+                        tr_blocks: p_det_tr,
+                        exp_blocks: det_mask & p_exp_mask,
+                        rise: parent_rise,
+                        fall: parent_fall,
+                        now,
+                        em,
+                        max_ring: p_ring,
+                    };
+                    record_tile_pass::<false>(
+                        avx2,
+                        parent,
+                        &pass,
+                        &mut p_acc,
+                        &mut p_newest,
+                        &mut [],
+                        &mut [],
+                    );
+                    p_det_tr = 0;
+                } else {
+                    let quiet = QuietPass {
+                        blk0,
+                        blocks: n,
+                        old_ring_row: old_ring_base + local0,
+                        exp_blocks: p_det_pure_exp,
+                        max_ring: p_ring,
+                    };
+                    record_leaving_runs(avx2, parent, &quiet, &mut p_acc);
+                }
+                p_det_pure_exp = 0;
+            }
+        }
         while p_det_pure_exp != 0 {
             let i = p_det_pure_exp.trailing_zeros() as usize;
             p_det_pure_exp &= p_det_pure_exp - 1;
@@ -14137,6 +14281,53 @@ fn record_twin_pair_mixed_bs(
 
     if any_child_det {
         let mut c_acc = super::counting_bs::BsDeltaAcc::ZERO;
+        #[cfg(target_arch = "x86_64")]
+        let mut c_det_tr = c_det_tr;
+        #[cfg(target_arch = "x86_64")]
+        {
+            if let Some(avx2) = four_at_once {
+                if let Some(em) = c_em.as_ref() {
+                    let pass = TilePass {
+                        blk0,
+                        local0,
+                        blocks: n,
+                        old_ring_base,
+                        tr_blocks: c_det_tr,
+                        exp_blocks: det_mask & c_exp_mask,
+                        rise: c_rise,
+                        fall: c_fall,
+                        now,
+                        em,
+                        max_ring: c_ring,
+                    };
+                    let (acc, newest) = (&mut c_acc, &mut c_newest);
+                    if let Some((out_ns, out_pn)) = out_child_ns_pn.as_mut() {
+                        record_tile_pass::<true>(avx2, child, &pass, acc, newest, out_ns, out_pn);
+                    } else {
+                        record_tile_pass::<false>(
+                            avx2,
+                            child,
+                            &pass,
+                            acc,
+                            newest,
+                            &mut [],
+                            &mut [],
+                        );
+                    }
+                    c_det_tr = 0;
+                } else {
+                    let quiet = QuietPass {
+                        blk0,
+                        blocks: n,
+                        old_ring_row: old_ring_base + local0,
+                        exp_blocks: c_det_pure_exp,
+                        max_ring: c_ring,
+                    };
+                    record_leaving_runs(avx2, child, &quiet, &mut c_acc);
+                }
+                c_det_pure_exp = 0;
+            }
+        }
         while c_det_pure_exp != 0 {
             let i = c_det_pure_exp.trailing_zeros() as usize;
             c_det_pure_exp &= c_det_pure_exp - 1;
@@ -14430,7 +14621,7 @@ fn record_twin_pair_mixed_bs_slow(
 /// read them there (`apply_batch_frame_record` refreshes `band_newest` from `band_hist_total`).
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "4-op bit-sliced check for cnt >= 6")]
-fn bs_active_levels_mask(cnt: &[u64; 6], max_ring: usize) -> u16 {
+pub(super) fn bs_active_levels_mask(cnt: &[u64; 6], max_ring: usize) -> u16 {
     let hi = cnt[3] | cnt[4] | cnt[5];
     let c21 = cnt[2] & cnt[1];
     if (c21 | hi) == 0 {

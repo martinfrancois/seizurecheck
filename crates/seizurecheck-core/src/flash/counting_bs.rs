@@ -2958,7 +2958,7 @@ impl BitSlicedBand {
     /// Hot inline pause-block tracker; rare first-pause allocation and historical undo pushes
     /// stay cold out-of-line.
     #[inline]
-    fn record_paused_block(
+    pub(super) fn record_paused_block(
         &mut self,
         blk: usize,
         paused_new: u64,
