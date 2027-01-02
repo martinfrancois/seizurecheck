@@ -1,9 +1,11 @@
-//! The conversion of a band of 8-bit 4:2:0 Y'CbCr with the masks of change, for processors with AVX2.
+//! The conversion of a band of 8-bit 4:2:0 Y'CbCr, for processors with AVX2.
 //!
-//! [`band`] gives what `rgb_soa_and_masks_band_8_ycbcr_diff_inner` gives, 32 pixels of two rows at a time and
-//! without a branch inside a row: it converts every pixel and then keeps the colours of the frame before where
-//! the plain form copies them. The chroma offsets come from the coefficients themselves instead of the tables,
-//! see [`Digits`]. The tests compare both forms.
+//! [`band`] gives what `rgb_soa_and_masks_band_8_ycbcr_diff_inner` gives, the colours in a plane each with the
+//! masks of change, 32 pixels of two rows at a time and without a branch inside a row: it converts every pixel and
+//! then keeps the colours of the frame before where the plain form copies them. [`interleaved`] gives what
+//! `rgb_band_into_8_plain` gives for the bands it takes, the three colours of a pixel side by side. The chroma
+//! offsets come from the coefficients themselves instead of the tables, see [`Digits`]. The tests compare the
+//! forms.
 
 use core::arch::x86_64::{
     __m128i, __m256i, _mm_and_si128, _mm_cmpeq_epi8, _mm_cmpeq_epi64, _mm_set1_epi8,
@@ -11,9 +13,10 @@ use core::arch::x86_64::{
     _mm256_blendv_epi8, _mm256_castsi128_si256, _mm256_cmpeq_epi8, _mm256_cmpeq_epi64,
     _mm256_cvtepi8_epi16, _mm256_madd_epi16, _mm256_max_epi16, _mm256_max_epu8, _mm256_min_epu8,
     _mm256_movemask_epi8, _mm256_mullo_epi16, _mm256_or_si256, _mm256_packs_epi32,
-    _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_set1_epi32,
-    _mm256_set1_epi64x, _mm256_setzero_si256, _mm256_shuffle_epi32, _mm256_srai_epi32,
-    _mm256_sub_epi16, _mm256_subs_epu8, _mm256_unpackhi_epi16, _mm256_unpacklo_epi16,
+    _mm256_permute2x128_si256, _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16,
+    _mm256_set1_epi32, _mm256_set1_epi64x, _mm256_setzero_si256, _mm256_shuffle_epi8,
+    _mm256_shuffle_epi32, _mm256_srai_epi32, _mm256_sub_epi16, _mm256_subs_epu8,
+    _mm256_unpackhi_epi16, _mm256_unpacklo_epi16,
 };
 
 use super::Coefficients;
@@ -370,6 +373,105 @@ fearless_simd::kernel!(
     }
 );
 
+/// For each of R', G' and B' and each third of the 48 bytes that 16 interleaved pixels take, the pixel
+/// whose code a byte of that third holds, or -1 for a byte of another channel.
+const PLACES: [[[i8; 16]; 3]; 3] = {
+    let mut places = [[[-1_i8; 16]; 3]; 3];
+    let mut byte = 0;
+    let mut pixel = 0_i8;
+    while byte < 48 {
+        places[byte % 3][byte / 16][byte % 16] = pixel;
+        byte += 1;
+        if byte.is_multiple_of(3) {
+            pixel += 1;
+        }
+    }
+    places
+};
+
+/// [`PLACES`] for both halves of a vector, which are shuffled apart.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn places() -> [[__m256i; 3]; 3] {
+    PLACES.map(|channel| channel.map(|third| bytemuck::cast([third, third])))
+}
+
+/// The colours of 32 pixels with luma `luma`, side by side for each pixel.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn interleave(
+    places: &[[__m256i; 3]; 3],
+    ways: &[(__m256i, __m256i); 3],
+    luma: __m256i,
+) -> [[u8; 3]; 32] {
+    let colour =
+        |(added, taken): (__m256i, __m256i)| _mm256_subs_epu8(_mm256_adds_epu8(luma, added), taken);
+    let (red, green, blue) = (colour(ways[0]), colour(ways[1]), colour(ways[2]));
+    // A third of the bytes of pixels 0 to 15 in the lower half, of pixels 16 to 31 in the upper one.
+    let third = |part: usize| {
+        _mm256_or_si256(
+            _mm256_or_si256(
+                _mm256_shuffle_epi8(red, places[0][part]),
+                _mm256_shuffle_epi8(green, places[1][part]),
+            ),
+            _mm256_shuffle_epi8(blue, places[2][part]),
+        )
+    };
+    let (first, second, last) = (third(0), third(1), third(2));
+    bytemuck::cast([
+        _mm256_permute2x128_si256::<0x20>(first, second),
+        _mm256_permute2x128_si256::<0x30>(last, first),
+        _mm256_permute2x128_si256::<0x31>(second, last),
+    ])
+}
+
+fearless_simd::kernel!(
+    /// Converts rows of `width` pixels, a multiple of 32, into `out`. Two rows of `luma` share each row
+    /// of `cb` and `cr`, which has `width / 2` samples. Gives what `rgb_band_into_8_plain` gives for
+    /// such rows.
+    pub(super) fn interleaved(
+        avx2: Avx2,
+        digits: &Digits,
+        width: usize,
+        luma: &[u8],
+        cb: &[u8],
+        cr: &[u8],
+        out: &mut [[u8; 3]],
+    ) {
+        let constants = constants(digits, 0);
+        let places = places();
+        let stretches = width / 32;
+        let pairs_of_rows = luma
+            .chunks_exact(2 * width)
+            .zip(out.chunks_exact_mut(2 * width))
+            .zip(cb.chunks_exact(width / 2).zip(cr.chunks_exact(width / 2)));
+        for ((luma, out), (cb, cr)) in pairs_of_rows {
+            let (upper, lower) = luma.split_at(width);
+            let (upper, lower) = (
+                &upper.as_chunks::<32>().0[..stretches],
+                &lower.as_chunks::<32>().0[..stretches],
+            );
+            let (out_upper, out_lower) = out.split_at_mut(width);
+            let (out_upper, out_lower) = (
+                &mut out_upper.as_chunks_mut::<32>().0[..stretches],
+                &mut out_lower.as_chunks_mut::<32>().0[..stretches],
+            );
+            let cb = &cb.as_chunks::<16>().0[..stretches];
+            let cr = &cr.as_chunks::<16>().0[..stretches];
+            for stretch in 0..stretches {
+                let pairs = differences(load_half(&cb[stretch]), load_half(&cr[stretch]));
+                let ways = [
+                    both_ways(offsets(pairs, constants.high[0], constants.low[0])),
+                    both_ways(offsets(pairs, constants.high[1], constants.low[1])),
+                    both_ways(offsets(pairs, constants.high[2], constants.low[2])),
+                ];
+                out_upper[stretch] = interleave(&places, &ways, load(&upper[stretch]));
+                out_lower[stretch] = interleave(&places, &ways, load(&lower[stretch]));
+            }
+        }
+    }
+);
+
 #[cfg(test)]
 fearless_simd::kernel!(
     /// The offsets of 16 chroma pairs for R', G' and B'.
@@ -388,9 +490,15 @@ fearless_simd::kernel!(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Coefficients, Table8, rgb_soa_and_masks_band_8_ycbcr_diff_inner, table8};
-    use super::{Band, Digits, band, offsets_of};
-    use crate::colour::{Matrix, Range};
+    use super::super::{
+        Coefficients, Table8, rgb_band_into_8, rgb_band_into_8_plain,
+        rgb_soa_and_masks_band_8_ycbcr_diff_inner, table8,
+    };
+    use super::{Band, Digits, band, interleaved, offsets_of};
+    use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+    use crate::frame::{
+        BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+    };
 
     fn tables() -> Vec<(Matrix, Range, &'static Table8)> {
         let mut all = Vec::new();
@@ -628,6 +736,109 @@ mod tests {
             [&mut m0, &mut m1, &mut m2, &mut m3, &mut m4],
         );
         ([r, g, b], [m0, m1, m2, m3, m4], sums)
+    }
+
+    /// A 4:2:0 frame of 8 bits with the given planes.
+    fn frame(
+        matrix: Matrix,
+        range: Range,
+        width: usize,
+        height: usize,
+        planes: &[Vec<u8>; 3],
+    ) -> Frame {
+        let format = FrameFormat {
+            width: u32::try_from(width).expect("a small width"),
+            height: u32::try_from(height).expect("a small height"),
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix,
+                range,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let timestamp = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        let [y, cb, cr] = planes.clone();
+        let pixels = Pixels::PlanarYCbCr8 {
+            y,
+            cb,
+            cr,
+            subsampling: ChromaSubsampling::Cs420,
+        };
+        Frame::new(format, timestamp, pixels).expect("a frame")
+    }
+
+    #[test]
+    fn interleaved_rows_are_converted_as_the_plain_form_converts_them() {
+        let Some(avx2) = crate::simd::avx2() else {
+            return;
+        };
+        let mut random = Random(0x0739_5EED_1234_5677);
+        for (matrix, range, table) in tables() {
+            for (width, height) in [(32, 2), (96, 6), (160, 4)] {
+                let planes = planes(&mut random, width, height);
+                let frame = frame(matrix, range, width, height, &planes.now);
+                for first_row in (0..height).step_by(2) {
+                    for rows in (2..=height - first_row).step_by(2) {
+                        let mut expected = vec![[1_u8; 3]; rows * width];
+                        rgb_band_into_8_plain(&frame, first_row, &mut expected);
+                        let mut got = vec![[2_u8; 3]; rows * width];
+                        let end_row = first_row + rows;
+                        let luma = first_row * width..end_row * width;
+                        let chroma = (first_row / 2) * (width / 2)..(end_row / 2) * (width / 2);
+                        interleaved(
+                            avx2,
+                            &digits(table),
+                            width,
+                            &planes.now[0][luma],
+                            &planes.now[1][chroma.clone()],
+                            &planes.now[2][chroma],
+                            &mut got,
+                        );
+                        assert!(
+                            got == expected,
+                            "{matrix:?} {range:?} {width}x{height} rows {first_row}+{rows}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whatever the width, the first row and the number of rows, the band is the one of the plain
+    /// form: the form for AVX2 takes only what it can.
+    #[test]
+    fn a_band_of_any_shape_is_converted_as_the_plain_form_converts_it() {
+        let mut random = Random(0x0739_0BAD_5EED_0001);
+        for (matrix, range, _) in tables() {
+            for (width, height) in [(32_usize, 5_usize), (48, 4), (64, 6), (34, 4), (16, 2)] {
+                // The planes of a width that the helper can fill, cut to the frame.
+                let wide = planes(&mut random, 64, 6);
+                let chroma = (width.div_ceil(2), height.div_ceil(2));
+                let cut = [
+                    wide.now[0][..width * height].to_vec(),
+                    wide.now[1][..chroma.0 * chroma.1].to_vec(),
+                    wide.now[2][..chroma.0 * chroma.1].to_vec(),
+                ];
+                let frame = frame(matrix, range, width, height, &cut);
+                for first_row in 0..height {
+                    for rows in 1..=height - first_row {
+                        let mut expected = vec![[1_u8; 3]; rows * width];
+                        rgb_band_into_8_plain(&frame, first_row, &mut expected);
+                        let mut got = vec![[2_u8; 3]; rows * width];
+                        rgb_band_into_8(&frame, first_row, &mut got);
+                        assert!(
+                            got == expected,
+                            "{matrix:?} {range:?} {width}x{height} rows {first_row}+{rows}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

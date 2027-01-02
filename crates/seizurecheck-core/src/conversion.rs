@@ -831,13 +831,82 @@ pub(crate) fn rgb_pixels(frame: &Frame, places: &[(usize, usize)]) -> Vec<[u16; 
 ///
 /// When `out.len()` is not a multiple of the frame's width or the band extends
 /// past the frame's height.
+#[inline]
+pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2()
+        && rgb_band_into_8_with_avx2(avx2, frame, first_row, out)
+    {
+        return;
+    }
+    rgb_band_into_8_plain(frame, first_row, out);
+}
+
+/// Converts the band as [`rgb_band_into_8`] does and returns `true`, when the frame is 8-bit 4:2:0
+/// with a weighted matrix, its width a multiple of 32 and the band made of pairs of rows that share
+/// their chroma. Leaves `out` as it is and returns `false` otherwise, also for a band that the plain
+/// form panics on.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+fn rgb_band_into_8_with_avx2(
+    avx2: crate::simd::Avx2,
+    frame: &Frame,
+    first_row: usize,
+    out: &mut [[u8; 3]],
+) -> bool {
+    let width = frame.width();
+    let format = frame.format();
+    let Pixels::PlanarYCbCr8 {
+        subsampling,
+        y,
+        cb,
+        cr,
+    } = frame.pixels()
+    else {
+        return false;
+    };
+    if format.bit_depth.bits() != 8
+        || subsampling.horizontal_shift() != 1
+        || subsampling.vertical_shift() != 1
+        || width == 0
+        || !width.is_multiple_of(32)
+        || !first_row.is_multiple_of(2)
+        || !out.len().is_multiple_of(2 * width)
+    {
+        return false;
+    }
+    let rows = out.len() / width;
+    let Some(table) = table8(format.colour.matrix, format.colour.range) else {
+        return false;
+    };
+    let end_row = first_row + rows;
+    if end_row > frame.height() {
+        return false;
+    }
+    let chroma_width = width / 2;
+    let luma = &y[first_row * width..][..rows * width];
+    let chroma = (first_row / 2) * chroma_width..(end_row / 2) * chroma_width;
+    let digits = avx2::Digits::new(&table.coefficients);
+    avx2::interleaved(
+        avx2,
+        &digits,
+        width,
+        luma,
+        &cb[chroma.clone()],
+        &cr[chroma],
+        out,
+    );
+    true
+}
+
+/// The form of [`rgb_band_into_8`] that runs on every processor.
 #[inline(never)]
 #[expect(
     clippy::too_many_lines,
     clippy::similar_names,
     reason = "specialized 2x2 4:2:0 band converters for PlanarYCbCr8 and PlanarYCbCr share the same band entry point"
 )]
-pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
+fn rgb_band_into_8_plain(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
     let width = frame.width();
     assert!(
         out.len().is_multiple_of(width),
