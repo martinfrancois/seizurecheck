@@ -5514,7 +5514,8 @@ fn find_crossings_step8_q(
 /// them are marked as possibly having a crossing.
 ///
 /// A lane leaves the eight for [`take_lane_alone_step8_q`] when [`resolve_d_eq_change_q`]
-/// must settle a tie in place or when the other rule has or needs a line of its own.
+/// must settle a tie in place, when the other rule needs a line of its own, or when it has one that
+/// is out of step.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -5537,25 +5538,26 @@ fn take_crossings_step8_q<const PAIR: bool>(
 ) {
     let limits = ctx.limits;
     let found = find_crossings_step8_q(limits, rows, init_lo, init_hi, lo8, hi8);
-    let mut alone = |k: usize, taken: u64, lanes: &mut [HotLaneQ]| {
-        let idx = off + usize::from(offsets[k]);
-        (lo8[k], hi8[k]) = take_lane_alone_step8_q::<PAIR>(
-            ctx,
-            rows,
-            k,
-            idx,
-            taken,
-            (init_lo[k], init_hi[k]),
-            &mut watch8[k],
-            &mut lanes[idx],
-            peer_pool,
-            peer_used,
-        );
-    };
+    let mut alone =
+        |k: usize, taken: u64, lanes: &mut [HotLaneQ], peer_pool: &mut Vec<PeerLaneQ>| {
+            let idx = off + usize::from(offsets[k]);
+            (lo8[k], hi8[k]) = take_lane_alone_step8_q::<PAIR>(
+                ctx,
+                rows,
+                k,
+                idx,
+                taken,
+                (init_lo[k], init_hi[k]),
+                &mut watch8[k],
+                &mut lanes[idx],
+                peer_pool,
+                peer_used,
+            );
+        };
     let mut left = found.at;
     if PAIR {
         for k in (0..8).filter(|k| wake_mask >> k & 1 != 0) {
-            alone(k, 0, lanes);
+            alone(k, 0, lanes, peer_pool);
             left &= !(LANE_0 << k);
         }
     }
@@ -5565,10 +5567,13 @@ fn take_crossings_step8_q<const PAIR: bool>(
         let idx = off + usize::from(offsets[k]);
         let lane = &mut lanes[idx];
         let (v, last) = (rows[t][k], found.last[t][k]);
+        // A line whose list for the other rule is in step stays here: the edge goes into both.
+        let with_peer = PAIR && lane.peer_idx != u32::MAX;
         if v.abs_diff(last) == limits.change_q
-            || (PAIR && (lane.peer_idx != u32::MAX || v.min(last) > limits.peer_q))
+            || (PAIR && v.min(last) > limits.peer_q)
+            || (with_peer && !lane.is_synced())
         {
-            alone(k, found.at & ((1 << place) - 1), lanes);
+            alone(k, found.at & ((1 << place) - 1), lanes, peer_pool);
             left &= !(LANE_0 << k);
             continue;
         }
@@ -5581,8 +5586,14 @@ fn take_crossings_step8_q<const PAIR: bool>(
         } else {
             v
         };
+        let edge = EdgeQ::new(at0 + t, v > last, v, prev);
         lane.edges.last_mut().expect("stripe").extreme = last;
-        lane.edges.push(EdgeQ::new(at0 + t, v > last, v, prev));
+        lane.edges.push(edge);
+        if with_peer {
+            let peer = &mut peer_pool[lane.peer_idx as usize].edges;
+            peer.last_mut().expect("stripe").extreme = last;
+            peer.push(edge);
+        }
     }
 }
 
@@ -8990,6 +9001,43 @@ mod tests {
             };
             strips_match_single_samples::<EveryLine>(view, width, picture % 6, limits);
             strips_match_single_samples::<TwoOfThree>(view, width, picture % 6, limits);
+        }
+    }
+
+    /// Lines whose two lists part in the first strip and are in step again from the second on, in
+    /// many lanes at once, so that one edge goes into both lists. Some part a second time.
+    #[test]
+    fn lines_in_step_again_after_parting_match_single_samples() {
+        let (width, height) = (61_usize, 41_usize);
+        let mut plane = vec![185_u32 << 16; width * height];
+        for y in (1..height).step_by(2) {
+            for x in 0..width {
+                // 155 is dark for the wider rule only, the lower levels for both.
+                let level = if y < 9 || (x % 6 == 0 && (25..33).contains(&y)) {
+                    155
+                } else if x % 5 == 4 {
+                    185
+                } else {
+                    [100, 90, 80][x % 3]
+                };
+                plane[y * width + x] = level << 16;
+            }
+        }
+        let mut pq = vec![0_i16; plane.len()];
+        quantize_row(&plane, &mut pq);
+        let view = PlaneView {
+            oracle: ExactLuminance::Plane(&plane),
+            plane_q: Some(&pq),
+        };
+        let limits = |dark: u32, peer: u32| {
+            let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+            FastLaneLimitsQ::try_new(FastLaneLimits::new(change, dark, peer), width, height, true)
+                .unwrap()
+        };
+        for first_line in 0..6 {
+            strips_match_single_samples::<EveryLine>(view, width, first_line, limits);
+            strips_match_single_samples::<EvenLines>(view, width, first_line, limits);
+            strips_match_single_samples::<TwoOfThree>(view, width, first_line, limits);
         }
     }
 
