@@ -6,6 +6,8 @@
 //! pixels of any rectangle, so every window position is measured exactly,
 //! see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
 
+pub(crate) mod packed;
+
 use super::counting::Bounds;
 use crate::bands::Bands;
 

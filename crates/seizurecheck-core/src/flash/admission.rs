@@ -10,6 +10,7 @@ use std::ops::Range;
 use super::clock::FrameNumber;
 use super::detection::{Direction, count_directions};
 use super::fine_strip::{self, FIRST_ROW, STRIP_ROWS, Strip};
+use super::window::packed::PackedCover;
 use super::window::{COARSE_TILE, CoarseTiles, Cover, Integral, TileCoverPlan, TileCoverScratch};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::rule_set::{AreaLimit, BalanceLimit};
@@ -28,6 +29,10 @@ pub(crate) struct Scratch {
     pub(crate) other_set: Integral,
     /// The window positions whose count passed a test.
     pub(crate) cover: Cover,
+    /// The pixels of the frames in step with one, and the windows that hold enough of them, for
+    /// `SynchronyGate::decide_one_packed`.
+    in_step: Vec<u64>,
+    packed_cover: PackedCover,
     /// Reusable bitset planes for `FinePatternFilter` morphological opening (avoids per-frame `mmap`).
     fine_horiz: Vec<u64>,
     fine_eroded: Vec<u64>,
@@ -3004,103 +3009,34 @@ impl<T: Copy> SynchronyGate<T> {
                         }
                     }
                     TileCoverPlan::Partial { tile_w, crop } => {
-                        let crop_left = crop.left as usize;
+                        // Whole words of each row, so that the windows are tested on the sets as they are.
+                        let first_word = crop.left as usize / 64;
+                        let words = (crop.right as usize).div_ceil(64) - first_word;
                         let crop_top = crop.top as usize;
-                        let crop_w = (crop.right - crop.left) as usize;
-                        let crop_h = (crop.bottom - crop.top) as usize;
-                        let set = &mut scratch.set;
-                        set.fill_rows(crop_w, crop_h, bands, |local_y, sums, above| {
-                            let y = crop_top + local_y;
-                            let band = y / BAND_ROWS;
-                            let row_off = (y - band * BAND_ROWS) * words_per_row;
-                            let mut row_slices = [&[][..]; 8];
-                            let mut n_slices = 0_usize;
-                            let mut extra_slices: Vec<&[u64]> = Vec::new();
-                            for pl in &in_step {
-                                if let GatePlane::Packed(pb) = pl
-                                    && let Some((r, f)) = pb[band].as_ref()
+                        let crop_rows = crop_top..crop.bottom as usize;
+                        scratch.in_step.clear();
+                        scratch.in_step.resize(crop_rows.len() * words, 0);
+                        for (row, set) in crop_rows.zip(scratch.in_step.chunks_exact_mut(words)) {
+                            let first = row % BAND_ROWS * words_per_row + first_word;
+                            for plane in &in_step {
+                                if let GatePlane::Packed(bands) = plane
+                                    && let Some((rising, falling)) = &bands[row / BAND_ROWS]
                                 {
-                                    let s = match direction {
-                                        Direction::Rising => &r[row_off..row_off + words_per_row],
-                                        Direction::Falling => &f[row_off..row_off + words_per_row],
+                                    let of_plane = match direction {
+                                        Direction::Rising => rising,
+                                        Direction::Falling => falling,
                                     };
-                                    if n_slices < 8 {
-                                        row_slices[n_slices] = s;
-                                        n_slices += 1;
-                                    } else {
-                                        extra_slices.push(s);
+                                    for (set, pixels) in set.iter_mut().zip(&of_plane[first..]) {
+                                        *set |= pixels;
                                     }
                                 }
                             }
-                            if n_slices == 0 {
-                                if above.is_empty() {
-                                    sums.fill(0);
-                                } else {
-                                    sums.copy_from_slice(above);
-                                }
-                                return;
-                            }
-                            let mut prefix = 0_u32;
-                            let mut local_x = 0_usize;
-                            let no_above = above.is_empty();
-                            while local_x < crop_w {
-                                let x = crop_left + local_x;
-                                let wi = x >> 6;
-                                let bit_lo = x & 63;
-                                let span = (64 - bit_lo).min(crop_w - local_x);
-                                let mut w = row_slices[0][wi];
-                                for s in &row_slices[1..n_slices] {
-                                    w |= s[wi];
-                                }
-                                for s in &extra_slices {
-                                    w |= s[wi];
-                                }
-                                w >>= bit_lo;
-                                let span_mask = if span == 64 {
-                                    !0_u64
-                                } else {
-                                    (1_u64 << span) - 1
-                                };
-                                w &= span_mask;
-                                if w == 0 {
-                                    if no_above {
-                                        sums[local_x..local_x + span].fill(prefix);
-                                    } else {
-                                        for k in 0..span {
-                                            sums[local_x + k] = prefix + above[local_x + k];
-                                        }
-                                    }
-                                } else if w == span_mask {
-                                    if no_above {
-                                        for k in 0..span {
-                                            prefix += 1;
-                                            sums[local_x + k] = prefix;
-                                        }
-                                    } else {
-                                        for k in 0..span {
-                                            prefix += 1;
-                                            sums[local_x + k] = prefix + above[local_x + k];
-                                        }
-                                    }
-                                } else if no_above {
-                                    for k in 0..span {
-                                        prefix += ((w >> k) & 1) as u32;
-                                        sums[local_x + k] = prefix;
-                                    }
-                                } else {
-                                    for k in 0..span {
-                                        prefix += ((w >> k) & 1) as u32;
-                                        sums[local_x + k] = prefix + above[local_x + k];
-                                    }
-                                }
-                                local_x += span;
-                            }
-                        });
-                        let any_ambig = scratch.cover.mark(
-                            set,
+                        }
+                        let any_ambig = scratch.packed_cover.mark(
+                            &scratch.in_step,
+                            words,
                             self.window.width,
                             self.window.height,
-                            bands,
                             |count| limit.is_exceeded(u64::from(count), window_pixels),
                         );
                         let tile_state_ref = scratch.tile_cover.tile_state.as_slice();
@@ -3111,10 +3047,17 @@ impl<T: Copy> SynchronyGate<T> {
                         if admitted.is_empty() {
                             admitted.resize(num_bands, None);
                         }
-                        let cover = &scratch.cover;
                         let GatePlane::Packed(own_pb) = &self.frames[index].transitions else {
                             continue;
                         };
+                        // The pixels of the crop that lie in a window over the limit, where that is not known yet.
+                        let covered = &mut scratch.in_step;
+                        if any_ambig {
+                            scratch.packed_cover.for_each_row(|row, pixels| {
+                                covered[row * words..][..words].copy_from_slice(pixels);
+                            });
+                        }
+                        let covered = &*covered;
                         let active_bands: Vec<usize> = own_pb
                             .iter()
                             .enumerate()
@@ -3132,6 +3075,7 @@ impl<T: Copy> SynchronyGate<T> {
                                 let mut guar_masks = [0_u64; 64];
                                 let mut ambig_masks = [0_u64; 64];
                                 let mut any_mask = 0_u64;
+                                let mut any_ambig_mask = 0_u64;
                                 for wi in 0..words_per_row {
                                     let mut gm = 0_u64;
                                     let mut am = 0_u64;
@@ -3145,40 +3089,41 @@ impl<T: Copy> SynchronyGate<T> {
                                     guar_masks[wi] = gm;
                                     ambig_masks[wi] = am;
                                     any_mask |= gm | am;
+                                    any_ambig_mask |= am;
                                 }
                                 if any_mask == 0 {
                                     return (band, None);
                                 }
                                 let first_row = band * BAND_ROWS;
-                                let rows = src.len() / words_per_row;
                                 let mut tmp = vec![0_u64; src.len()];
-                                let mut any_band = false;
-                                for r in 0..rows {
-                                    let y = first_row + r;
-                                    let w_off = r * words_per_row;
-                                    for wi in 0..words_per_row {
-                                        let raw = src[w_off + wi];
-                                        if raw == 0 {
-                                            continue;
-                                        }
-                                        let mut kept = raw & guar_masks[wi];
-                                        let mut amb = raw & ambig_masks[wi];
-                                        if amb != 0 {
-                                            let base = wi << 6;
-                                            let cy = y - crop_top;
-                                            while amb != 0 {
-                                                let b = amb.trailing_zeros() as usize;
-                                                amb &= amb - 1;
-                                                if cover.covers(base + b - crop_left, cy) {
-                                                    kept |= 1_u64 << b;
-                                                }
-                                            }
-                                        }
-                                        tmp[w_off + wi] = kept;
-                                        any_band |= kept != 0;
+                                let mut any_band = 0_u64;
+                                for (row, (src, kept)) in src
+                                    .chunks_exact(words_per_row)
+                                    .zip(tmp.chunks_exact_mut(words_per_row))
+                                    .enumerate()
+                                {
+                                    for ((kept, src), guar) in
+                                        kept.iter_mut().zip(src).zip(&guar_masks)
+                                    {
+                                        *kept = src & guar;
                                     }
+                                    // The crop holds every tile that is not decided.
+                                    if any_ambig_mask != 0 {
+                                        let row = (first_row + row - crop_top) * words;
+                                        let src = &src[first_word..][..words];
+                                        let ambig = &ambig_masks[first_word..][..words];
+                                        for (((kept, src), ambig), covered) in kept[first_word..]
+                                            .iter_mut()
+                                            .zip(src)
+                                            .zip(ambig)
+                                            .zip(&covered[row..])
+                                        {
+                                            *kept |= src & ambig & covered;
+                                        }
+                                    }
+                                    any_band |= kept.iter().fold(0, |any, kept| any | kept);
                                 }
-                                (band, any_band.then_some(tmp))
+                                (band, (any_band != 0).then_some(tmp))
                             });
                         for (band, tmp_opt) in filtered_bands {
                             if let Some(tmp) = tmp_opt {
@@ -3764,36 +3709,6 @@ mod tests {
         let mut sc_par = Scratch::default();
 
         let num_bands = frame.height.div_ceil(BAND_ROWS);
-        let wpr = frame.width / 64;
-        let pack_bands = |dense: &[Option<Direction>]| -> Vec<Option<PackedBandBits>> {
-            let mut packed = Vec::with_capacity(num_bands);
-            for b in 0..num_bands {
-                let y0 = b * BAND_ROWS;
-                let rows = BAND_ROWS.min(frame.height - y0);
-                let mut rise = vec![0_u64; rows * wpr];
-                let mut fall = vec![0_u64; rows * wpr];
-                let mut any = 0_u64;
-                for r in 0..rows {
-                    for wi in 0..wpr {
-                        let mut rw = 0_u64;
-                        let mut fw = 0_u64;
-                        let base = (y0 + r) * frame.width + wi * 64;
-                        for bit in 0..64 {
-                            match dense[base + bit] {
-                                Some(Direction::Rising) => rw |= 1_u64 << bit,
-                                Some(Direction::Falling) => fw |= 1_u64 << bit,
-                                None => {}
-                            }
-                        }
-                        rise[r * wpr + wi] = rw;
-                        fall[r * wpr + wi] = fw;
-                        any |= rw | fw;
-                    }
-                }
-                packed.push((any != 0).then_some((rise, fall)));
-            }
-            packed
-        };
         let total_frames = 18_u32;
 
         let mut ser_out: Vec<(u32, Vec<Option<Direction>>)> = Vec::new();
@@ -3841,7 +3756,7 @@ mod tests {
                 let counts = count_directions(&dense);
                 let has_any = counts != [0, 0];
                 let packed = if has_any {
-                    pack_bands(&dense)
+                    packed(&dense, frame.width)
                 } else {
                     Vec::new()
                 };
@@ -3861,36 +3776,8 @@ mod tests {
                 ser_out.push((num, out));
             }
             for dec in gate_par.decide_batch_packed(ended, frame, &mut sc_par, &bands_par) {
-                let mut unpacked = vec![None; frame.width * frame.height];
-                if dec.any_admitted {
-                    for (b, band_opt) in dec.admitted.iter().enumerate() {
-                        let Some((rb, fb)) = band_opt.as_ref() else {
-                            continue;
-                        };
-                        let y0 = b * BAND_ROWS;
-                        let rows = BAND_ROWS.min(frame.height - y0);
-                        for r in 0..rows {
-                            for wi in 0..wpr {
-                                let mut rw = rb[r * wpr + wi];
-                                while rw != 0 {
-                                    let bit = rw.trailing_zeros() as usize;
-                                    rw &= rw - 1;
-                                    unpacked[(y0 + r) * frame.width + wi * 64 + bit] =
-                                        Some(Direction::Rising);
-                                }
-                                let mut fw = fb[r * wpr + wi];
-                                while fw != 0 {
-                                    let bit = fw.trailing_zeros() as usize;
-                                    fw &= fw - 1;
-                                    unpacked[(y0 + r) * frame.width + wi * 64 + bit] =
-                                        Some(Direction::Falling);
-                                }
-                            }
-                        }
-                    }
-                }
                 assert!(dec.admitted.is_empty() || dec.admitted.len() == num_bands);
-                par_out.push((dec.number, unpacked));
+                par_out.push((dec.number, unpacked(&dec, frame)));
             }
         }
         assert_eq!(par_out.len(), ser_out.len());
@@ -3902,6 +3789,138 @@ mod tests {
             );
         }
         drain_sync_scratch_pool();
+    }
+
+    /// The transitions that a batch admitted in a frame.
+    fn unpacked<T>(decided: &DecidedPacked<T>, frame: FrameSize) -> Vec<Option<Direction>> {
+        let mut dense = vec![None; frame.width * frame.height];
+        let bands = dense.chunks_mut(BAND_ROWS * frame.width);
+        for (band, bits) in bands.zip(&decided.admitted) {
+            let Some((rising, falling)) = bits.as_ref().filter(|_| decided.any_admitted) else {
+                continue;
+            };
+            for (at, transition) in band.iter_mut().enumerate() {
+                let set = |bits: &[u64]| bits[at / 64] >> (at % 64) & 1 != 0;
+                *transition = match (set(rising), set(falling)) {
+                    (true, _) => Some(Direction::Rising),
+                    (_, true) => Some(Direction::Falling),
+                    _ => None,
+                };
+            }
+        }
+        dense
+    }
+
+    /// Two clouds of transitions, one for each direction, that thin out away from their centres.
+    fn clouds(seed: u64, width: usize, height: usize) -> Vec<Option<Direction>> {
+        let random = |index: u64| usize::try_from(mixed(seed, index) >> 33).expect("31 bits");
+        let clouds: [[usize; 4]; 2] = [0_u64, 1].map(|cloud| {
+            let at = |index| random(1 << 40 | cloud << 8 | index);
+            [
+                at(0) % width,
+                at(1) % height,
+                at(2) % 90 + 10,
+                at(3) % 5 + 2,
+            ]
+        });
+        (0..width * height)
+            .map(|at| {
+                let (column, row) = (at % width, at / width);
+                let hit = clouds.map(|[across, down, size, dense]| {
+                    let far = column.abs_diff(across).max(row.abs_diff(down));
+                    random(at as u64) % (dense * size) > far * 2 + size
+                });
+                match hit {
+                    [true, _] => Some(Direction::Rising),
+                    [_, true] => Some(Direction::Falling),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Frames whose transitions lie in clouds of every density, so that the gate has to test single
+    /// windows, in crops that start and end within a word.
+    #[test]
+    fn a_batch_of_packed_frames_is_admitted_like_its_frames_one_by_one() {
+        let limit = AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::OrMore,
+        };
+        // Frames of which the gate admits nothing, a part and everything.
+        let [mut none, mut part, mut all] = [0; 3];
+        for (case, (width, height, window)) in [
+            (320, 200, Window::whole(70, 50)),
+            (512, 144, Window::whole(171, 48)),
+            (192, 90, Window::whole(192, 45)),
+            (128, 77, Window::whole(40, 77)),
+            (256, 64, Window::whole(300, 30)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let frame = FrameSize { width, height };
+            let bands = Bands::new(width);
+            let mut one_by_one: SynchronyGate<u32> = SynchronyGate::new(window, limit);
+            let mut batch: SynchronyGate<u32> = SynchronyGate::new(window, limit);
+            let mut expected = Vec::new();
+            let mut found = Vec::new();
+            let mut totals = vec![0];
+            let [mut of_one, mut of_batch] = [(); 2].map(|()| Scratch::default());
+            for number in 1..=40_u32 {
+                let transitions = clouds(u64::from(number) + 1000 * case as u64, width, height);
+                let from = number.saturating_sub(number % 4).max(1);
+                let counts = count_directions(&transitions);
+                let any = counts != [0, 0];
+                totals.push(counts[0] + counts[1]);
+                one_by_one.push(
+                    number,
+                    from,
+                    number,
+                    &transitions,
+                    any,
+                    Some(counts),
+                    &bands,
+                );
+                let bits = if any {
+                    packed(&transitions, width)
+                } else {
+                    Vec::new()
+                };
+                batch.push_packed(number, from, number, bits, counts);
+                if !number.is_multiple_of(8) {
+                    continue;
+                }
+                let ended = number == 40;
+                let mut admitted = Vec::new();
+                while let Some((number, _, any)) =
+                    one_by_one.next_decided(ended, frame, &mut of_one, &mut admitted, &bands)
+                {
+                    let none = || vec![None; width * height];
+                    expected.push((number, if any { admitted.clone() } else { none() }));
+                }
+                for decided in batch.decide_batch_packed(ended, frame, &mut of_batch, &bands) {
+                    found.push((decided.number, unpacked(&decided, frame)));
+                }
+                for ((number, expected), (other, found)) in expected.iter().zip(&found) {
+                    assert_eq!(number, other);
+                    assert!(expected == found, "case {case}, frame {number}");
+                }
+                assert_eq!(expected.len(), found.len());
+                found.clear();
+                for (number, admitted) in expected.drain(..) {
+                    let total = totals[number as usize];
+                    match count_directions(&admitted).iter().sum::<usize>() {
+                        0 => none += 1,
+                        admitted if admitted == total => all += 1,
+                        _ => part += 1,
+                    }
+                }
+            }
+        }
+        assert!(none > 0 && part > 50 && all > 10, "{none} {part} {all}");
     }
 
     #[test]
