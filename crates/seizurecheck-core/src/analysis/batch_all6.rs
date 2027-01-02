@@ -2614,6 +2614,36 @@ fn run_all6_p1_parts(
                             }
                             fail_newest[bpos] = tc.max_newest_at(plan_ref.fail_place[bpos]);
                         }
+                        // How many pixels of the tile have the runs that fail a limit, for the counts
+                        // of luminance changes whose runs are in bit slices.
+                        let pixels_over = |counts: &[Option<BandRing<'_>>],
+                                           detached: &[Option<&mut [u64]>],
+                                           bpos: usize| {
+                            let of_count = |bpos: usize| counts[bpos].as_ref().expect("tile count");
+                            let parent = plan_ref.twin_parent_pos[bpos].map(|parent| {
+                                let own_blocks = detached[bpos].as_deref().expect("twin detached");
+                                (of_count(parent), own_blocks)
+                            });
+                            of_count(bpos).pixels_over(plan_ref.fail_place[bpos], parent)
+                        };
+                        let mut tile_over: [Option<i32>; 12] = [None; 12];
+                        for bpos in 0..num_batch_counts {
+                            let tc = tile_counts[bpos].as_ref().expect("tile count");
+                            if !matches!(batch_count_dets_ref[bpos], Detection::Luminance(_))
+                                || !tc.is_bitsliced()
+                            {
+                                continue;
+                            }
+                            tile_over[bpos] = if tc.may_have_runs_at(plan_ref.fail_place[bpos]) {
+                                pixels_over(tile_counts, &job.twin_detached, bpos)
+                            } else {
+                                Some(0)
+                            };
+                            debug_assert_eq!(
+                                tile_over[bpos],
+                                pixels_over(tile_counts, &job.twin_detached, bpos)
+                            );
+                        }
                         let mut tier_band_had_over = [false; 12];
                         let bcols = width.div_ceil(BAND_ROWS);
                         scratch.tile_blocks[0].resize(bcols, (u32::MAX, 0));
@@ -4621,6 +4651,11 @@ fn run_all6_p1_parts(
                             // 6. Phase-1 twin-grouped `AdmitAll` counters on this 2-row tile (L2-resident!).
                             let rec_plan =
                                 BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
+                            // The tiles before this one in the band have changed the same counts.
+                            let before_tile: [i32; 12] = core::array::from_fn(|bpos| {
+                                let recorded = fo.count_recorded[bpos].as_ref();
+                                recorded.map_or(0, |rec| rec.change_at(plan_ref.fail_place[bpos]))
+                            });
                             let mut tier_ns_pn_valid = [false; 2];
                             let same_lum_pair = |a: usize, b: usize| -> bool {
                                 if a == b {
@@ -5102,7 +5137,16 @@ fn run_all6_p1_parts(
                                     }
                                     fail_newest[bpos] = fail_newest[bpos]
                                         .max(rec.newest_at(plan_ref.fail_place[bpos]));
+                                    if let Some(over) = tile_over[bpos].as_mut() {
+                                        *over += rec.change_at(plan_ref.fail_place[bpos])
+                                            - before_tile[bpos];
+                                    }
                                 }
+                                debug_assert!(
+                                    tile_over[bpos].is_none()
+                                        || tile_over[bpos]
+                                            == pixels_over(tile_counts, &job.twin_detached, bpos)
+                                );
                                 // A bit-sliced tile doesn't report a run that reaches this
                                 // place, so its area is always looked up.
                                 if let Some(np) = plan_ref.near_place[bpos]
@@ -5161,6 +5205,7 @@ fn run_all6_p1_parts(
                                 // Intersect while the tile still holds this frame's runs.
                                 // Keep only the answer for the later whole-frame area check.
                                 if fail_newest[bpos] >= fp.window_from
+                                    && tile_over[bpos] != Some(0)
                                     && fo.red_overlap[bpos] != RedOverlap::InBoth
                                 {
                                     let place = plan_ref.fail_place[bpos];
@@ -5513,7 +5558,9 @@ fn run_all6_p1_parts(
 
                             // 8. Capture compact 2-bit luminance transitions on `f == k - 1` (and
                             // on intermediate frames where `need_lazy_over` is set for `di != d_tcut`),
-                            // ONLY for bands where a luminance counter has `fail_newest >= window_from`.
+                            // ONLY for bands where a luminance counter has `fail_newest >= window_from`,
+                            // and there only for tiles with a pixel over its limit: nothing reads the
+                            // others.
                             {
                                 let is_last = f + 1 == k;
                                 let mut packed_di = [false; 7];
@@ -5522,6 +5569,7 @@ fn run_all6_p1_parts(
                                         || (plan_ref.lazy_over_bpos[bpos]
                                             && plan_ref.need_lazy_over[bpos][f]))
                                         && fail_newest[bpos] >= fp.window_from
+                                        && tile_over[bpos] != Some(0)
                                         && let Detection::Luminance(di) = batch_count_dets_ref[bpos]
                                         && det_any[di]
                                         && di != d_tcut

@@ -9176,6 +9176,35 @@ impl BandRing<'_> {
         }
     }
 
+    /// Whether the counts of the band knew of a run at ring `place` when this tile was taken.
+    pub(crate) fn may_have_runs_at(&self, place: usize) -> bool {
+        self.max_newest_at(place) >= self.bs_cur_wf
+    }
+
+    /// How many pixels of this tile have more than `place` runs, where the runs are in bit slices.
+    /// `parent` is the same tile of the counter that holds the runs of all blocks whose bit in the
+    /// words of the band isn't set.
+    pub(crate) fn pixels_over(&self, place: usize, parent: Option<(&Self, &[u64])>) -> Option<i32> {
+        let own = self.bs.as_deref().filter(|_| place < self.bs_ring)?;
+        let parent = match parent {
+            Some((parent, own_blocks)) => Some((parent.bs.as_deref()?, own_blocks)),
+            None => None,
+        };
+        let pixels = (self.bs_blk0..self.bs_blk1).map(|block| {
+            let runs = match parent {
+                Some((parent, own_blocks)) if own_blocks[block / 64] >> (block % 64) & 1 == 0 => {
+                    parent
+                }
+                _ => own,
+            };
+            match runs.reaching(block, place + 1) {
+                0 => 0,
+                pixels => pixels.count_ones().cast_signed(),
+            }
+        });
+        Some(pixels.sum())
+    }
+
     /// The pixels of `block` at which [`Self::tier_pixel`] can find a run.
     #[inline]
     pub(crate) fn tier_block(&self, block: usize, place: usize) -> u64 {
@@ -13287,6 +13316,13 @@ impl Recorded {
         self.newest.as_slice().get(place).copied().unwrap_or(0)
     }
 
+    /// How many more pixels have more than `place` runs than before, where the runs are in bit
+    /// slices.
+    pub(crate) fn change_at(&self, place: usize) -> i32 {
+        let places = self.bs_delta.as_ref().map_or(&[][..], |delta| &delta[..]);
+        places.get(place).copied().unwrap_or(0)
+    }
+
     /// Accumulates a bit-sliced sub-tile's per-place active delta directly into `slot` (zero heap alloc).
     pub(crate) fn accumulate_bs_delta(
         slot: &mut Option<Self>,
@@ -16576,20 +16612,25 @@ fn band_ring_record_with_masks_and_area_of_match_counter() {
     }
 }
 
+/// A band of six blocks in which each `(block, pixel, runs)` has that many runs.
 #[cfg(test)]
-#[test]
-fn a_tile_tells_which_of_its_own_blocks_hold_enough_runs() {
+fn band_with_runs(runs_at: &[(usize, usize, usize)]) -> super::counting_bs::BitSlicedBand {
     let mut band = super::counting_bs::BitSlicedBand::new(6 * RING_BLOCK);
-    let mut count = |block: usize, pixel: usize, runs: usize| {
+    for &(block, pixel, runs) in runs_at {
         for (bit, plane) in band.core[block].cnt.iter_mut().enumerate() {
             *plane |= ((runs >> bit & 1) as u64) << pixel;
         }
-    };
-    // The tile begins at the third block of the band. The first block is not part of it.
-    count(0, 5, 7);
-    count(3, 5, 7);
-    count(4, 63, 6);
-    let tile = BandRing {
+    }
+    band
+}
+
+/// The tile of the last four blocks of `band`.
+#[cfg(test)]
+fn tile_from_the_third_block(
+    band: &mut super::counting_bs::BitSlicedBand,
+    ring: usize,
+) -> BandRing<'_> {
+    BandRing {
         heads: &mut [],
         spill: &mut [],
         spill_active: &mut [],
@@ -16598,15 +16639,49 @@ fn a_tile_tells_which_of_its_own_blocks_hold_enough_runs() {
         close: None,
         block_newest: &mut [],
         direct: 1,
-        bs: Some(&mut band),
+        bs: Some(band),
         bs_blk0: 2,
         bs_blk1: 6,
-        bs_ring: 7,
+        bs_ring: ring,
         bs_cur_wf: 1,
         bs_last_now: 1,
         bs_band_newest: [0; 11],
         bs_det_state: BS_DET_UNKNOWN,
-    };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_tile_counts_its_pixels_over_a_place_with_those_of_its_parent() {
+    // The first block is not part of the tile.
+    let own = [(0, 5, 11), (3, 5, 11), (3, 6, 10), (4, 63, 11), (5, 0, 12)];
+    let of_parent = [(1, 9, 11), (2, 0, 11), (2, 1, 11), (4, 1, 11), (5, 7, 63)];
+    let (mut own, mut of_parent) = (band_with_runs(&own), band_with_runs(&of_parent));
+    let tile = tile_from_the_third_block(&mut own, 11);
+    let parent = tile_from_the_third_block(&mut of_parent, 11);
+    assert_eq!(tile.pixels_over(9, None), Some(4));
+    assert_eq!(tile.pixels_over(10, None), Some(3));
+    assert_eq!(parent.pixels_over(10, None), Some(4));
+    let with_own_blocks =
+        |blocks: u64, place| tile.pixels_over(place, Some((&parent, [blocks].as_slice())));
+    assert_eq!(with_own_blocks(0, 10), Some(4));
+    assert_eq!(with_own_blocks(0b11_1111, 10), Some(3));
+    // The own runs of the fourth and fifth block, and those of the parent in the others.
+    assert_eq!(with_own_blocks(0b01_1000, 10), Some(2 + 1 + 1 + 1));
+    assert_eq!(with_own_blocks(0b01_1000, 9), Some(2 + 2 + 1 + 1));
+    assert_eq!(
+        tile.pixels_over(11, None),
+        None,
+        "no such place in the ring"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn a_tile_tells_which_of_its_own_blocks_hold_enough_runs() {
+    // The tile begins at the third block of the band. The first block is not part of it.
+    let mut band = band_with_runs(&[(0, 5, 7), (3, 5, 7), (4, 63, 6)]);
+    let tile = tile_from_the_third_block(&mut band, 7);
     let blocks = |place| [0, 1, 2, 3].map(|block| tile.tier_block(block, place));
     assert_eq!(blocks(5), [0, 1 << 5, 1 << 63, 0]);
     assert_eq!(blocks(6), [0, 1 << 5, 0, 0]);
