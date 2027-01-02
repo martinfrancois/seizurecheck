@@ -7,6 +7,8 @@
 //! (`#![forbid(unsafe_code)]`), integer-only (`#![deny(clippy::float_arithmetic)]`),
 //! and baseline `x86-64` SSE2 compatible.
 
+use core::cell::OnceCell;
+
 use super::balance::Boxes;
 use super::clock::FrameNumber;
 use super::counting::{
@@ -17,6 +19,7 @@ use super::detection::Direction;
 use super::tier::{Flashing, StrengthSlot, TierStrongRef};
 use super::window::COARSE_TILE;
 
+mod close;
 mod counts;
 mod walker;
 
@@ -1421,6 +1424,7 @@ struct BandAtFrame<'a> {
     pause_cur: Option<&'a [([u64; 6], FrameNumber)]>,
     plan: Option<BandDeltaPlan>,
     close_slots: Option<CloseWindowSlots>,
+    ahead: close::BlocksAhead,
 }
 
 impl<'a> BandAtFrame<'a> {
@@ -1439,6 +1443,7 @@ impl<'a> BandAtFrame<'a> {
                 .is_none()
                 .then(|| band.build_delta_plan(frame, window_from)),
             close_slots: need_slots.then(|| band.build_close_window_slots(frame, window_from)),
+            ahead: close::BlocksAhead::default(),
         }
     }
 
@@ -3517,38 +3522,6 @@ impl BitSlicedBand {
             .map_or(0, |(_, active)| active)
     }
 
-    /// Bit-parallel Ofcom leading-edges close-pair evaluation for block `blk` over `[target_wf, target_frame]`.
-    /// Returns `(edges_kept_mask, edges_wo_kept_mask)` subset of `active_mask`.
-    #[inline]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "block index, bit-sliced counts, active/wo/paused masks, window bounds, and edge frames"
-    )]
-    pub(crate) fn close_edges_masks(
-        &self,
-        blk: usize,
-        cnt: &[u64; 6],
-        active_mask: u64,
-        wo_mask: u64,
-        paused_in_win: u64,
-        target_frame: FrameNumber,
-        target_wf: FrameNumber,
-        ef: u32,
-    ) -> (u64, u64) {
-        let slots = self.build_close_window_slots(target_frame, target_wf);
-        self.close_edges_masks_with_slots(
-            blk,
-            cnt,
-            active_mask,
-            wo_mask,
-            paused_in_win,
-            target_frame,
-            target_wf,
-            ef,
-            &slots,
-        )
-    }
-
     /// Precomputes active ring slots for `[target_wf, target_frame]` once per band so
     /// `close_edges_masks_with_slots` executes zero `slot_frame` checks per block.
     #[expect(
@@ -3580,7 +3553,9 @@ impl BitSlicedBand {
         slots
     }
 
-    /// Fast sparse, Parity-0-pigeonhole, early-exit close-pair evaluation using precomputed band slots.
+    /// Bit-parallel Ofcom leading-edges close-pair evaluation for block `blk` over
+    /// `[target_wf, target_frame]`. Returns `(edges_kept_mask, edges_wo_kept_mask)` subset of
+    /// `active_mask`.
     #[inline]
     #[expect(
         clippy::too_many_arguments,
@@ -4079,17 +4054,14 @@ impl BitSlicedBand {
             };
             let without = over & !(paused & at_limit);
             let edges = edge_frames.map(|edge_frames| {
-                band.close_edges_masks_with_slots_cur(
+                from.close_edges(
                     blk,
                     &cnt,
-                    over,
-                    without,
-                    paused,
+                    [over, without, paused],
                     target_frame,
                     target_wf,
                     edge_frames,
-                    from.close_slots(),
-                    from.pause_cur,
+                    thresh,
                 )
             });
             sums.add_over(at, over, without, edges);
@@ -4204,6 +4176,12 @@ impl BitSlicedBand {
         let thresh = place + 1;
         let need_since = tier.map(|(_, _, _, need_since)| need_since);
         let mut sums = OverSums::new(boxes_arg, width, first_row, rows, need_since);
+        // The slots of the window in the own ring and in the parent's, once a block asks.
+        let slots = [const { OnceCell::new() }; 2];
+        let slots_of = |from: &Self, is_attached: bool| {
+            let slots: &OnceCell<CloseWindowSlots> = &slots[usize::from(is_attached)];
+            slots.get_or_init(|| from.build_close_window_slots(cur_frame, window_from))
+        };
 
         for row in 0..rows {
             let row_tile_blk = row * blocks_per_row;
@@ -4227,7 +4205,7 @@ impl BitSlicedBand {
                         {
                             let cnt = src.core[blk].cnt;
                             let paused = src.paused_in_win_mask(blk, cur_frame, window_from);
-                            let (e_ok, ewo_ok) = src.close_edges_masks(
+                            let (e_ok, ewo_ok) = src.close_edges_masks_with_slots(
                                 blk,
                                 &cnt,
                                 c.active_mask,
@@ -4236,6 +4214,7 @@ impl BitSlicedBand {
                                 cur_frame,
                                 window_from,
                                 ef,
+                                slots_of(src, is_attached),
                             );
                             if let Some(wc) = write_cache.as_deref_mut() {
                                 wc[t_blk] = SnapBlockCache {
@@ -4299,7 +4278,7 @@ impl BitSlicedBand {
                             (Some(p), w)
                         };
                         let (e_ok, ewo_ok) = if let Some(ef) = edge_frames {
-                            src.close_edges_masks(
+                            src.close_edges_masks_with_slots(
                                 blk,
                                 &cnt,
                                 active,
@@ -4308,6 +4287,7 @@ impl BitSlicedBand {
                                 cur_frame,
                                 window_from,
                                 ef,
+                                slots_of(src, is_attached),
                             )
                         } else {
                             (active, wo)
