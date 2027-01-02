@@ -14,6 +14,10 @@
 //! it, which never finds more than it holds. Pixels in one cell are in the
 //! same place.
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+mod pieces;
+
 use std::collections::VecDeque;
 
 use super::admission::PackedBandBits;
@@ -21,6 +25,7 @@ use super::clock::FrameNumber;
 use super::counting::Bounds;
 use super::detection::Direction;
 use crate::rule_set::{AreaLimit, StrengthLimit};
+use pieces::{Cells, Piece, fullest_window};
 
 /// The side of a cell in pixels on a frame of [`CELLS_ACROSS`] of them or more
 /// each way.
@@ -100,6 +105,22 @@ impl BandCells {
         falling: &[u64],
         nz_blocks: Option<u64>,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        if self.add_rows_at_once(width, &rows, [rising, falling]) {
+            return;
+        }
+        self.add_bits_by_block(width, rows, rising, falling, nz_blocks);
+    }
+
+    /// [`Self::add_bits_nz`] for every processor.
+    fn add_bits_by_block(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        rising: &[u64],
+        falling: &[u64],
+        nz_blocks: Option<u64>,
+    ) {
         if let Some(columns) = self.columns_with_bits(width, &rows, nz_blocks) {
             self.add_tile_rows(width, &rows, columns, |block| {
                 [rising[block], falling[block]]
@@ -109,6 +130,35 @@ impl BandCells {
         let (r_add, f_add) = self.cells.add_bits_counted(width, rows, rising, falling);
         self.rising += r_add;
         self.falling += f_add;
+    }
+
+    /// Adds `rows` of a width of whole blocks with AVX2. Returns `false`, and adds nothing, without it and unless the
+    /// rows lie in the same row of cells.
+    #[cfg(target_arch = "x86_64")]
+    fn add_rows_at_once(
+        &mut self,
+        width: usize,
+        rows: &core::ops::Range<usize>,
+        [rising, falling]: [&[u64]; 2],
+    ) -> bool {
+        if self.cells.side == CELL
+            && width.is_multiple_of(64)
+            && !rows.is_empty()
+            && rows.start / CELL == (rows.end - 1) / CELL
+            && let Some(avx2) = crate::simd::avx2()
+        {
+            let words = width / 64;
+            let first = rows.start / CELL * self.cells.columns;
+            for (bits, cells, total) in [
+                (rising, &mut self.cells.rising, &mut self.rising),
+                (falling, &mut self.cells.falling, &mut self.falling),
+            ] {
+                let bits = &bits[..rows.len() * words];
+                *total += avx2::add_rows(avx2, bits, words, &mut cells[first..]);
+            }
+            return true;
+        }
+        false
     }
 
     /// The columns of blocks in which `nz_blocks` names a block of the tile, one bit each. `None`
@@ -181,6 +231,33 @@ impl BandCells {
         strong: &[u64],
         nz_blocks: Option<u64>,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let blocks = rows.len() * width / 64;
+            if blocks <= 64 {
+                let mut both = [[0; 64]; 2];
+                for (both, own) in both.iter_mut().zip([rising, falling]) {
+                    for ((both, own), strong) in both.iter_mut().zip(own).zip(strong) {
+                        *both = own & strong;
+                    }
+                }
+                if self.add_rows_at_once(width, &rows, [&both[0][..blocks], &both[1][..blocks]]) {
+                    return;
+                }
+            }
+        }
+        self.add_strong_bits_by_block(width, rows, [rising, falling], strong, nz_blocks);
+    }
+
+    /// [`Self::add_strong_bits`] for every processor.
+    fn add_strong_bits_by_block(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        [rising, falling]: [&[u64]; 2],
+        strong: &[u64],
+        nz_blocks: Option<u64>,
+    ) {
         if let Some(columns) = self.columns_with_bits(width, &rows, nz_blocks) {
             self.add_tile_rows(width, &rows, columns, |block| {
                 [
@@ -196,7 +273,7 @@ impl BandCells {
                 .map(|(own, strong)| own & strong)
                 .collect()
         };
-        self.add_bits_nz(width, rows, &both(rising), &both(falling), nz_blocks);
+        self.add_bits_by_block(width, rows, &both(rising), &both(falling), nz_blocks);
     }
 
     /// Adds row-strided packed bitsets (`words_per_row` words per row) for `rows` and updates
@@ -257,6 +334,18 @@ impl CellCounts {
         fall_b: &[u64],
     ) {
         if self.side == CELL && width.is_multiple_of(64) && first_row.is_multiple_of(CELL) {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(avx2) = crate::simd::avx2() {
+                let first = first_row / CELL * self.columns;
+                for (bits, counts) in [(rise_b, &mut self.rising), (fall_b, &mut self.falling)] {
+                    let bits = &bits[..rows * words_per_row];
+                    let counts = counts[first..].chunks_exact_mut(self.columns);
+                    for (bits, counts) in bits.chunks(CELL * words_per_row).zip(counts) {
+                        avx2::add_rows(avx2, bits, words_per_row, counts);
+                    }
+                }
+                return;
+            }
             for (bits, counts) in [(rise_b, &mut self.rising), (fall_b, &mut self.falling)] {
                 let mut r0 = 0;
                 while r0 < rows {
@@ -1021,21 +1110,63 @@ impl Finder {
                 return;
             }
         }
-        let pieces = Pieces::of(own, columns);
-        for piece in &pieces.found {
-            if (together && piece.pixels == pixels) || !self.can_break(piece.pixels) {
-                continue;
+        let size = match self.rule.window.map(|window| self.cells_of(window)) {
+            Some(Some(size)) => size,
+            Some(None) => return,
+            None => [columns, own.len() / columns],
+        };
+        // The pieces in the place where a window holds the most of what is in no piece yet, as long as that is over
+        // the limit. Many pieces are never looked for: none of them can be over it, nor all of them together.
+        let mut rest = own.to_vec();
+        let mut cells = None;
+        let mut pieces = Vec::new();
+        loop {
+            let (most, [across, down]) = fullest_window(&rest, columns, size);
+            let mut most = u64::from(most);
+            if !self.can_break(most) {
+                break;
             }
+            let cells = cells.get_or_insert_with(|| Cells::of(own, columns));
+            // The middle is the likeliest place of a large piece.
+            let middle = down.start.midpoint(down.end);
+            while self.can_break(most) {
+                let first = cells
+                    .first_in(middle..down.end, &across)
+                    .or_else(|| cells.first_in(down.start..middle, &across))
+                    .expect("the pixels of the window are in cells");
+                let piece = cells.take(first);
+                let mut of_piece = 0;
+                for (row, run) in piece.runs() {
+                    let run_in_row = &mut rest[row * columns..][..columns];
+                    of_piece += pixels_of(&run_in_row[run.clone()]);
+                    if down.contains(&row) {
+                        let inside = run.start.max(across.start)..run.end.min(across.end);
+                        most -= run_in_row.get(inside).map_or(0, pixels_of);
+                    }
+                    run_in_row[run].fill(0);
+                }
+                if self.can_break(of_piece) && !(together && of_piece == pixels) {
+                    pieces.push((piece, of_piece));
+                }
+            }
+        }
+        // In the order of their first cells.
+        let first_cell = |piece: &Piece| {
+            let (row, run) = piece.runs().next().expect("a piece has a cell");
+            (row, run.start)
+        };
+        pieces.sort_unstable_by_key(|(piece, _)| first_cell(piece));
+        for (piece, of_piece) in pieces {
             let ([left, top], [right, bottom]) = (piece.from, piece.to);
             let against: u64 = other[top * columns..bottom * columns]
                 .chunks_exact(columns)
                 .map(|row| pixels_of(&row[left..right]))
                 .sum();
-            if against * 2 > piece.pixels {
+            if against * 2 > of_piece {
                 continue;
             }
-            let patch = pieces.patch(piece, own, columns);
-            if let Some(area) = self.area(&patch, piece.pixels) {
+            let patch = Patch::of(&piece, own, columns);
+            if let Some(area) = self.area(&patch, of_piece) {
                 found.push(Part::new(direction, patch, area));
             }
         }
@@ -1073,24 +1204,28 @@ impl Finder {
         }
     }
 
+    /// How many whole cells `window` holds across and down, or `None` for a window smaller than a cell.
+    fn cells_of(self, window: (usize, usize)) -> Option<[usize; 2]> {
+        // A window as large as the frame holds the cells at its edges too.
+        let cells = |window: usize, end: usize| {
+            let cells = if window >= end {
+                end.div_ceil(self.side)
+            } else {
+                window / self.side
+            };
+            (cells > 0).then_some(cells)
+        };
+        Some([cells(window.0, self.width)?, cells(window.1, self.height)?])
+    }
+
     /// The window with the most pixels of `patch` and how many it holds, when
     /// they break the area limit.
     fn densest(self, patch: &Patch, window: (usize, usize)) -> Option<(u64, Bounds)> {
         let frame = [self.columns(), self.height.div_ceil(self.side)];
         let ends = [self.width, self.height];
         let patch_size = [patch.wide, patch.tall()];
-        // A window as large as the frame holds the cells at its edges too.
+        let size = self.cells_of(window)?;
         let window = [window.0, window.1];
-        let size = [0, 1].map(|axis| {
-            if window[axis] >= ends[axis] {
-                frame[axis]
-            } else {
-                window[axis] / self.side
-            }
-        });
-        if size.contains(&0) {
-            return None;
-        }
         // How much of the patch a window holds each way, and in how many
         // places it can hold that much.
         let held = [0, 1].map(|axis| size[axis].min(patch_size[axis]));
@@ -1734,6 +1869,21 @@ impl Patch {
         }
     }
 
+    /// The cells of `piece`, one of the pieces of `frame`, which is `columns` cells across.
+    fn of(piece: &Piece, frame: &[u8], columns: usize) -> Self {
+        let cells = piece.rectangle(frame, columns);
+        let uniform = cells
+            .first()
+            .copied()
+            .filter(|&v| cells.iter().all(|&c| c == v));
+        Self {
+            corner: piece.from,
+            wide: piece.to[0] - piece.from[0],
+            cells,
+            uniform,
+        }
+    }
+
     /// A patch of the same cells with the pixels that `frame`, of `columns`
     /// cells across, has in them.
     fn with_the_cells_of(&self, frame: &[u8], columns: usize) -> Self {
@@ -1789,16 +1939,20 @@ impl Patch {
 
     /// The pieces of cells that touch and hold a cell that `shared` holds.
     fn pieces_with(&self, shared: &[bool]) -> Self {
-        let runs = Pieces::of(&self.cells, self.wide).runs;
-        let place = |run: &Run| run.row * self.wide + run.from..run.row * self.wide + run.to;
-        let mut kept = vec![false; runs.len()];
-        for run in &runs {
-            kept[run.of] |= shared[place(run)].contains(&true);
-        }
-        let mut cells = vec![0; self.cells.len()];
-        for run in runs.iter().filter(|run| kept[run.of]) {
-            cells[place(run)].copy_from_slice(&self.cells[place(run)]);
-        }
+        let kept = Cells::of(&self.cells, self.wide)
+            .pieces_with(|column, row| shared[row * self.wide + column]);
+        let cells = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(at, &pixels)| {
+                if kept(at % self.wide, at / self.wide) {
+                    pixels
+                } else {
+                    0
+                }
+            })
+            .collect();
         Self {
             corner: self.corner,
             wide: self.wide,
@@ -1899,173 +2053,6 @@ impl Patch {
     }
 }
 
-/// Cells next to each other in one row of a frame.
-struct Run {
-    row: usize,
-    /// The first column, and the one after the last.
-    from: usize,
-    to: usize,
-    pixels: u64,
-    /// An earlier run that it touches or that touches the same cells, or
-    /// itself.
-    of: usize,
-}
-
-/// Cells of a frame that touch each other, at a side or a corner.
-struct Piece {
-    /// Its first run.
-    first: usize,
-    pixels: u64,
-    /// The first column and row, and those after the last.
-    from: [usize; 2],
-    to: [usize; 2],
-}
-
-/// The pieces of a frame.
-struct Pieces {
-    runs: Vec<Run>,
-    /// In the order of their first cells.
-    found: Vec<Piece>,
-}
-
-impl Pieces {
-    /// The pieces of the cells that are not 0.
-    fn of(frame: &[u8], columns: usize) -> Self {
-        let mut runs: Vec<Run> = Vec::with_capacity(64);
-        // The runs of the row above.
-        let mut above = 0..0;
-        for (row, cells) in frame.chunks_exact(columns).enumerate() {
-            let first = runs.len();
-            // Fast 8-byte skip for empty rows (common on non-flashing regions).
-            let (chunks8, rem) = cells.as_chunks::<8>();
-            let mut any_in_row = false;
-            for chunk in chunks8 {
-                if u64::from_ne_bytes(*chunk) != 0 {
-                    any_in_row = true;
-                    break;
-                }
-            }
-            if !any_in_row && rem.iter().all(|&c| c == 0) {
-                above = first..first;
-                continue;
-            }
-            let mut touching = above.start;
-            let mut from = 0;
-            while let Some(gap) = first_nonzero(&cells[from..]) {
-                from += gap;
-                let rest = &cells[from..];
-                let long = first_zero(rest);
-                let to = from + long.unwrap_or(rest.len());
-                let index = runs.len();
-                runs.push(Run {
-                    row,
-                    from,
-                    to,
-                    pixels: pixels_of(&cells[from..to]),
-                    of: index,
-                });
-                while touching < above.end && runs[touching].to < from {
-                    touching += 1;
-                }
-                let mut next = touching;
-                while next < above.end && runs[next].from <= to {
-                    let (one, other) = (first_of(&mut runs, next), first_of(&mut runs, index));
-                    runs[one.max(other)].of = one.min(other);
-                    next += 1;
-                }
-                from = to;
-            }
-            above = first..runs.len();
-        }
-        let mut found: Vec<Piece> = Vec::new();
-        // The place in `found` of each run's piece.
-        let mut places = vec![0; runs.len()];
-        for index in 0..runs.len() {
-            let first = first_of(&mut runs, index);
-            let run = &mut runs[index];
-            run.of = first;
-            if first == index {
-                places[index] = found.len();
-                found.push(Piece {
-                    first,
-                    pixels: 0,
-                    from: [run.from, run.row],
-                    to: [run.to, run.row + 1],
-                });
-            }
-            let piece = &mut found[places[first]];
-            piece.pixels += run.pixels;
-            piece.from[0] = piece.from[0].min(run.from);
-            piece.to = [piece.to[0].max(run.to), run.row + 1];
-        }
-        Self { runs, found }
-    }
-
-    /// The cells of `piece` in the frame they were read from.
-    fn patch(&self, piece: &Piece, frame: &[u8], columns: usize) -> Patch {
-        let ([left, top], [right, bottom]) = (piece.from, piece.to);
-        let wide = right - left;
-        let mut cells = vec![0; wide * (bottom - top)];
-        for run in &self.runs[piece.first..] {
-            if run.of == piece.first {
-                cells[(run.row - top) * wide..][run.from - left..run.to - left]
-                    .copy_from_slice(&frame[run.row * columns..][run.from..run.to]);
-            }
-        }
-        let uniform = cells
-            .first()
-            .copied()
-            .filter(|&v| cells.iter().all(|&c| c == v));
-        Patch {
-            corner: piece.from,
-            wide,
-            cells,
-            uniform,
-        }
-    }
-}
-
-/// Index of the first non-zero byte in `bytes`, scanning 8 bytes at a time.
-#[inline]
-fn first_nonzero(bytes: &[u8]) -> Option<usize> {
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for (i, chunk) in chunks.iter().enumerate() {
-        let w = u64::from_le_bytes(*chunk);
-        if w != 0 {
-            return Some(i * 8 + (w.trailing_zeros() as usize / 8));
-        }
-    }
-    rem.iter()
-        .position(|&b| b != 0)
-        .map(|pos| chunks.len() * 8 + pos)
-}
-
-/// Index of the first zero byte in `bytes`, scanning 8 bytes at a time via SWAR zero-byte test.
-#[inline]
-fn first_zero(bytes: &[u8]) -> Option<usize> {
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for (i, chunk) in chunks.iter().enumerate() {
-        let w = u64::from_le_bytes(*chunk);
-        let has_zero = w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080;
-        if has_zero != 0 {
-            return Some(i * 8 + (has_zero.trailing_zeros() as usize / 8));
-        }
-    }
-    rem.iter()
-        .position(|&b| b == 0)
-        .map(|pos| chunks.len() * 8 + pos)
-}
-
-/// The first run of the piece that the run at `index` is of, as far as known.
-fn first_of(runs: &mut [Run], mut index: usize) -> usize {
-    while runs[index].of != index {
-        let of = runs[index].of;
-        runs[index].of = runs[of].of;
-        index = of;
-    }
-    index
-}
-
 /// The pixels in all of `cells`.
 fn pixels_of(cells: &[u8]) -> u64 {
     // A sum of 32 bits is several times faster than one of 64. A cell has at
@@ -2092,12 +2079,12 @@ fn rounded(value: i64, by: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CELL, CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces,
-        Reach, Through, cell_of, cell_side,
+        CELL, CellCounts, Cells, Finder, LONGEST_LINK, Moment, MovingArea, MovingFlashes,
+        MovingRule, Part, Patch, Reach, Through, cell_of, cell_side, pixels_of,
     };
     use crate::flash::counting::Bounds;
     use crate::flash::detection::Direction;
-    use crate::rule_set::{Comparison, ITU_R_BT1702_3, StrengthLimit};
+    use crate::rule_set::{AreaLimit, Comparison, ITU_R_BT1702_3, Region, StrengthLimit};
 
     const WIDTH: usize = 320;
     const HEIGHT: usize = 160;
@@ -2226,14 +2213,18 @@ mod tests {
             .flat_map(|row| row.bytes())
             .map(|cell| if cell == b'.' { 0 } else { cell - b'0' })
             .collect();
-        let pieces = Pieces::of(&frame, 8);
+        let mut cells = Cells::of(&frame, 8);
+        let pieces: Vec<_> = core::iter::from_fn(|| {
+            let first = cells.first_in(0..4, &(0..8))?;
+            Some(cells.take(first))
+        })
+        .collect();
         let found: Vec<_> = pieces
-            .found
             .iter()
-            .map(|piece| (piece.pixels, piece.from, piece.to))
+            .map(|piece| (piece.pixels(&frame, 8), piece.from, piece.to))
             .collect();
         assert_eq!(found, [(18, [0, 0], [6, 4]), (4, [7, 0], [8, 2])]);
-        let patch = pieces.patch(&pieces.found[0], &frame, 8);
+        let patch = Patch::of(&pieces[0], &frame, 8);
         assert_eq!(patch.cells[..12], [1, 0, 0, 1, 0, 0, 1, 0, 3, 0, 4, 0]);
         assert_eq!(patch.centre(18)[1], 256 * (8 + 2 * 2 + 6 * 3) / 18);
     }
@@ -2606,6 +2597,7 @@ mod tests {
                 let rows = 16;
                 let mut all = super::BandCells::empty(width, rows, CELL);
                 let mut strong_ones = super::BandCells::empty(width, rows, CELL);
+                let [mut all_by_block, mut strong_by_block] = [all.clone(), all.clone()];
                 let cells = all.cells.rising.len();
                 let mut expected = [[vec![0_u8; cells], vec![0_u8; cells]], Default::default()];
                 expected[1] = expected[0].clone();
@@ -2632,6 +2624,14 @@ mod tests {
                     all.add_bits_nz(width, tile.clone(), &rising, &falling, nz);
                     let changes = [&rising[..], &falling];
                     strong_ones.add_strong_bits(width, tile.clone(), changes, &strong, nz);
+                    all_by_block.add_bits_by_block(width, tile.clone(), &rising, &falling, nz);
+                    strong_by_block.add_strong_bits_by_block(
+                        width,
+                        tile.clone(),
+                        changes,
+                        &strong,
+                        nz,
+                    );
                     for pixel in 0..tile.len() * width {
                         let bit = |bits: &[u64]| bits[pixel / 64] >> (pixel % 64) & 1 != 0;
                         let row = top + pixel / width;
@@ -2643,7 +2643,8 @@ mod tests {
                     }
                     top = tile.end;
                 }
-                for (found, [rising, falling]) in [&all, &strong_ones].into_iter().zip(&expected) {
+                let found = [&all, &strong_ones, &all_by_block, &strong_by_block];
+                for (found, [rising, falling]) in found.into_iter().zip(expected.iter().cycle()) {
                     let case = (width, first);
                     assert_eq!(&found.cells.rising, rising, "{case:?}");
                     assert_eq!(&found.cells.falling, falling, "{case:?}");
@@ -2839,6 +2840,108 @@ mod tests {
                 right: 72,
                 bottom: 56,
             })
+        );
+    }
+
+    /// Random pictures, against a search that judges each piece of a picture by itself.
+    #[test]
+    fn the_parts_of_a_frame_are_its_pieces_over_the_limit() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut pieces_found, mut pictures_with_none) = (0, 0);
+        for case in 0..1200 {
+            let [columns, rows] =
+                [1 + next() % 90, 1 + next() % 40].map(|cells| usize::try_from(cells).unwrap());
+            let (width, height) = (columns * 8 - usize::from(case % 3 == 0), rows * 8);
+            let window = [
+                None,
+                Some((width, height)),
+                Some((1 + width / 3, 1 + height / 2)),
+                Some((width / 8 + 8, height)),
+                Some((40, 7)),
+            ][case % 5];
+            let rule = MovingRule {
+                transition_limit: 6,
+                area: AreaLimit {
+                    region: Region::WholeFrame,
+                    numerator: 1,
+                    denominator: 4 + u32::try_from(case % 40).unwrap(),
+                    comparison: [Comparison::MoreThan, Comparison::OrMore][case / 5 % 2],
+                },
+                region_pixels: window.map_or(width * height, |window| window.0 * window.1) as u64,
+                window,
+                tier: None,
+            };
+            let finder = Finder {
+                rule,
+                width,
+                height,
+                side: 8,
+            };
+            // Blocks of cells, so that there are pieces of all sizes, and single cells between them.
+            let blocks: Vec<u64> = (0..400).map(|_| next() % 100).collect();
+            let (dense, side) = (next() % 90, 1 + usize::try_from(next() % 12).unwrap());
+            let mut picture = || -> Vec<u8> {
+                (0..columns * rows)
+                    .map(|cell| {
+                        let block = cell / columns / side * 31 + cell % columns / side;
+                        if blocks[block % 400] < dense && next() % 12 != 0 {
+                            (next() % 65) as u8
+                        } else {
+                            0
+                        }
+                    })
+                    .collect()
+            };
+            let (own, other) = (picture(), picture());
+            let other: Vec<u8> = other
+                .iter()
+                .map(|&pixels| if case % 2 == 0 { pixels / 4 } else { pixels })
+                .collect();
+            let (pixels, against) = (pixels_of(&own), pixels_of(&other));
+            let mut expected = Vec::new();
+            let together = against * 2 <= pixels;
+            if together && finder.can_break(pixels) {
+                let whole = Patch::around(&own, columns);
+                if let Some(area) = finder.area(&whole, pixels) {
+                    expected.push(Part::new(Direction::Falling, whole, area));
+                }
+            }
+            let mut cells = Cells::of(&own, columns);
+            while let Some(first) = cells.first_in(0..rows, &(0..columns)) {
+                let piece = cells.take(first);
+                let of_piece = piece.pixels(&own, columns);
+                let against: u64 = (piece.from[1]..piece.to[1])
+                    .flat_map(|row| {
+                        (piece.from[0]..piece.to[0]).map(move |column| row * columns + column)
+                    })
+                    .map(|cell| u64::from(other[cell]))
+                    .sum();
+                if !finder.can_break(of_piece)
+                    || against * 2 > of_piece
+                    || together && of_piece == pixels
+                {
+                    continue;
+                }
+                let patch = Patch::of(&piece, &own, columns);
+                if let Some(area) = finder.area(&patch, of_piece) {
+                    expected.push(Part::new(Direction::Falling, patch, area));
+                }
+            }
+            let mut found = Vec::new();
+            finder.find_one_way(Direction::Falling, &own, &other, &mut found);
+            assert_eq!(format!("{found:?}"), format!("{expected:?}"), "case {case}");
+            pieces_found += found.len();
+            pictures_with_none += usize::from(found.is_empty());
+        }
+        assert!(
+            pieces_found > 500 && pictures_with_none > 200,
+            "{pieces_found}, {pictures_with_none}"
         );
     }
 
