@@ -354,6 +354,19 @@ pub(crate) fn dec_u6(cnt: &mut [u64; 6], mask: u64) {
     }
 }
 
+/// The 64 bits of `words` from bit `first` on. Past the end they are 0.
+#[inline]
+pub(crate) fn bits_from(words: &[u64], first: usize) -> u64 {
+    let word = |at: usize| words.get(at).copied().unwrap_or(0);
+    let (at, shift) = (first / 64, first % 64);
+    let low = word(at) >> shift;
+    if shift == 0 {
+        low
+    } else {
+        low | word(at + 1) << (64 - shift)
+    }
+}
+
 /// Writes 6-bit constant `val` (`0..=63`) into bit-planes `v` on lanes where `mask == 1`.
 #[inline(always)]
 #[expect(

@@ -1,3 +1,4 @@
+use super::batch::{COLUMNS, PixelSums, WORDS};
 use super::*;
 use crate::flash::counting::{BandRecordPlan, Recorded, TwinBandBits, TwinDepScratch};
 use crate::flash::detection::Direction;
@@ -101,6 +102,7 @@ fn count_batch(
     let mut recorded: Vec<Vec<(usize, Recorded)>> = group.iter().map(|_| Vec::new()).collect();
     for (band, mut ring) in counter.band_rings_raw(bands).into_iter().enumerate() {
         ring.begin_batch_frames(first, last, window_from(first, window));
+        let mut by_frame = Started::of_maps(1);
         for (index, transitions) in group.iter().enumerate() {
             let pixels = transitions
                 .chunks(band_pixels)
@@ -110,13 +112,21 @@ fn count_batch(
             if let Some(of_band) = ring.record_packed_bits(&rise, &fall, plans[index]) {
                 recorded[index].push((band, of_band));
             }
-            let mut started = Started::of_maps(1);
             let number = first + u32::try_from(index).expect("a batch");
             ring.for_each_started(number, |block, pixels| {
-                started.add(&places, [0, band, block], pixels);
+                by_frame.add(&places, [0, band, block], pixels);
             });
-            map.add(&started, 0);
         }
+        // Bit slices still have the starts of all the frames.
+        let starts = RunStarts::of(&ring);
+        assert_eq!(starts.are_sliced(), ring.is_bitsliced());
+        if starts.are_sliced() {
+            let numbers: Vec<_> = (first..=last).collect();
+            let mut at_once = Started::of_maps(1);
+            at_once.add_batch(&places, [0, band], starts, &numbers);
+            assert_eq!(at_once, by_frame);
+        }
+        map.add(&by_frame, 0);
         ring.finish_batch_frames(last, window_from(last, window));
     }
     for (plan, recorded) in plans.into_iter().zip(recorded) {
@@ -228,6 +238,7 @@ fn count_twins(
 ) {
     let places = maps[0].places();
     let mut scratch = TwinDepScratch::default();
+    let mut by_frame = Vec::new();
     for (number, (of_parent, of_twin)) in (1..).zip(of_parent.iter().zip(of_twin)) {
         let ways = [Direction::Rising, Direction::Falling];
         let [rise, fall] = ways.map(|way| bits(of_parent, way));
@@ -271,6 +282,27 @@ fn count_twins(
             twin.for_each_started_of_twin(shared, number, |block, pixels| {
                 started.add(&places, [0, 0, start + block], pixels);
             });
+        }
+        let starts = RunStarts {
+            own: &*twin,
+            parent: Some((&*parent, detached[0].as_slice())),
+        };
+        if starts.are_sliced() {
+            by_frame.push(started.clone());
+            // The frames of a batch before this one, with the blocks that left the parent by now.
+            for frames in [1, 2, 20] {
+                let frames = frames.min(by_frame.len());
+                let numbers: Vec<_> = (1..=number).rev().take(frames).collect();
+                let mut at_once = Started::of_maps(1);
+                at_once.add_batch(&places, [0, 0], starts, &numbers);
+                let mut one_by_one = Started::default();
+                for started in by_frame.iter().rev().take(frames) {
+                    one_by_one.join(places.grid, started);
+                }
+                let mut joined = Started::default();
+                joined.join(places.grid, &at_once);
+                assert_eq!(joined, one_by_one, "{frames} frames to {number}");
+            }
         }
         parent.finish_batch_frames(number, from);
         twin.finish_batch_frames(number, from);
@@ -421,5 +453,81 @@ fn the_table_of_places_finds_the_cell_of_every_pixel() {
             map.add(&started, 1);
         }
         assert_eq!(map.counts(), expected, "{width} by {height}");
+    }
+}
+
+#[test]
+fn the_sums_of_the_pixels_count_every_word_that_was_added() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut sums = PixelSums::new();
+    for (round, &rows) in [0, 1, WORDS - 1, WORDS, WORDS + 1, 320, 1024]
+        .iter()
+        .enumerate()
+    {
+        for columns in [1, 3, 4, 30, 63, COLUMNS] {
+            for kind in 0..3 {
+                sums.clear(columns);
+                let mut expected = vec![[0_u32; 64]; columns];
+                for _ in 0..rows {
+                    // Words of the blocks without a mark hold what an older frame left there.
+                    let words: Vec<u64> = (0..columns)
+                        .map(|_| match kind {
+                            0 => !0,
+                            1 => random(),
+                            _ => random() & random() & random(),
+                        })
+                        .collect();
+                    let marks = if kind == 0 { !0 } else { random() };
+                    let marks = marks & !0 >> (64 - columns);
+                    sums.add(&words, marks);
+                    for (column, (word, counts)) in words.iter().zip(&mut expected).enumerate() {
+                        for (bit, count) in counts.iter_mut().enumerate() {
+                            *count += u32::from(marks >> column & word >> bit & 1 != 0);
+                        }
+                    }
+                }
+                sums.add_rows();
+                for (column, counts) in expected.iter().enumerate() {
+                    let of = random();
+                    let marked = (0..64).filter(|bit| of >> bit & 1 != 0);
+                    let total: u32 = marked.map(|bit| counts[bit]).sum();
+                    assert_eq!(sums.total(column, of), total, "{round}, {columns}, {kind}");
+                }
+            }
+        }
+    }
+}
+
+/// The processor decides which form runs, so the plain one is compared on its own.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn both_forms_add_the_same_words() {
+    use super::batch::{DIGITS, add_waiting, add_waiting_avx2};
+    let Some(avx2) = crate::simd::avx2() else {
+        return;
+    };
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for columns in [1, 5, 30, COLUMNS] {
+        let mut plain = [[0; COLUMNS]; DIGITS];
+        let mut wide = plain;
+        for round in 0..128 {
+            let words = [[(); COLUMNS]; WORDS];
+            let words = words.map(|row| row.map(|()| if round % 3 == 0 { !0 } else { random() }));
+            add_waiting(&mut plain, &words, columns);
+            add_waiting_avx2(avx2, &mut wide, &words, columns);
+            assert_eq!(plain, wide, "{columns} columns, round {round}");
+        }
     }
 }

@@ -12,6 +12,10 @@ use super::clock::FrameNumber;
 use super::counting::Counter;
 use crate::bands::{BAND_ROWS, Bands};
 
+mod batch;
+
+pub(crate) use batch::RunStarts;
+
 /// The most cells along the longer side of a frame.
 const MOST_CELLS: usize = 32;
 
@@ -136,16 +140,24 @@ impl Started {
         &self.counts[map * self.cells..][..self.cells]
     }
 
-    /// Adds the runs of map `map` that start at `pixels` of block `block` of band `band`.
-    /// The band is the same at each call.
-    pub(crate) fn add(&mut self, places: &Places, [map, band, block]: [usize; 3], pixels: u64) {
-        let first = band * BAND_ROWS;
+    /// Makes the counts of band `band` where there are none yet, and gives their first cell.
+    #[inline]
+    fn make_room(&mut self, places: &Places, band: usize) -> usize {
         if self.counts.is_empty() {
+            let first = band * BAND_ROWS;
             let last = (first + BAND_ROWS).min(places.grid.height) - 1;
             self.first_cell = places.first_cells[first];
             self.cells = places.first_cells[last] + places.grid.columns - self.first_cell;
             self.counts = vec![0; self.maps * self.cells];
         }
+        self.first_cell
+    }
+
+    /// Adds the runs of map `map` that start at `pixels` of block `block` of band `band`.
+    /// The band is the same at each call.
+    pub(crate) fn add(&mut self, places: &Places, [map, band, block]: [usize; 3], pixels: u64) {
+        let first = band * BAND_ROWS;
+        self.make_room(places, band);
         let counts = &mut self.counts[map * self.cells..][..self.cells];
         let [row, from, to] = places.blocks[block];
         for piece in &places.pieces[from..to] {

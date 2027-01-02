@@ -222,7 +222,7 @@ use crate::flash::detection::{
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::extended::BoundsNeeded;
-use crate::flash::map::{Grid, Started, Tally};
+use crate::flash::map::{Grid, RunStarts, Started, Tally};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -552,6 +552,20 @@ struct All6BandJob<'a> {
     tiers: Vec<All6TierBand<'a>>,
     tier_red: &'a mut RedBand,
     packed_pool: &'a mut Vec<Vec<u64>>,
+}
+
+impl<'a> All6BandJob<'a> {
+    /// Where the count at `bpos` has the runs it started. `parents` has the place of the parent of
+    /// each twin.
+    fn run_starts(&self, bpos: usize, parents: &[Option<usize>]) -> RunStarts<'_, 'a> {
+        RunStarts {
+            own: &self.counts[bpos],
+            parent: parents[bpos].map(|parent| {
+                let detached = self.twin_detached[bpos].as_deref();
+                (&self.counts[parent], detached.expect("twin detached"))
+            }),
+        }
+    }
 }
 
 #[inline]
@@ -2184,6 +2198,8 @@ fn run_all6_p1_parts(
     // Borrow immutable references for the parallel band-persistent Phase 1 kernel.
     let plan_ref = &plan;
     let mapped_counts_ref = &mapped_counts;
+    let batch_numbers: Vec<FrameNumber> = plan.frames.iter().map(|fp| fp.number).collect();
+    let batch_numbers_ref = &batch_numbers;
     let box_cols = boxes_val.columns();
     let pre_older_code_ref = planes_of(&pre_older_code);
     let pre_prev_code_ref = planes_of(&pre_prev_code);
@@ -2456,6 +2472,12 @@ fn run_all6_p1_parts(
                             bs_band.begin_batch_frames(first_batch_wf, last_batch_num);
                         }
                     }
+
+                    // Bit slices still have the starts of every frame after the last one, so the maps
+                    // take them in one go.
+                    let maps_wait = mapped_counts_ref
+                        .iter()
+                        .all(|&(bpos, _)| job.run_starts(bpos, &plan_ref.twin_parent_pos).are_sliced());
 
                     for tile_idx in 0..num_tiles {
                         let row_off = tile_idx * tile_rows;
@@ -5036,8 +5058,10 @@ fn run_all6_p1_parts(
                                 }
                             }
 
-                            // Where the `AdmitAll` counts start a run, for the maps.
-                            for (map, &(bpos, ref places)) in mapped_counts_ref.iter().enumerate() {
+                            // Where the `AdmitAll` counts start a run, for the maps that don't wait
+                            // for the end of the batch.
+                            let maps = mapped_counts_ref.iter().enumerate();
+                            for (map, &(bpos, ref places)) in maps.filter(|_| !maps_wait) {
                                 let any = match batch_count_dets_ref[bpos] {
                                     Detection::Luminance(di) => det_any[di],
                                     Detection::Red(ri) => red_detected[ri].any,
@@ -5684,6 +5708,16 @@ fn run_all6_p1_parts(
 
                     for ring in &mut job.counts {
                         ring.finish_batch_frames(last_batch_num, last_batch_wf);
+                    }
+
+                    // A batch has no frame that isn't reported, as no time range is set, so the map
+                    // may take the runs of all its frames with the last one.
+                    if maps_wait && let Some(last) = frames_out.last_mut() {
+                        let started = &mut last.get_mut().expect("unpoisoned").started;
+                        for (map, &(bpos, ref places)) in mapped_counts_ref.iter().enumerate() {
+                            let starts = job.run_starts(bpos, &plan_ref.twin_parent_pos);
+                            started.add_batch(places, [map, band], starts, batch_numbers_ref);
+                        }
                     }
 
                     // If any tile detached a single-channel red stand-in during the batch, copy
@@ -8240,6 +8274,12 @@ fn run_wcag_stage_p1b(
         .collect();
     let reports_ref = &reports_f;
     let map_places = w_st.tally.as_ref().map(Tally::places);
+    // Bit slices still have the starts of every frame after the last one.
+    let reported = plan_frames
+        .iter()
+        .zip(&reports_f)
+        .filter(|&(_, &reports)| reports);
+    let reported_ref: &Vec<FrameNumber> = &reported.map(|(fp, _)| fp.number).collect();
 
     let is_bs = w_st.counter.is_bitsliced();
     // Only enable fused 7-level `tile_hist` maintenance on luminance WCAG (`!is_red`); >95% of
@@ -8303,81 +8343,81 @@ fn run_wcag_stage_p1b(
                         if use_fused_tile_hist {
                             ring.clear_bs_tile_hist_dirty();
                         }
-                        let (dropped, adm_a, adm_g, filt_b, rec) = if any_ref[f]
-                            && packed_ref[f].get(band).is_some_and(Option::is_some)
-                        {
-                            let (d, aa, ag) = filter.filter_band_packed_bits_into(
-                                band,
-                                &packed_ref[f],
-                                &gradual_ref[f],
-                                both_ref[f],
-                                frame_size,
-                                scratch,
-                            );
-                            let rec = if aa {
-                                let (sr, sf) = if d {
-                                    (scratch.0.as_slice(), scratch.1.as_slice())
+                        let (dropped, adm_a, adm_g, filt_b, rec) =
+                            if any_ref[f] && packed_ref[f].get(band).is_some_and(Option::is_some) {
+                                let (d, aa, ag) = filter.filter_band_packed_bits_into(
+                                    band,
+                                    &packed_ref[f],
+                                    &gradual_ref[f],
+                                    both_ref[f],
+                                    frame_size,
+                                    scratch,
+                                );
+                                let rec = if aa {
+                                    let (sr, sf) = if d {
+                                        (scratch.0.as_slice(), scratch.1.as_slice())
+                                    } else {
+                                        let (r, fl) =
+                                            packed_ref[f][band].as_ref().expect("checked Some");
+                                        (r.as_slice(), fl.as_slice())
+                                    };
+                                    let rec = ring.record_packed_bits(sr, sf, rec_plans_ref[f]);
+                                    if let Some(places) =
+                                        map_places.as_ref().filter(|_| !is_bs && reports_ref[f])
+                                    {
+                                        ring.for_each_started(
+                                            plan_frames[f].number,
+                                            |block, pixels| {
+                                                started.add(places, [0, band, block], pixels);
+                                            },
+                                        );
+                                    }
+                                    rec
+                                } else if is_bs {
+                                    if has_hist && band_ge[0] == 0 {
+                                        ring.advance_empty_frame_bs(rec_plans_ref[f]);
+                                        None
+                                    } else {
+                                        ring.expire_band_packed(rec_plans_ref[f])
+                                    }
                                 } else {
-                                    let (r, fl) =
-                                        packed_ref[f][band].as_ref().expect("checked Some");
-                                    (r.as_slice(), fl.as_slice())
+                                    None
                                 };
-                                let rec = ring.record_packed_bits(sr, sf, rec_plans_ref[f]);
-                                if let Some(places) = map_places.as_ref().filter(|_| reports_ref[f])
+                                if is_bs
+                                    && let Some(ref r) = rec
+                                    && let Some(delta) = r.bs_delta
                                 {
-                                    ring.for_each_started(
-                                        plan_frames[f].number,
-                                        |block, pixels| {
-                                            started.add(places, [0, band, block], pixels);
-                                        },
-                                    );
+                                    for (dst, &dl) in band_ge.iter_mut().zip(&delta[..7]) {
+                                        *dst += dl;
+                                    }
                                 }
-                                rec
-                            } else if is_bs {
-                                if has_hist && band_ge[0] == 0 {
-                                    ring.advance_empty_frame_bs(rec_plans_ref[f]);
-                                    None
+                                let fb = if d && !is_red && (!is_bs || band_ge[6] > 0) {
+                                    Some((scratch.0.clone(), scratch.1.clone()))
                                 } else {
-                                    ring.expire_band_packed(rec_plans_ref[f])
-                                }
-                            } else {
-                                None
-                            };
-                            if is_bs
-                                && let Some(ref r) = rec
-                                && let Some(delta) = r.bs_delta
-                            {
-                                for (dst, &dl) in band_ge.iter_mut().zip(&delta[..7]) {
-                                    *dst += dl;
-                                }
-                            }
-                            let fb = if d && !is_red && (!is_bs || band_ge[6] > 0) {
-                                Some((scratch.0.clone(), scratch.1.clone()))
-                            } else {
-                                None
-                            };
-                            (d, aa, ag, fb, rec)
-                        } else {
-                            let rec = if is_bs {
-                                if has_hist && band_ge[0] == 0 {
-                                    ring.advance_empty_frame_bs(rec_plans_ref[f]);
                                     None
-                                } else {
-                                    ring.expire_band_packed(rec_plans_ref[f])
-                                }
+                                };
+                                (d, aa, ag, fb, rec)
                             } else {
-                                None
-                            };
-                            if is_bs
-                                && let Some(ref r) = rec
-                                && let Some(delta) = r.bs_delta
-                            {
-                                for (dst, &dl) in band_ge.iter_mut().zip(&delta[..7]) {
-                                    *dst += dl;
+                                let rec = if is_bs {
+                                    if has_hist && band_ge[0] == 0 {
+                                        ring.advance_empty_frame_bs(rec_plans_ref[f]);
+                                        None
+                                    } else {
+                                        ring.expire_band_packed(rec_plans_ref[f])
+                                    }
+                                } else {
+                                    None
+                                };
+                                if is_bs
+                                    && let Some(ref r) = rec
+                                    && let Some(delta) = r.bs_delta
+                                {
+                                    for (dst, &dl) in band_ge.iter_mut().zip(&delta[..7]) {
+                                        *dst += dl;
+                                    }
                                 }
-                            }
-                            (false, false, false, None, rec)
-                        };
+                                (false, false, false, None, rec)
+                            };
                         if let Some(ref mut ft) = ft {
                             dirty_since_snap |= ring.bs_tile_hist_dirty();
                             let bs = ring.bs_ref().expect("bitsliced");
@@ -8414,6 +8454,9 @@ fn run_wcag_stage_p1b(
                             }
                         }
                         per_f.push((dropped, adm_a, adm_g, filt_b, rec));
+                    }
+                    if is_bs && let Some(places) = &map_places {
+                        started.add_batch(places, [0, band], RunStarts::of(&ring), reported_ref);
                     }
                     ring.finish_batch_frames(last_num, last_wf);
                     (band, per_f, ft, started)
@@ -9409,6 +9452,10 @@ fn run_trace_stage_p1b(
         let first_wf = t_plans[0].window_from;
         let last_wf = t_plans[t_plans.len() - 1].window_from;
         let num_bands = height.div_ceil(BAND_ROWS);
+        // Bit slices still have the starts of every frame after the last one.
+        let reported = decided_list.iter().map(|(_, dec)| dec);
+        let reported = reported.filter(|dec| gate_val.reports(dec.payload.at));
+        let reported_ref: &Vec<FrameNumber> = &reported.map(|dec| dec.number).collect();
         let init_hist0: Vec<u32> = if trace_is_bs && counter.hist_total_at(0).is_some() {
             (0..num_bands)
                 .map(|b| counter.band_hist_total_at(b, 0))
@@ -9452,7 +9499,7 @@ fn run_trace_stage_p1b(
                             ring.record_packed_bits(sr.as_slice(), sf.as_slice(), plans_ref[d]);
                         if let Some(places) = map_places
                             .as_ref()
-                            .filter(|_| gate_val.reports(dec.payload.at))
+                            .filter(|_| !trace_is_bs && gate_val.reports(dec.payload.at))
                         {
                             ring.for_each_started(dec.number, |block, pixels| {
                                 started.add(places, [0, band, block], pixels);
@@ -9476,6 +9523,9 @@ fn run_trace_stage_p1b(
                         *ge0 += delta[0];
                     }
                     per_d.push(rec);
+                }
+                if trace_is_bs && let Some(places) = &map_places {
+                    started.add_batch(places, [0, band], RunStarts::of(&ring), reported_ref);
                 }
                 ring.finish_batch_frames(last_num, last_wf);
                 (band, per_d, started)

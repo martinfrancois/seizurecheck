@@ -43,6 +43,39 @@ impl BitSlicedBand {
 }
 
 impl BandRing<'_> {
+    /// The blocks that this band, or this tile of a band, has in bit slices.
+    pub(crate) fn block_count(&self) -> usize {
+        self.bs_blk1 - self.bs_blk0
+    }
+
+    /// How many blocks a tile of the bit slices has. Neighbouring blocks have neighbouring words
+    /// in the ring up to the end of their tile.
+    pub(crate) fn blocks_of_a_tile(&self) -> usize {
+        self.bs
+            .as_deref()
+            .map_or(usize::MAX, |band| band.tile_blocks)
+    }
+
+    /// The pixels that start a run at `frame`, one of the last 64 frames, in each of the up to 64
+    /// `blocks` from `first` on, which lie in one tile. A word counts only where the bit of its
+    /// block is set in the second value. Nothing where no run starts, or without bit slices.
+    pub(crate) fn started_words(
+        &self,
+        frame: FrameNumber,
+        first: usize,
+        blocks: usize,
+    ) -> Option<(&[u64], u64)> {
+        let band = self.bs.as_deref()?;
+        let slot = frame as usize & BS_RING_MASK;
+        if band.slot_frame[slot] != frame {
+            return None;
+        }
+        let (tile, of_tile) = band.tile_pos(self.bs_blk0 + first);
+        let marks = band.tile_local_bitmap_u64(tile, slot, of_tile, blocks);
+        let words = (tile * BS_RING_W + slot) * band.tile_blocks + of_tile;
+        (marks != 0).then(|| (&band.start_ring[words..][..blocks], marks))
+    }
+
     /// Whether a run starts anywhere in this band at frame `now`, the frame recorded last.
     pub(crate) fn has_started(&self, now: FrameNumber) -> bool {
         self.bs.as_deref().map_or_else(
