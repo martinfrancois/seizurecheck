@@ -5,6 +5,9 @@
 //! first member and any of its members. What "before" means is decided in
 //! `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
+
 use super::clock::FrameNumber;
 use super::counting::{Counter, FlashArea, HeadSlot, RunReadings};
 use super::counting_bs::{
@@ -114,6 +117,7 @@ fn largest_u6(planes: &[u64; 6], mut mask: u64) -> u32 {
 /// Rare historical strong-run block overwrite log entry (pushed only when `need_undo` is true
 /// and a write overwrites an existing strong run or a weak continuation writes `run <= target`).
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 struct StrengthBlockUndo {
     write_frame: FrameNumber,
     old_epoch: FrameNumber,
@@ -128,6 +132,7 @@ const NO_ENTRY: u32 = u32::MAX;
 /// What the blocks of a band held before the writes of the active batch. The entries of one block
 /// are chained in the order of their frames, so that a look back reads no other block's.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct StrengthUndo {
     entries: Vec<StrengthBlockUndo>,
     /// The places of each block's first and last entry, or [`NO_ENTRY`].
@@ -205,6 +210,7 @@ impl StrengthUndo {
 
 /// Per-band bit-sliced NHK tier strength state (128 bytes for each block, about 60 KiB at 1080p).
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct BitSlicedStrengthBand {
     pub(crate) blocks: Vec<BitSlicedStrengthBlock>,
     /// Band-uniform epoch for `blocks[*].off` (`0` = uninitialized).
@@ -456,6 +462,18 @@ fn abs_diff_ge_mask_i32_dense(lhs: &[u32; 64], rhs: &[u32; 64], thresh_u32: u32,
         out |= u64::from(packed & q_mask) << base;
     }
     out
+}
+
+/// The least difference of two luminances that breaks a `limit` in cd/m2 alone.
+fn least_strong_change(limit: StrengthLimit) -> u32 {
+    let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+    let change = u32::try_from(u64::from(limit.change_cd_m2) * units)
+        .expect("simple SDR tier threshold fits u32");
+    if matches!(limit.comparison, crate::rule_set::Comparison::MoreThan) {
+        change.saturating_add(1)
+    } else {
+        change
+    }
 }
 
 /// Zero-`POPCNT` sparse/quarter `abs_diff(lhs, rhs) >= thresh_u32` mask over a 64-pixel block.
@@ -819,6 +837,80 @@ impl RunStrengths {
         (self.limit, slices)
     }
 
+    /// Takes the runs of a tile of 64-pixel blocks into the strengths of its band: with AVX2 where the processor
+    /// has it, and block by block otherwise.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the tile's words and luminances with the two counters they come from"
+    )]
+    pub(crate) fn record_tile_bs_simple<const HAS_UNDO: bool, const SAME_ORIGIN_RUN: bool>(
+        limit: StrengthLimit,
+        bs_band: &mut BitSlicedStrengthBand,
+        before_slice: &mut [u32],
+        t_blk0: usize,
+        rise: &[u64],
+        fall: &[u64],
+        nz_blocks: Option<u64>,
+        new_start_words: &[u64],
+        paused_new_words: &[u64],
+        strong_bits: Option<&[u64]>,
+        origins: &[u32],
+        luminance: &[u32],
+        now: FrameNumber,
+        new_wf: FrameNumber,
+        bs_counter: &BitSlicedBand,
+        parent_counter: Option<(&BitSlicedBand, &[u64])>,
+    ) {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = crate::simd::avx2() {
+            let now_planes = bs_band.ensure_band_epoch(now, new_wf);
+            let words = avx2::TileWords {
+                first_block: t_blk0,
+                rise,
+                fall,
+                with_any: nz_blocks,
+                new_starts: new_start_words,
+                paused_starts: paused_new_words,
+                strong: strong_bits,
+            };
+            let luminances = avx2::TileLuminances {
+                before: before_slice,
+                origins,
+                now: luminance,
+                least: least_strong_change(limit),
+            };
+            avx2::record_tile::<HAS_UNDO, SAME_ORIGIN_RUN>(
+                avx2,
+                bs_band,
+                words,
+                luminances,
+                (now, now_planes),
+                bs_counter,
+                parent_counter,
+            );
+            return;
+        }
+        Self::record_tile_by_block::<HAS_UNDO, SAME_ORIGIN_RUN>(
+            limit,
+            bs_band,
+            before_slice,
+            t_blk0,
+            rise,
+            fall,
+            nz_blocks,
+            new_start_words,
+            paused_new_words,
+            strong_bits,
+            origins,
+            luminance,
+            now,
+            new_wf,
+            bs_counter,
+            parent_counter,
+        );
+    }
+
+    /// [`Self::record_tile_bs_simple`] for every processor: a
     /// 12-op branchless bit-sliced NHK tier update operating on 64-byte `BitSlicedStrengthBlock`s
     /// (zero scalar `while strong_new != 0` loops, 4x smaller L2 footprint, pure signed-`i32` SSE2
     /// quarter `abs_diff` check, bit-parallel `for_each_current_run_mask` for multi-pixel
@@ -830,7 +922,7 @@ impl RunStrengths {
         clippy::similar_names,
         reason = "const-specialized HAS_UNDO 64-pixel bit-sliced NHK tier kernel"
     )]
-    pub(crate) fn record_tile_bs_simple<const HAS_UNDO: bool, const SAME_ORIGIN_RUN: bool>(
+    fn record_tile_by_block<const HAS_UNDO: bool, const SAME_ORIGIN_RUN: bool>(
         limit: StrengthLimit,
         bs_band: &mut BitSlicedStrengthBand,
         before_slice: &mut [u32],
@@ -852,14 +944,7 @@ impl RunStrengths {
         let now_cm = bs_band.ensure_band_epoch(now, new_wf);
         let ep = bs_band.band_epoch;
         let weak_starts = &mut bs_band.weak_starts[t_blk0..t_blk0 + n_blocks];
-        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
-        let change_u32 = u32::try_from(u64::from(limit.change_cd_m2) * units)
-            .expect("simple SDR tier threshold fits u32");
-        let thresh_u32 = if matches!(limit.comparison, crate::rule_set::Comparison::MoreThan) {
-            change_u32.saturating_add(1)
-        } else {
-            change_u32
-        };
+        let thresh_u32 = least_strong_change(limit);
         let s_blocks = &mut bs_band.blocks[t_blk0..t_blk0 + n_blocks];
         let run_strong_nz = &mut bs_band.run_strong_nz;
         let mut newest_strong = bs_band.band_newest_strong;
@@ -2924,6 +3009,153 @@ mod tests {
                     "historical swo mismatch at target_f={target_f} blk={blk}"
                 );
             }
+        }
+    }
+
+    /// Random runs over 260 frames, in tiles of one and two rows of a band, once with and once without what each
+    /// batch keeps for a look back. Every word of the band must come out the same.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop over the ways to take a tile, with the pictures they need"
+    )]
+    fn a_tile_taken_with_vectors_leaves_the_band_that_its_blocks_leave_one_by_one() {
+        fn compare<const HAS_UNDO: bool, const SAME_ORIGIN_RUN: bool>(
+            measured: bool,
+            blocks_a_row: usize,
+        ) {
+            let mut seed = 0x2545_F491_4F6C_DD1D_u64 ^ blocks_a_row as u64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let limit = StrengthLimit {
+                change_cd_m2: 20,
+                comparison: Comparison::MoreThan,
+                bright_state_share: None,
+            };
+            let least = least_strong_change(limit);
+            let blocks = 4 * blocks_a_row;
+            let pixels = 64 * blocks;
+            let mut counter = BitSlicedBand::new(pixels);
+            let new = || (BitSlicedStrengthBand::new(blocks), vec![0_u32; pixels]);
+            let (mut chosen, mut by_block) = (new(), new());
+            let (mut grown, mut undone) = (0, 0);
+            for now in 1..=260_u32 {
+                let window_from = now.saturating_sub(24).max(1);
+                if now % 8 == 1 {
+                    counter.begin_batch_frames(now, now + 7, window_from);
+                    for band in [&mut chosen.0, &mut by_block.0] {
+                        band.begin_batch_frames(window_from, now + 7);
+                    }
+                }
+                if now == 130 {
+                    // The starts of the runs so far are not known, as after a tier had its other layout.
+                    for band in [&mut chosen.0, &mut by_block.0] {
+                        band.weak_starts.fill(WeakStarts::default());
+                    }
+                }
+                for rows in [0..1, 1..3, 3..4] {
+                    let first = rows.start * blocks_a_row;
+                    let count = rows.len() * blocks_a_row;
+                    let mut words = [(); 5].map(|()| vec![0_u64; count]);
+                    let mut origins = vec![0; 64 * count];
+                    let mut light = vec![0; 64 * count];
+                    for (origin, light) in origins.iter_mut().zip(&mut light) {
+                        // As many differences under the limit as over it, and some at it.
+                        let random = next();
+                        let low = u32::try_from(random >> 8 & 0xffff_ffff).unwrap();
+                        *origin = u32::try_from(random >> 40).unwrap();
+                        *light = match random % 7 {
+                            0 => *origin + least,
+                            1 => *origin + least - 1,
+                            2 => origin.saturating_sub(least),
+                            3 => 1 << 30,
+                            _ => *origin + low % (2 * least),
+                        };
+                    }
+                    for block in 0..count {
+                        let sparse = (0..next() % 7).fold(u64::MAX, |bits, _| bits & next());
+                        let way = next() | if next() % 3 == 0 { u64::MAX } else { 0 };
+                        let (rise, fall) = if next() % 3 == 0 {
+                            (0, 0)
+                        } else {
+                            (sparse & way, sparse & !way)
+                        };
+                        let from = now.saturating_sub(25).max(1);
+                        let (new_starts, paused_starts, _) = counter.record_block::<11>(
+                            first + block,
+                            rise,
+                            fall,
+                            now,
+                            from,
+                            window_from,
+                            &mut [0; 11],
+                        );
+                        let strong = (rise | fall) & next() & next();
+                        for (words, word) in
+                            words
+                                .iter_mut()
+                                .zip([rise, fall, new_starts, paused_starts, strong])
+                        {
+                            words[block] = word;
+                        }
+                    }
+                    let [rise, fall, new_starts, paused_starts, strong] = &words;
+                    let with_any = (count <= 64 && now % 2 == 0).then(|| {
+                        (0..count)
+                            .filter(|&block| rise[block] | fall[block] != 0)
+                            .fold(0, |blocks, block| blocks | 1 << block)
+                    });
+                    for (at, (band, before)) in [&mut chosen, &mut by_block].into_iter().enumerate()
+                    {
+                        let take = [
+                            RunStrengths::record_tile_bs_simple::<HAS_UNDO, SAME_ORIGIN_RUN>,
+                            RunStrengths::record_tile_by_block::<HAS_UNDO, SAME_ORIGIN_RUN>,
+                        ][at];
+                        let before = if SAME_ORIGIN_RUN {
+                            &mut [][..]
+                        } else {
+                            &mut before[64 * first..][..64 * count]
+                        };
+                        take(
+                            limit,
+                            band,
+                            before,
+                            first,
+                            rise,
+                            fall,
+                            with_any,
+                            new_starts,
+                            paused_starts,
+                            measured.then_some(strong),
+                            &origins,
+                            &light,
+                            now,
+                            window_from,
+                            &counter,
+                            None,
+                        );
+                    }
+                }
+                let case = (HAS_UNDO, SAME_ORIGIN_RUN, measured, blocks_a_row, now);
+                assert!(chosen == by_block, "{case:?}");
+                undone += chosen.0.undo.entries.len();
+                grown += usize::from(chosen.0.blocks.iter().any(|block| block.run_strong != 0));
+            }
+            assert!(grown > 200, "{grown}");
+            assert_eq!(undone > 200, HAS_UNDO, "{undone}");
+        }
+
+        for blocks_a_row in [1, 5, 30, 33] {
+            for measured in [false, true] {
+                compare::<false, false>(measured, blocks_a_row);
+                compare::<true, false>(measured, blocks_a_row);
+            }
+            compare::<false, true>(true, blocks_a_row);
+            compare::<true, true>(true, blocks_a_row);
         }
     }
 
