@@ -7,6 +7,8 @@
 // A converted code value picks the lookup table entry that decides a verdict.
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 mod constant_luminance;
 
 use crate::colour::{
@@ -98,6 +100,13 @@ const BT2020_FULL: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &FULL)
 /// Precomputed chroma offsets for 8-bit weighted Y'CbCr conversion, exact against
 /// [`Converter::chroma_offsets`] for every 8-bit `(cb, cr)` pair.
 struct Table8 {
+    /// What the entries are built from. The form for AVX2 multiplies by these instead of reading
+    /// the entries.
+    #[cfg_attr(
+        not(target_arch = "x86_64"),
+        expect(dead_code, reason = "read by the form for AVX2 only")
+    )]
+    coefficients: Coefficients,
     cr_to_red: [i16; 256],
     blue_to_green: [i64; 256],
     red_to_green: [i64; 256],
@@ -126,6 +135,7 @@ impl Table8 {
             i += 1;
         }
         Self {
+            coefficients,
             cr_to_red,
             blue_to_green,
             red_to_green,
@@ -1568,7 +1578,8 @@ fn rgb_soa_and_masks_band_8_ycbcr_diff_inner<const HAS_SC: bool>(
 /// to 16-wide baseline SSE2.
 #[expect(
     clippy::too_many_arguments,
-    reason = "fused 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask classification kernel"
+    clippy::too_many_lines,
+    reason = "fused 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask classification kernel, in two forms"
 )]
 pub(crate) fn rgb_soa_and_masks_band_8_ycbcr_diff(
     frame: &Frame,
@@ -1631,6 +1642,31 @@ pub(crate) fn rgb_soa_and_masks_band_8_ycbcr_diff(
         return None;
     }
     let (chroma_width, _) = subsampling.chroma_size(width, height);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(avx2) = crate::simd::avx2() {
+        let digits = avx2::Digits::new(&table.coefficients);
+        let band = avx2::Band {
+            width,
+            rows,
+            first_row,
+            chroma_width,
+            now: [y, cb, cr],
+            before: [py, pcb, pcr],
+            colours_before: [prev_r, prev_g, prev_b],
+        };
+        let colours = [now_r, now_g, now_b];
+        let masks = [
+            changed_masks,
+            light_changed_masks,
+            sc_single_masks,
+            sc_multi_masks,
+            sc_toward_masks,
+        ];
+        return Some(match sc_clamp_low {
+            Some(low) => avx2::band::<true>(avx2, &digits, &band, low, colours, masks),
+            None => avx2::band::<false>(avx2, &digits, &band, 0, colours, masks),
+        });
+    }
     Some(if let Some(low) = sc_clamp_low {
         rgb_soa_and_masks_band_8_ycbcr_diff_inner::<true>(
             table,
