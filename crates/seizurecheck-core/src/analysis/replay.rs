@@ -2821,11 +2821,23 @@ fn replay_into_parts(
     Some(())
 }
 
-/// The frames a replay worker measures in one batch. A worker never holds more than two batches, so
-/// this bounds the memory of the replay. Why 2:
-/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`, and why two batches:
-/// `docs/adr/0713-a-replay-worker-reads-on-while-it-measures.md`.
+/// The frames a replay worker measures in one batch. With [`batches_at_once`] this bounds the memory
+/// of the replay. Why 2:
+/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`.
 const REPLAY_BATCH_FRAMES: usize = 2;
+
+/// The batches that each of `active` replay workers may hold on a pool of `threads` threads: the one its
+/// detectors take over, and those that are measured ahead of it. Three workers hold two each. The
+/// workers that are left share out the batches of those that have ended, as far as their threads can
+/// measure them, so the replay never holds more than with three workers. Why two for three workers:
+/// `docs/adr/0713-a-replay-worker-reads-on-while-it-measures.md`.
+fn batches_at_once(active: usize, threads: usize, models: usize) -> usize {
+    const ALL_WORKERS: usize = 6;
+    let measured_at_once = threads / (REPLAY_BATCH_FRAMES * models.max(1));
+    (ALL_WORKERS / active.max(1))
+        .min(measured_at_once + 1)
+        .max(2)
+}
 
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from
 /// `pictures` starting at `start_n` (inclusive) through at most `max_end_n` (inclusive).
@@ -6090,6 +6102,7 @@ impl Analyzer {
         }
         let potential_plans = stretches.len() + total_candidate_gaps;
         let worker_count = replay_worker_count(workers, potential_plans, total_threads);
+        let two_models = self.batches_two_models();
         let per_worker_threads = (total_threads / worker_count.max(1)).max(1);
         let half_threads = (total_threads / 2).max(1);
         let half_slots =
@@ -7120,7 +7133,7 @@ impl Analyzer {
                 let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
-                let mut ahead: Option<BatchAhead> = None;
+                let mut ahead: VecDeque<BatchAhead> = VecDeque::new();
                 let mut pending_pretrial: Vec<(u32, Option<Arc<Frame>>, u16)> = Vec::new();
                 let mut still_tracker = capture.map(|cap| {
                     ReplayStillTracker::new(&pattern_rule_specs, gate, timeline, frame_px, cap)
@@ -7672,7 +7685,7 @@ impl Analyzer {
                 };
 
                 let flush_pending = |pending_batch: &mut Vec<(u32, Frame, u16)>,
-                                     ahead: &mut Option<BatchAhead>,
+                                     ahead: &mut VecDeque<BatchAhead>,
                                      start: &StartBatch<'_>,
                                      is_last_batch: bool,
                                      fresh: &mut Analyzer,
@@ -7690,13 +7703,15 @@ impl Analyzer {
                         active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
+                    let models = if two_models { 2 } else { 1 };
+                    let at_once = batches_at_once(active, step_bands.thread_count(), models);
                     let batch_has_deadline = first_entry_due.is_some_and(|(req, dl)| {
                         pending_batch
                             .iter()
                             .any(|&(num, _, _)| num + 1 == dl || num == req)
                     });
                     let take_over_all = is_last_batch || !can_pipeline || batch_has_deadline;
-                    if ahead.is_none() && pending_batch.len() == 1 && take_over_all {
+                    if ahead.is_empty() && pending_batch.len() == 1 && take_over_all {
                         let (num, frame, bits) = pending_batch.pop().expect("len == 1");
                         if !verify(u64::from(num - 1), &frame) {
                             *failed = true;
@@ -7792,7 +7807,7 @@ impl Analyzer {
                             })
                             .collect();
                         let frames = u64::try_from(entries.len()).unwrap_or(0);
-                        let before = ahead.as_ref().map_or(0, |batch| batch.frames);
+                        let before = ahead.iter().map(|batch| batch.frames).sum();
                         let Ok(prepared) = fresh.prepare_replay_batch(
                             entries,
                             before,
@@ -7813,18 +7828,18 @@ impl Analyzer {
                         if new.is_none() && !take_over_all {
                             return true;
                         }
-                        let Some(batch) = ahead.take() else {
-                            *ahead = new.take().map(begin);
-                            if ahead.is_none() {
-                                return true;
-                            }
+                        if new.is_some() && ahead.len() + 1 < at_once {
+                            ahead.extend(new.take().map(begin));
                             continue;
+                        }
+                        let Some(batch) = ahead.pop_front() else {
+                            return true;
                         };
                         // Usually it is measured by now, and the new one starts beside the detectors.
                         // Otherwise the new one starts at once, so that no thread waits.
                         let mut measured = batch.result.try_recv().ok();
                         if measured.is_none() {
-                            *ahead = new.take().map(begin);
+                            ahead.extend(new.take().map(begin));
                             measured = batch.result.recv().ok();
                         }
                         let Some(measured) = measured else {
@@ -7860,7 +7875,7 @@ impl Analyzer {
                             },
                             || new.take().map(begin),
                         );
-                        *ahead = ahead.take().or(beside);
+                        ahead.extend(beside);
                         if !go_on {
                             return false;
                         }
@@ -8154,7 +8169,7 @@ impl Analyzer {
                     if !failed
                         && !needs_retry
                         && !still_skip_retry
-                        && (!pending_batch.is_empty() || ahead.is_some())
+                        && (!pending_batch.is_empty() || !ahead.is_empty())
                     {
                         flush_pending(
                             &mut pending_batch,
@@ -8173,8 +8188,10 @@ impl Analyzer {
                     }
                 });
                 let final_spare_cap = batch_cap;
-                if let Some(Ok(unused)) = ahead.take().map(|batch| batch.result.recv()) {
-                    fresh.recycle_precomputed_replay_batch(unused, Some(final_spare_cap));
+                for batch in ahead.drain(..) {
+                    if let Ok(unused) = batch.result.recv() {
+                        fresh.recycle_precomputed_replay_batch(unused, Some(final_spare_cap));
+                    }
                 }
                 fresh.trim_replay_spares(final_spare_cap);
                 let scratches: Vec<_> = fresh
@@ -8219,7 +8236,6 @@ impl Analyzer {
         let split_mid_trials: Mutex<BTreeMap<(usize, usize), u32>> = Mutex::new(BTreeMap::new());
         let split_presence: Mutex<BTreeMap<u32, u16>> = Mutex::new(BTreeMap::new());
         let probed_presence: OnceLock<BTreeMap<u32, u16>> = OnceLock::new();
-        let two_models = self.batches_two_models();
         let priority_split: OnceLock<Option<(usize, usize)>> = OnceLock::new();
         let priority_worker_active = AtomicBool::new(false);
         let priority_plan: Mutex<Option<StretchPlan>> = Mutex::new(None);
@@ -8677,7 +8693,10 @@ fn merge_sorted_stretches(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)>
 
 #[cfg(test)]
 mod tests {
-    use super::{Checkpoint, Entry, Ledger, PhaseState, PreScanScratch, Restart, Stretch};
+    use super::{
+        Checkpoint, Entry, Ledger, PhaseState, PreScanScratch, REPLAY_BATCH_FRAMES, Restart,
+        Stretch, batches_at_once,
+    };
     use crate::analysis::Analyzer;
     use crate::analysis::ParallelAnalyzer;
     use crate::analysis::parallel::ReplayWindow;
@@ -11121,7 +11140,27 @@ mod tests {
     /// Every frame a worker collects for a batch takes memory for its planes, its brightness and its
     /// maps, so the size of a batch decides the memory of the replay.
     #[test]
-    fn a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames() {
+    fn the_replay_never_holds_more_batches_than_three_workers_do() {
+        // Workers, threads of each and photometric models on 24 threads, and the batches of each.
+        for (active, threads, models, expected) in [
+            (3, 8, 2, 2),
+            (2, 12, 2, 3),
+            (1, 24, 2, 6),
+            (1, 24, 1, 6),
+            (1, 12, 2, 4),
+            (1, 8, 2, 3),
+            (1, 4, 2, 2),
+            (1, 1, 2, 2),
+            (4, 6, 2, 2),
+        ] {
+            let batches = batches_at_once(active, threads, models);
+            assert_eq!(batches, expected, "{active} x {threads}, {models} models");
+            assert!(active > 3 || active * batches <= 6);
+        }
+    }
+
+    #[test]
+    fn a_replay_worker_reads_on_while_it_measures_and_holds_no_more_than_its_batches() {
         let frames: Vec<Frame> = (0..120_i64)
             .map(|pts| {
                 let shift = usize::try_from((pts % 6) * 2).expect("shift");
@@ -11162,9 +11201,13 @@ mod tests {
         );
         assert!(handled);
         assert!(read.into_inner() > 50, "the stripes are replayed");
-        // Two are being measured, and one waits for the next one.
+        // All batches but one are being measured, and one frame waits for the next one.
+        let measured = (batches_at_once(1, 8, 2) - 1) * REPLAY_BATCH_FRAMES;
         let most_kept = most_kept.into_inner();
-        assert!((2..=3).contains(&most_kept), "{most_kept} frames held");
+        assert!(
+            (2..=measured + 1).contains(&most_kept),
+            "{most_kept} frames held"
+        );
         let got = parallel.finish(None).expect("finish").expect("resolved");
         assert_eq!(got, expected);
     }

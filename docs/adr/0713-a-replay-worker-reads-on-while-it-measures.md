@@ -45,6 +45,11 @@ the older one. If that one isn't measured yet, the new batch starts first, so th
 worker still never has more than two batches. The detectors still see the frames in order, and what is measured
 ahead doesn't depend on them, so the results are the same.
 
+Two batches are for three workers. When one of them has no stretch left, the others take over its batches and its
+threads: two workers hold three batches each, and the last one up to six, but only as many as its threads can measure at
+once and one more. So the replay never holds more than six batches. This was added on 2027-01-02, because the last
+stretch kept only 4 of 24 threads busy with measuring.
+
 At the end of a stretch, at the frame that decides whether a trial holds, and on pools of fewer than 4 threads, the
 worker takes over everything before it goes on, as before. With a single thread everything still runs on that one.
 
@@ -63,9 +68,10 @@ worker takes over everything before it goes on, as before. With a single thread 
 
 ### Confirmation
 
-`a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames` in the tests of `analysis/replay.rs` counts
-the frames a worker holds when it asks for the next one, and compares the results with an analysis in one pass. It fails
-when the worker waits for its batch, and when it holds more than one batch and one frame.
+`a_replay_worker_reads_on_while_it_measures_and_holds_no_more_than_its_batches` in the tests of `analysis/replay.rs`
+counts the frames a worker holds when it asks for the next one, and compares the results with an analysis in one pass.
+It fails when the worker waits for its batch, and when it holds more than its batches and one frame.
+`the_replay_never_holds_more_batches_than_three_workers_do` checks the number of batches for each number of workers.
 
 ## Pros and Cons of the Options
 
@@ -129,5 +135,9 @@ The whole film:
 The whole check with the chosen option was still 0.4 s over the limit of 16 minutes. Its first pass was about 9 s slower than
 in the other check. The change doesn't touch the first pass, so the whole checks don't show the full gain.
 With the later changes, version 1.0.0 is [within the limit](../performance.md#full-dominion-at-version-100).
+
+More batches for the workers that are left, measured on 2027-01-02 with a cut of three minutes whose last stretch runs
+alone for 18 s, 24 threads on 16 processors, one check each: 69.8 to 68.1 s, 806.8 to 800.3 s of processor time, a peak
+of 3,486 to 3,493 MiB, and the same two reports.
 
 Look at it again when the size of a batch or the number of workers changes.

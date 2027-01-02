@@ -75,7 +75,7 @@ stays too.
 
 ### Confirmation
 
-`a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames` in the tests of `analysis/replay.rs`
+`a_replay_worker_reads_on_while_it_measures_and_holds_no_more_than_its_batches` in the tests of `analysis/replay.rs`
 counts the frames that a worker holds when it asks for the next one, and compares the results with an analysis in one
 pass. It fails with batches of 3 or 4.
 
