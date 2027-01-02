@@ -1996,6 +1996,124 @@ fn measure_16_wide<const B_SUBSET: bool>(
     }
 }
 
+/// Whether each quarter of a block of 64 pixels, 16 pixels each, has a pixel that changed.
+#[inline]
+const fn every_quarter_changed(mask: u64) -> bool {
+    mask & 0xFFFF != 0
+        && mask & 0xFFFF_0000 != 0
+        && mask & 0xFFFF_0000_0000 != 0
+        && mask & 0xFFFF_0000_0000_0000 != 0
+}
+
+/// The blocks of 64 pixels of one row of a strip from the block `chunk` on, for a form that measures
+/// blocks whose four quarters all changed in one step. It holds what
+/// [`measure_strip_dual_own_8_bits_with`] reads and writes for such a block.
+#[cfg_attr(
+    not(target_arch = "x86_64"),
+    expect(
+        dead_code,
+        reason = "only the form for AVX2 measures blocks in one step"
+    )
+)]
+struct ChangedBlocks<'a> {
+    weights: [&'a [DualWeight; 256]; 3],
+    packed_max_gb: bool,
+    red_175x_prefilter: bool,
+    max_gb: [&'a [u8]; 2],
+    tables: [&'a [u32; 256]; 2],
+    /// The codes of red, green and blue of the row.
+    codes: [&'a [u8]; 3],
+    /// The masks of change of the whole strip, as its saturated red below.
+    masks: &'a [u64],
+    /// The luminance of the row per photometer, then its 16-bit form.
+    light: [&'a mut [u32]; 2],
+    short: [&'a mut [i16]; 2],
+    red: [&'a mut [u64]; 2],
+    /// The ranges of the 16-pixel columns of the strip per photometer.
+    blocks: [&'a mut [(u32, u32)]; 2],
+    /// The luminance of the row in the frame before.
+    light_before: [&'a [u32]; 2],
+    cutoffs: [&'a [u32]; 2],
+    lowest: [&'a mut [u32]; 2],
+    /// The place of the first block in its row, and in the strip.
+    chunk: usize,
+    block: usize,
+    highest: [&'a mut u32; 2],
+    any_red: [&'a mut bool; 2],
+    same: [&'a mut bool; 2],
+    need_cut: [&'a mut bool; 2],
+}
+
+/// The pixels of 16 whose red is saturated under each photometer, a bit for each, out of the candidates
+/// that their limits of red left.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::similar_names,
+    reason = "a part of the loop over 16 pixels of each form of the strip"
+)]
+fn saturated_red_16<const B_SUBSET: bool>(
+    [cand_a, cand_b]: [u16; 2],
+    [r16, g16, b16]: [&[u8; 16]; 3],
+    gb16: &[u8; 16],
+    [table_a, table_b]: [&[u32; 256]; 2],
+    max_gb_b: &[u8],
+) -> [u64; 2] {
+    let mut sub_a = 0_u64;
+    let mut sub_b = 0_u64;
+    if cand_a != 0 {
+        let mut m = cand_a;
+        if B_SUBSET {
+            while m != 0 {
+                let k = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let ru = usize::from(r16[k]);
+                let gu = usize::from(g16[k]);
+                let bu = usize::from(b16[k]);
+                let rl = u64::from(table_a[ru]);
+                let gl = u64::from(table_a[gu]);
+                let bl = u64::from(table_a[bu]);
+                if rl > 0 && rl >= ((gl + bl) << 2) {
+                    sub_a |= 1_u64 << k;
+                    if gb16[k] < max_gb_b[ru] {
+                        let rl_b = u64::from(table_b[ru]);
+                        let gl_b = u64::from(table_b[gu]);
+                        let bl_b = u64::from(table_b[bu]);
+                        if rl_b > 0 && rl_b >= ((gl_b + bl_b) << 2) {
+                            sub_b |= 1_u64 << k;
+                        }
+                    }
+                }
+            }
+        } else {
+            while m != 0 {
+                let k = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let rl = u64::from(table_a[usize::from(r16[k])]);
+                let gl = u64::from(table_a[usize::from(g16[k])]);
+                let bl = u64::from(table_a[usize::from(b16[k])]);
+                if rl > 0 && rl >= ((gl + bl) << 2) {
+                    sub_a |= 1_u64 << k;
+                }
+            }
+        }
+    }
+    if !B_SUBSET && cand_b != 0 {
+        let mut m = cand_b;
+        while m != 0 {
+            let k = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let rl = u64::from(table_b[usize::from(r16[k])]);
+            let gl = u64::from(table_b[usize::from(g16[k])]);
+            let bl = u64::from(table_b[usize::from(b16[k])]);
+            if rl > 0 && rl >= ((gl + bl) << 2) {
+                sub_b |= 1_u64 << k;
+            }
+        }
+    }
+    [sub_a, sub_b]
+}
+
 /// Measures a strip with the form of this processor. The steps are those of
 /// [`measure_strip_dual_own_8_bits_with`].
 #[inline]
@@ -2171,8 +2289,9 @@ fn measure_strip_dual_own_8_bits_plain<const B_SUBSET: bool>(
     cutoffs_b: &[u32],
     mins_b: &mut [u32],
 ) -> [(u32, bool, bool); 2] {
-    measure_strip_dual_own_8_bits_with::<B_SUBSET, _>(
+    measure_strip_dual_own_8_bits_with::<B_SUBSET, _, _>(
         measure_16::<B_SUBSET>,
+        |_| 0,
         wr,
         wg,
         wb,
@@ -2214,6 +2333,9 @@ fn measure_strip_dual_own_8_bits_plain<const B_SUBSET: bool>(
 
 /// Measures a strip, with `measure` for each 16 pixels that changed. It is a part of each form of the
 /// strip, so that `measure` and the steps around it use the instructions of that form.
+///
+/// In front of a block of 64 pixels whose four quarters all changed, `changed` may measure that block
+/// and those after it in its row itself, as this function would. It returns their number, 0 for none.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
@@ -2224,8 +2346,9 @@ fn measure_strip_dual_own_8_bits_plain<const B_SUBSET: bool>(
     clippy::verbose_bit_mask,
     reason = "const-specialized dual-photometry SoA strip writing bit-packed 64-pixel red masks directly"
 )]
-fn measure_strip_dual_own_8_bits_with<const B_SUBSET: bool, M>(
+fn measure_strip_dual_own_8_bits_with<const B_SUBSET: bool, M, C>(
     measure: M,
+    changed: C,
     wr: &[DualWeight; 256],
     wg: &[DualWeight; 256],
     wb: &[DualWeight; 256],
@@ -2271,6 +2394,7 @@ where
         [&mut [u32; 16]; 2],
         [&mut [i16; 16]; 2],
     ) -> Measured16,
+    C: Fn(ChangedBlocks<'_>) -> usize,
 {
     let mut max_a = 0_u32;
     let mut max_b = 0_u32;
@@ -2304,7 +2428,37 @@ where
         } else {
             None
         };
-        for chunk_idx in 0..bpr {
+        let mut chunk_idx = 0_usize;
+        while chunk_idx < bpr {
+            if every_quarter_changed(masks[blk_idx]) {
+                let taken = changed(ChangedBlocks {
+                    weights: [wr, wg, wb],
+                    packed_max_gb,
+                    red_175x_prefilter,
+                    max_gb: [max_gb_a, max_gb_b],
+                    tables: [table_a, table_b],
+                    codes: [r_row, g_row, b_row],
+                    masks,
+                    light: [&mut *la_row, &mut *lb_row],
+                    short: [&mut *lqa_row, &mut *lqb_row],
+                    red: [&mut *red_a_bits, &mut *red_b_bits],
+                    blocks: [&mut *block_row_a, &mut *block_row_b],
+                    light_before: [pla_row, plb_row],
+                    cutoffs: [cutoffs_a, cutoffs_b],
+                    lowest: [&mut *mins_a, &mut *mins_b],
+                    chunk: chunk_idx,
+                    block: blk_idx,
+                    highest: [&mut max_a, &mut max_b],
+                    any_red: [&mut any_red_a, &mut any_red_b],
+                    same: [&mut same_lum_a, &mut same_lum_b],
+                    need_cut: [&mut need_cut_a, &mut need_cut_b],
+                });
+                if taken != 0 {
+                    chunk_idx += taken;
+                    blk_idx += taken;
+                    continue;
+                }
+            }
             let c_off = chunk_idx * 64;
             let b_off = chunk_idx * 4;
             let la64 = &mut la_row[c_off..c_off + 64];
@@ -2608,63 +2762,15 @@ where
                         [la16, lb16],
                         [lqa16, lqb16],
                     );
-                    if cand_a != 0 {
-                        if B_SUBSET {
-                            let mut sub_a = 0_u64;
-                            let mut sub_b = 0_u64;
-                            let mut m = cand_a;
-                            while m != 0 {
-                                let k = m.trailing_zeros() as usize;
-                                m &= m - 1;
-                                let ru = usize::from(r16[k]);
-                                let gu = usize::from(g16[k]);
-                                let bu = usize::from(b16[k]);
-                                let rl = u64::from(table_a[ru]);
-                                let gl = u64::from(table_a[gu]);
-                                let bl = u64::from(table_a[bu]);
-                                if rl > 0 && rl >= ((gl + bl) << 2) {
-                                    sub_a |= 1_u64 << k;
-                                    if gb16[k] < max_gb_b[ru] {
-                                        let rl_b = u64::from(table_b[ru]);
-                                        let gl_b = u64::from(table_b[gu]);
-                                        let bl_b = u64::from(table_b[bu]);
-                                        if rl_b > 0 && rl_b >= ((gl_b + bl_b) << 2) {
-                                            sub_b |= 1_u64 << k;
-                                        }
-                                    }
-                                }
-                            }
-                            ra_w |= sub_a << sub_shift;
-                            rb_w |= sub_b << sub_shift;
-                        } else {
-                            let mut sub_a = 0_u64;
-                            let mut m = cand_a;
-                            while m != 0 {
-                                let k = m.trailing_zeros() as usize;
-                                m &= m - 1;
-                                let rl = u64::from(table_a[usize::from(r16[k])]);
-                                let gl = u64::from(table_a[usize::from(g16[k])]);
-                                let bl = u64::from(table_a[usize::from(b16[k])]);
-                                if rl > 0 && rl >= ((gl + bl) << 2) {
-                                    sub_a |= 1_u64 << k;
-                                }
-                            }
-                            ra_w |= sub_a << sub_shift;
-                        }
-                    }
-                    if !B_SUBSET && cand_b != 0 {
-                        let mut sub_b = 0_u64;
-                        let mut m = cand_b;
-                        while m != 0 {
-                            let k = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            let rl = u64::from(table_b[usize::from(r16[k])]);
-                            let gl = u64::from(table_b[usize::from(g16[k])]);
-                            let bl = u64::from(table_b[usize::from(b16[k])]);
-                            if rl > 0 && rl >= ((gl + bl) << 2) {
-                                sub_b |= 1_u64 << k;
-                            }
-                        }
+                    if cand_a != 0 || (!B_SUBSET && cand_b != 0) {
+                        let [sub_a, sub_b] = saturated_red_16::<B_SUBSET>(
+                            [cand_a, cand_b],
+                            [r16, g16, b16],
+                            &gb16,
+                            [table_a, table_b],
+                            max_gb_b,
+                        );
+                        ra_w |= sub_a << sub_shift;
                         rb_w |= sub_b << sub_shift;
                     }
                     let slot_a = &mut block_row_a[b_off + sub];
@@ -2706,6 +2812,7 @@ where
                 }
             }
             blk_idx += 1;
+            chunk_idx += 1;
         }
     }
     [
@@ -3366,6 +3473,16 @@ impl core::error::Error for PhotometryError {}
 mod tests {
     use super::*;
     use sha3::{Digest, Sha3_256};
+
+    #[test]
+    fn a_block_counts_as_changed_when_each_quarter_has_a_change() {
+        assert!(every_quarter_changed(u64::MAX));
+        assert!(every_quarter_changed(0x8000_0001_0100_0010));
+        assert!(!every_quarter_changed(0));
+        for quarter in 0..4_u32 {
+            assert!(!every_quarter_changed(!(0xFFFF_u64 << (16 * quarter))));
+        }
+    }
 
     #[test]
     fn eight_bit_chromaticity_tables_match_independent_channel_contributions() {
